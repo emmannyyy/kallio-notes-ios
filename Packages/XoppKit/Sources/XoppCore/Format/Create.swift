@@ -130,6 +130,109 @@ public func documentFromPdf(filename: String, pages: [(width: Double, height: Do
     )
 }
 
+/// The M1c canvas document: five A4 lined pages, each with a few generated strokes.
+/// Strokes live on the model. Their XML is written when the serializer exists (M2b).
+public func milestoneLinedDocument(pageCount: Int = 5) -> XoppDocument {
+    let count = max(1, pageCount)
+    var pageModels: [Page] = []
+    var rootChildren: [XmlNode] = [
+        .text(XmlText("\n")),
+        .element(XmlElement(name: "title", children: [.text(XmlText(xoppTitle))])),
+        .text(XmlText("\n")),
+    ]
+    for index in 0..<count {
+        let background = XmlElement(
+            name: "background",
+            attrs: [
+                XmlAttr(name: "type", value: "solid"),
+                XmlAttr(name: "color", value: "#ffffffff"),
+                XmlAttr(name: "style", value: "lined"),
+            ]
+        )
+        let layerNode = XmlElement(name: "layer")
+        let pageNode = XmlElement(
+            name: "page",
+            attrs: [
+                XmlAttr(name: "width", value: "595.275591"),
+                XmlAttr(name: "height", value: "841.889764"),
+            ],
+            children: [
+                .text(XmlText("\n")),
+                .element(background),
+                .text(XmlText("\n")),
+                .element(layerNode),
+                .text(XmlText("\n")),
+            ]
+        )
+        rootChildren.append(.element(pageNode))
+        rootChildren.append(.text(XmlText("\n")))
+        let strokes = milestoneStrokes(page: index)
+        let layer = Layer(name: nil, elements: strokes.map { .stroke($0) }, node: layerNode, visible: true)
+        pageModels.append(
+            Page(
+                width: a4Width,
+                height: a4Height,
+                background: .solid(color: white, style: "lined", config: ""),
+                layers: [layer],
+                node: pageNode
+            )
+        )
+    }
+    let root = XmlElement(
+        name: "xournal",
+        attrs: [
+            XmlAttr(name: "creator", value: "xournal-ios"),
+            XmlAttr(name: "fileversion", value: "4"),
+        ],
+        children: rootChildren
+    )
+    return XoppDocument(
+        creator: "xournal-ios",
+        fileversion: 4,
+        title: xoppTitle,
+        pages: pageModels,
+        xml: XmlDocument(declaration: xoppDeclaration, root: root)
+    )
+}
+
+/// Three strokes, shifted down on later pages so each page is visibly its own.
+public func milestoneStrokes(page index: Int) -> [Stroke] {
+    let shift = Double(index) * 28
+    let blue = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+    let yellow = Rgba(r: 255, g: 255, b: 0)
+    return [
+        Stroke(
+            tool: "pen",
+            color: blue,
+            width: 1.41,
+            points: [
+                StrokePoint(x: 96, y: 140 + shift, z: -1),
+                StrokePoint(x: 460, y: 140 + shift, z: -1),
+            ]
+        ),
+        Stroke(
+            tool: "pen",
+            color: black,
+            width: 2.26,
+            points: [
+                StrokePoint(x: 110, y: 220 + shift, z: -1),
+                StrokePoint(x: 190, y: 280 + shift, z: -1),
+                StrokePoint(x: 290, y: 210 + shift, z: -1),
+                StrokePoint(x: 370, y: 270 + shift, z: -1),
+            ]
+        ),
+        Stroke(
+            tool: "highlighter",
+            color: yellow,
+            width: 8.5,
+            points: [
+                StrokePoint(x: 120, y: 360 + shift, z: -1),
+                StrokePoint(x: 430, y: 360 + shift, z: -1),
+            ]
+        ),
+    ]
+}
+
 /// At most 5 decimal places, the way `create.ts` `num` writes a page size.
 func roundedPageSize(_ n: Double) -> Double {
     (n * 100_000).rounded() / 100_000

@@ -38,6 +38,31 @@ final class TileGridTests: XCTestCase {
         XCTAssertEqual(hit, [TileIndex(column: 3, row: 4)])
     }
 
+    func testColumnsStopAtThePageEdgeAndTheLastTileIsClipped() {
+        let covering = CGRect(x: -100, y: -100, width: 2000, height: 2000)
+        let tiles = TileGrid.tiles(
+            intersecting: covering,
+            scale: 1,
+            margin: 3,
+            pageWidth: 600,
+            pageHeight: 600
+        )
+        XCTAssertEqual(Set(tiles.map(\.column)), [0, 1])
+        XCTAssertEqual(Set(tiles.map(\.row)), [0, 1])
+        let edge = TileGrid.clippedPageRect(column: 1, row: 1, scale: 1, pageWidth: 600, pageHeight: 600)
+        XCTAssertEqual(edge?.width ?? 0, 88, accuracy: 0.001)
+        XCTAssertEqual(edge?.height ?? 0, 88, accuracy: 0.001)
+        XCTAssertNil(TileGrid.clippedPageRect(column: 2, row: 0, scale: 1, pageWidth: 600, pageHeight: 600))
+        let exact = TileGrid.tiles(
+            intersecting: covering,
+            scale: 1,
+            margin: 2,
+            pageWidth: 512,
+            pageHeight: 512
+        )
+        XCTAssertEqual(exact, [TileIndex(column: 0, row: 0)])
+    }
+
     func testEmptyAndNegativeRects() {
         XCTAssertTrue(TileGrid.tiles(intersecting: CGRect(x: 0, y: 0, width: 0, height: 10), scale: 1).isEmpty)
         XCTAssertTrue(TileGrid.tiles(intersecting: CGRect(x: -40, y: -40, width: 10, height: 10), scale: 1).isEmpty)

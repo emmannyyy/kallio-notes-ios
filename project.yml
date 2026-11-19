@@ -105,7 +105,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.studyszn.xournal.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Xournal
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Xournal.app/Xournal"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "2"
         CODE_SIGN_STYLE: Manual

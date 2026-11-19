@@ -42,4 +42,43 @@ public enum TileGrid {
         }
         return tiles
     }
+
+    /// `tiles(intersecting:scale:margin:)` does not know the page, so a margin can name a column
+    /// past the edge. This drops those, and `clippedPageRect` shortens the last column and row.
+    public static func tiles(
+        intersecting rect: CGRect,
+        scale: Double,
+        margin: Int = 0,
+        pageWidth: Double,
+        pageHeight: Double
+    ) -> [TileIndex] {
+        guard pageWidth > 0, pageHeight > 0, scale > 0 else { return [] }
+        let side = pageSize(scale: scale)
+        guard side > 0 else { return [] }
+        let columns = max(0, Int(ceil(pageWidth / side - 1e-9)))
+        let rows = max(0, Int(ceil(pageHeight / side - 1e-9)))
+        guard columns > 0, rows > 0 else { return [] }
+        return tiles(intersecting: rect, scale: scale, margin: margin).filter {
+            $0.column < columns && $0.row < rows
+        }
+    }
+
+    /// The page rect of a tile, cut off at the page edge. Nil when the tile starts outside the page.
+    public static func clippedPageRect(
+        column: Int,
+        row: Int,
+        scale: Double,
+        pageWidth: Double,
+        pageHeight: Double
+    ) -> CGRect? {
+        guard scale > 0, pageWidth > 0, pageHeight > 0, column >= 0, row >= 0 else { return nil }
+        var rect = pageRect(column: column, row: row, scale: scale)
+        if rect.minX >= pageWidth - 1e-9 || rect.minY >= pageHeight - 1e-9 { return nil }
+        let maxX = min(rect.maxX, pageWidth)
+        let maxY = min(rect.maxY, pageHeight)
+        rect.size.width = maxX - rect.minX
+        rect.size.height = maxY - rect.minY
+        guard rect.width > 1e-6, rect.height > 1e-6 else { return nil }
+        return rect
+    }
 }

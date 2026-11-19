@@ -1,0 +1,36 @@
+import Foundation
+
+/// Integer counters for the ink and paint paths. The native twin of the web's `window.__xwPerf`.
+/// Render jobs increment these off the main thread, so every write takes the lock.
+final class PerfCounters: @unchecked Sendable {
+    struct Values: Equatable {
+        var fullRepaints = 0
+        var incrementalCommits = 0
+        var wetFullRedraws = 0
+        var wetTailDraws = 0
+        var tileRenders = 0
+        var backdropRenders = 0
+        var imageDecodes = 0
+    }
+
+    private let lock = NSLock()
+    private var values = Values()
+
+    func addTileRender() {
+        lock.lock()
+        values.tileRenders += 1
+        lock.unlock()
+    }
+
+    func addIncrementalCommit() {
+        lock.lock()
+        values.incrementalCommits += 1
+        lock.unlock()
+    }
+
+    var snapshot: Values {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+}

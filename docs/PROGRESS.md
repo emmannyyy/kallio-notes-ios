@@ -7,7 +7,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M0 Scaffolding | blocked | Package tests and app build passed. UI smoke test not run: `df -g` shows 2 GB free. |
 | M1a Core types and stroke builder | done | `scripts/test.sh`: 43 tests, 0 failures after the review fixes. Goldens in `Fixtures/goldens/m1a.json`. |
 | M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 68 tests, 0 failures after the review fixes. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
-| M1c Canvas shell | not started | |
+| M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. App build succeeded. UI test compiled, not run (2 GB free, headless Chrome running). |
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
 | M2a Read .xopp | not started | |
@@ -112,3 +112,26 @@ Open:
 - Public-fixture page compares wait until the parser and the other painters exist (M2d).
 - No iPad check.
 - Swift's Darwin overlay does not import `vsnprintf_l`, so the call is a `@_silgen_name` declaration of that C function. The locale argument is nil.
+
+## M1c — Canvas shell
+
+Scrolling, zooming, tiled pages. The document is five A4 lined pages with three generated strokes each (`milestoneLinedDocument`). `scripts/test.sh`: 75 tests, 0 failures (68 from M1b after the review fixes, 7 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` for `generic/platform=iOS Simulator` compiled `CanvasShellTests` and the updated smoke test. Neither was run.
+
+- `ZoomMath` ports `minimumZoom` / `clampZoom` (max 8, about three page-widths, clamped 0.2…1) and the zoom-1 page stack (16 pt gap, centred). The page indicator is the page whose centre is nearest the viewport centre.
+- `PageRenderer` draws plain/lined paper and strokes into a y-down bitmap. A tile drops a stroke unless its point box, grown by half `maxWidth` (× 1.42 for square caps) plus 1 px, meets the tile. The generated page rendered twice is identical. `TileGrid` caps columns and rows at the page and clips the edge tile.
+- The raster queue sees only a `PageSnapshot` built on the main thread. One `BitmapContext` per tile, created and dropped on that queue. A result is dropped when the page revision or the tile scale no longer matches. Counters take a lock. Tile layers are plain `CALayer`s on whole device pixels, with implicit actions disabled. No `CATiledLayer`.
+- `PageView.appendStroke` composites the old tile image plus the stroke when `canAppendStroke` allows it, and swaps the bitmaps inside one `CATransaction` with actions disabled.
+- `xw-debug` publishes JSON (strokes per page, zoom, screen scale, tile scale, tile count, tile limit, counters, settled). The indicator reads `1 / 5`. Launch argument `-xwUITest` is recorded for later milestones; the canvas is the same either way.
+
+Deviations:
+
+- The 16 pt gap is in zoom-1 content points, so a pinch scales it. The web keeps the gap at 16 CSS pixels. `UIScrollView` scales one content view.
+- Lined paper is the default ruling only (spacing 24, header 80, footer 60, margin 72). `config` and the other styles wait for M2d.
+- The generated strokes are on the model. Their XML is still empty until M2b.
+- `fullRepaints` stays 0. This shell paints previews and tiles, not a full-page bitmap onto the visible canvas, so scrolling inside mounted pages does not bump it.
+- `project.yml` no longer sets `TEST_HOST` on the UI test bundle. Xcode 26 sets `USES_XCTRUNNER` and rejects the pair, so `build-for-testing` would not compile the tests.
+
+Not run:
+
+- `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 2 GB available, and a headless Chrome is running. The guard wants 3 GB and no browser. The UI test was not started.
+- No iPad check.

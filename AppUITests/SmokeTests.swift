@@ -4,6 +4,6 @@ final class SmokeTests: XCTestCase {
     func testLaunchesAndShowsLabel() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.staticTexts["Xournal"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["page-indicator"].waitForExistence(timeout: 20))
     }
 }

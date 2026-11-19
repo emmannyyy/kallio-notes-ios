@@ -1,0 +1,64 @@
+import CoreGraphics
+import XoppRender
+
+/// Whole-page previews, 320 px wide, least recently used. Cap 120 and about 60 MB.
+/// The page sidebar (later) reads the same store.
+final class PagePreviewStore {
+    static let maxCount = 120
+    static let pixelWidth = 320
+
+    private struct Key: Hashable {
+        var page: Int
+        var revision: Int
+    }
+
+    private var images: [Key: CGImage] = [:]
+    private var order: [Key] = []
+    private var bytes = 0
+
+    func image(page: Int, revision: Int) -> CGImage? {
+        let key = Key(page: page, revision: revision)
+        guard let image = images[key] else { return nil }
+        if let index = order.firstIndex(of: key) {
+            order.remove(at: index)
+            order.append(key)
+        }
+        return image
+    }
+
+    func store(page: Int, revision: Int, image: CGImage) {
+        let key = Key(page: page, revision: revision)
+        if let previous = images.removeValue(forKey: key) {
+            bytes -= Self.bytes(of: previous)
+            order.removeAll { $0 == key }
+        }
+        images[key] = image
+        order.append(key)
+        bytes += Self.bytes(of: image)
+        evict()
+    }
+
+    /// Memory warning: keep only the pages still on screen.
+    func drop(except pages: Set<Int>) {
+        for key in Array(images.keys) where !pages.contains(key.page) {
+            if let image = images.removeValue(forKey: key) {
+                bytes -= Self.bytes(of: image)
+            }
+        }
+        order.removeAll { images[$0] == nil }
+    }
+
+    private func evict() {
+        while order.count > Self.maxCount || bytes > PageRasterizer.previewBudgetBytes {
+            let oldest = order.removeFirst()
+            if let image = images.removeValue(forKey: oldest) {
+                bytes -= Self.bytes(of: image)
+            }
+            if order.isEmpty { break }
+        }
+    }
+
+    private static func bytes(of image: CGImage) -> Int {
+        image.width * image.height * 4
+    }
+}
