@@ -1,0 +1,211 @@
+import Foundation
+
+public struct StrokePoint: Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    /// Width at this point. `-1` is Xournal++ `NO_PRESSURE` (last point, or no pressure).
+    public var z: Double
+
+    public init(x: Double, y: Double, z: Double) {
+        self.x = x
+        self.y = y
+        self.z = z
+    }
+}
+
+public enum CapStyle: String, Hashable, Sendable {
+    case round
+    case butt
+    case square
+}
+
+public enum Align: String, Hashable, Sendable {
+    case left
+    case center
+    case right
+}
+
+public enum TextKind: String, Hashable, Sendable {
+    case text
+    case link
+}
+
+public enum ImageKind: String, Hashable, Sendable {
+    case image
+    case teximage
+}
+
+/// Immutable once committed. Bounds can be cached later because nothing mutates it.
+public final class Stroke: Equatable, Sendable {
+    public let tool: String
+    public let color: Rgba
+    public let width: Double
+    public let points: [StrokePoint]
+    /// `-1` means no fill. Otherwise `0...255`.
+    public let fill: Int
+    public let cap: CapStyle
+    public let dashes: [Double]
+    public let fn: String?
+    public let ts: String?
+
+    public init(
+        tool: String,
+        color: Rgba,
+        width: Double,
+        points: [StrokePoint],
+        fill: Int = -1,
+        cap: CapStyle = .round,
+        dashes: [Double] = [],
+        fn: String? = nil,
+        ts: String? = nil
+    ) {
+        self.tool = tool
+        self.color = color
+        self.width = width
+        self.points = points
+        self.fill = fill
+        self.cap = cap
+        self.dashes = dashes
+        self.fn = fn
+        self.ts = ts
+    }
+
+    public static func == (lhs: Stroke, rhs: Stroke) -> Bool {
+        lhs.tool == rhs.tool
+            && lhs.color == rhs.color
+            && lhs.width == rhs.width
+            && lhs.points == rhs.points
+            && lhs.fill == rhs.fill
+            && lhs.cap == rhs.cap
+            && lhs.dashes == rhs.dashes
+            && lhs.fn == rhs.fn
+            && lhs.ts == rhs.ts
+    }
+}
+
+public final class TextBox: Sendable {
+    public let kind: TextKind
+    public let font: String
+    public let size: Double
+    public let color: Rgba
+    public let matrix: Matrix
+    public let text: String
+    public let wrap: Double?
+    public let align: Align
+    public let justify: Bool
+    public let url: String?
+    public let fn: String?
+    public let ts: String?
+
+    public init(
+        kind: TextKind,
+        font: String,
+        size: Double,
+        color: Rgba,
+        matrix: Matrix,
+        text: String,
+        wrap: Double? = nil,
+        align: Align = .left,
+        justify: Bool = false,
+        url: String? = nil,
+        fn: String? = nil,
+        ts: String? = nil
+    ) {
+        self.kind = kind
+        self.font = font
+        self.size = size
+        self.color = color
+        self.matrix = matrix
+        self.text = text
+        self.wrap = wrap
+        self.align = align
+        self.justify = justify
+        self.url = url
+        self.fn = fn
+        self.ts = ts
+    }
+}
+
+public struct LegacyFrame: Hashable, Sendable {
+    public var left: Double
+    public var top: Double
+    public var right: Double
+    public var bottom: Double
+    public var naturalWidth: Double?
+    public var naturalHeight: Double?
+
+    public init(
+        left: Double,
+        top: Double,
+        right: Double,
+        bottom: Double,
+        naturalWidth: Double? = nil,
+        naturalHeight: Double? = nil
+    ) {
+        self.left = left
+        self.top = top
+        self.right = right
+        self.bottom = bottom
+        self.naturalWidth = naturalWidth
+        self.naturalHeight = naturalHeight
+    }
+}
+
+/// Points at the base64 text node. The bytes stay in the tree and are not copied.
+public final class PayloadRef: @unchecked Sendable {
+    public let textNode: XmlText
+
+    public init(_ textNode: XmlText) {
+        self.textNode = textNode
+    }
+}
+
+public final class ImageBox: Sendable {
+    public let kind: ImageKind
+    public let matrix: Matrix?
+    public let legacy: LegacyFrame?
+    public let payload: PayloadRef
+    public let latex: String?
+    public let attachment: String?
+
+    public init(
+        kind: ImageKind,
+        matrix: Matrix?,
+        legacy: LegacyFrame?,
+        payload: PayloadRef,
+        latex: String? = nil,
+        attachment: String? = nil
+    ) {
+        self.kind = kind
+        self.matrix = matrix
+        self.legacy = legacy
+        self.payload = payload
+        self.latex = latex
+        self.attachment = attachment
+    }
+}
+
+public enum Element {
+    case stroke(Stroke)
+    case text(TextBox)
+    case image(ImageBox)
+    case unknown(name: String, node: XmlElement)
+
+    public var kind: String {
+        switch self {
+        case .stroke:
+            return "stroke"
+        case .text(let box):
+            return box.kind.rawValue
+        case .image(let box):
+            return box.kind.rawValue
+        case .unknown:
+            return "unknown"
+        }
+    }
+
+    public var stroke: Stroke? {
+        if case .stroke(let stroke) = self { return stroke }
+        return nil
+    }
+}

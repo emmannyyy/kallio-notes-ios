@@ -1,21 +1,24 @@
 #!/bin/bash
-# Placeholder. Filled in M1a (stroke builder and stabiliser) and M2b (expected.xml).
+# Generate golden vectors by running xournal-web (read-only) with tsx. No browser.
+# M1a writes stroke-builder and stabiliser vectors. M2b adds expected.xml.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-cat <<'EOF'
-gen-goldens.sh is not implemented yet.
+root="$(pwd)"
+web="$(cd "$root/../xournal-web" && pwd)"
+tsx="$web/node_modules/.bin/tsx"
+out="$root/Packages/XoppKit/Tests/Fixtures/goldens"
 
-Plan (docs/PLAN.md section 3.5): this script runs a small TypeScript program
-that lives in xournal-ios/scripts, executed with
-../xournal-web/node_modules/.bin/tsx. It imports xournal-web modules read-only
-(no browser) and writes JSON into Packages/XoppKit/Tests/Fixtures/vectors/.
+if [[ ! -x "$tsx" ]]; then
+  echo "tsx not found at $tsx" >&2
+  exit 1
+fi
+case "$out" in
+  "$web"|"$web"/*)
+    echo "refusing to write inside xournal-web" >&2
+    exit 1
+    ;;
+esac
 
-The vectors are inputs and the web code's outputs for the stroke builder,
-stabiliser, eraser split, squiggle, recogniser, shapes, number formatting,
-and the web's re-serialised XML for each public fixture (expected.xml).
-The JSON is committed, so swift test never needs Node. Swift must produce
-the same numbers (tolerance 1e-9) and the same XML.
-
-M1a fills the stroke-builder and stabiliser vectors.
-M2b writes expected.xml per fixture and the edit-case goldens.
-EOF
+mkdir -p "$out"
+"$tsx" "$root/scripts/goldens/m1a.ts" "$out/m1a.json"

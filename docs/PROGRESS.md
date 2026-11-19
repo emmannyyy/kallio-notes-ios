@@ -5,7 +5,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | Milestone | Status | Notes |
 | --- | --- | --- |
 | M0 Scaffolding | blocked | Package tests and app build passed. UI smoke test not run: `df -g` shows 2 GB free. |
-| M1a Core types and stroke builder | not started | |
+| M1a Core types and stroke builder | done | `scripts/test.sh`: 35 tests, 0 failures. Goldens in `Fixtures/goldens/m1a.json`. |
 | M1b Stroke painter and wet-ink planner | not started | |
 | M1c Canvas shell | not started | |
 | M1d Wet ink and input pipeline | not started | |
@@ -44,4 +44,27 @@ Empty iPad app, XoppKit package (four libraries, four test targets), machine-saf
 - `scripts/uitest.sh`: not run. `df -g /System/Volumes/Data` shows 2 GB available (about 2.56 GiB). Section 7 forbids booting a simulator under 3 GB.
 - iPad check: none
 
-Gaps: SwiftMath is not linked yet (M4h adds it with the LaTeX renderer). `supabase-swift` is not linked yet (M5b adds it). `scripts/gen-goldens.sh` is a placeholder until M1a and M2b. Source subfolders (`Xml/`, `Ink/`, …) arrive with the files that fill them. No development team, so the project uses an ad-hoc simulator identity (`CODE_SIGN_IDENTITY = -`).
+Gaps: SwiftMath is not linked yet (M4h adds it with the LaTeX renderer). `supabase-swift` is not linked yet (M5b adds it). `scripts/gen-goldens.sh` writes stroke and stabiliser vectors; `expected.xml` is still M2b. No development team, so the project uses an ad-hoc simulator identity (`CODE_SIGN_IDENTITY = -`).
+
+## M1a — Core types and the stroke builder
+
+Models, number formatting, stroke XML nodes, the stroke builder, the stabiliser, and undo for an inserted stroke. Pure Swift (Foundation only). `scripts/test.sh`: 35 tests, 0 failures (4 existing module smoke tests + 31 new). No simulator.
+
+- Stroke builder: 13 tests, the cases in `ink/strokeInput.test.ts` (pressure, width jumps, dot, highlighter, fountain curve, ball pen, `sampleTime`, `formatXoppNumber`).
+- Stabiliser: 11 tests, the cases in `ink/stabilizer.test.ts` except the scratch-out that calls `isSquiggle`.
+- History: append a stroke after a text element, undo, redo; insert into a PDF page; create a layer on an empty page. The two eraser cases in `edit/history.test.ts` are not ported.
+- Goldens: `scripts/gen-goldens.sh` runs `scripts/goldens/m1a.ts` with xournal-web's `tsx` and writes `Packages/XoppKit/Tests/Fixtures/goldens/m1a.json`. Vectors: a pressured stroke with width jumps, a dot, a zero-pressure tail, light and strong stabiliser runs with timestamps, and the six `formatXoppNumber` strings (0, −0, 1e-5, 12345678.9, 0.1+0.2, 595.275591). Swift matches the points within 1e-9 and the width strings exactly. A plain stroke node's attributes are `tool, color, width, capStyle`.
+
+Not ported, on purpose:
+
+- XML parser and serializer, `parseStroke`, and `scanDoubles` (M2a / M2b). Stroke tests check the node the parser would read instead of parsing it back.
+- `eraseAt`, `insertElements`, `replaceElement` (need the eraser and element XML).
+- The stabiliser test that needs `isSquiggle` (M4a).
+- `documentFromPdf` is included early, built as nodes, because the history stroke case uses a PDF page. Plan section 4.3 lists it again under M3a for the PDF-page factory's lookup behaviour.
+
+Behaviour that is not a straight copy of the web file:
+
+- New documents use `creator="xournal-ios"` (plan 4.3). The web writes `xournal-web`.
+- `applyEdit` / `revertEdit` bump `page.revision` (plan 4.2). The web's `applyEdit` does not.
+- `formatXoppNumber` follows `format/numberFormat.ts`. Apple's `%e` prints `E`, so the exponent marker is rewritten to `e` before the same zero-stripping and two-digit padding. `String(format: "%.8g")` does not match those strings (`1e-05`, `12345679`, `595.27559`).
+- Golden JSON lives in `Fixtures/goldens/`, which is the path this milestone was given. Plan section 3.5 says `Fixtures/vectors/`.
