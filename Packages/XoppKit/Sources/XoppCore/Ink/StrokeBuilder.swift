@@ -87,18 +87,22 @@ public func beginStroke(
 ) -> StrokeDraft {
     let hasPressure = tool == .pen && options.pressure != false && sample.pressure != nil
     let z = hasPressure ? sample.pressure! * width : noPressure
-    return StrokeDraft(
+    let draft = StrokeDraft(
         tool: tool,
         color: color,
         width: width,
         hasPressure: hasPressure,
         points: [StrokePoint(x: sample.x, y: sample.y, z: z)]
     )
+    draft.points.reserveCapacity(256)
+    return draft
 }
 
 /// Append one sample. Matches `StrokeHandler::paintTo`.
 /// Returns whether a point was stored.
 public func extendStroke(_ draft: StrokeDraft, _ sample: Sample) -> Bool {
+    if !sample.x.isFinite || !sample.y.isFinite { return false }
+    if let pressure = sample.pressure, !pressure.isFinite { return false }
     if draft.hasPressure && (sample.pressure == nil || sample.pressure == 0) { return false }
     let z = draft.hasPressure ? sample.pressure! * draft.width : noPressure
     if !draft.points.isEmpty {
@@ -189,7 +193,7 @@ func draftToModel(_ draft: StrokeDraft) -> Stroke {
 
 /// When a pen sample happened. Never goes backwards or repeats, so a coalesced batch
 /// gets strictly increasing times.
-public func sampleTime(timeStamp: Double?, previous: Double, now: () -> Double = { Date().timeIntervalSince1970 * 1000 }) -> Double {
+public func sampleTime(timeStamp: Double?, previous: Double, now: () -> Double = { ProcessInfo.processInfo.systemUptime * 1000 }) -> Double {
     let t: Double
     if let timeStamp, timeStamp.isFinite, timeStamp > 0 {
         t = timeStamp

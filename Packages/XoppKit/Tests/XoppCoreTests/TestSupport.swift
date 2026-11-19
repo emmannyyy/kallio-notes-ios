@@ -29,6 +29,7 @@ struct GoldenFile: Decodable {
 
 struct GoldenNumber: Decodable {
     var name: String
+    var input: Double
     var output: String
 }
 
@@ -45,16 +46,26 @@ struct GoldenPoint: Decodable {
     var z: Double
 }
 
+struct GoldenColor: Decodable {
+    var r: Int
+    var g: Int
+    var b: Int
+    var a: Int
+}
+
 struct GoldenStroke: Decodable {
     var name: String
     var tool: String
     var width: Double
     var pressureEnabled: Bool
+    var color: GoldenColor
     var samples: [GoldenSample]
     var release: GoldenSample?
     var points: [GoldenPoint]
     var widthAttribute: String
     var attributeOrder: [String]
+    var pointText: String
+    var colorAttribute: String
 }
 
 struct GoldenStabilizer: Decodable {

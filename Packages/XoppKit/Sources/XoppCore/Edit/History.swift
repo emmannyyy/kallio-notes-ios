@@ -27,6 +27,18 @@ public final class History {
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 
+    /// The next undo moves pages or layers.
+    public var undoIsStructural: Bool {
+        if case .structure = undoStack.last { return true }
+        return false
+    }
+
+    /// The next redo moves pages or layers.
+    public var redoIsStructural: Bool {
+        if case .structure = redoStack.last { return true }
+        return false
+    }
+
     public func push(_ edits: [Edit]) {
         if edits.isEmpty { return }
         pushStep(.elements(edits))

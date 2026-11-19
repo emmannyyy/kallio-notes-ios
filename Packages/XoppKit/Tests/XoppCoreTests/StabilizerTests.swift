@@ -155,6 +155,24 @@ final class StabilizerTests: XCTestCase {
         XCTAssertEqual(draft.points[draft.points.count - 1].x, samples[samples.count - 1].x)
     }
 
+    func testCatchUpIgnoresANonFiniteRelease() {
+        let stab = Stabilizer(config: StabilizerConfig(buffer: 3), first: Sample(x: 0, y: 0, pressure: nil))
+        let samples = stab.catchUp(
+            a: StrokePoint(x: 0, y: 0, z: -1),
+            b: StrokePoint(x: 1, y: 0, z: -1),
+            end: Sample(x: .nan, y: 2, pressure: nil),
+            fromPressure: nil
+        )
+        XCTAssertTrue(samples.isEmpty)
+        let infinite = stab.catchUp(
+            a: nil,
+            b: StrokePoint(x: 1, y: 0, z: -1),
+            end: Sample(x: .infinity, y: 0, pressure: nil),
+            fromPressure: nil
+        )
+        XCTAssertTrue(infinite.isEmpty)
+    }
+
     private struct Drawn {
         var draft: StrokeDraft
         var stroke: Stroke

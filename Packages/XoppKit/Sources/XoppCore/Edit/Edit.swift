@@ -87,23 +87,27 @@ private func ensureTopLayer(_ page: Page) {
 /// Replace `removeCount` content nodes at content index `index` by `inserted`.
 /// Text such as timestamps between elements keeps its place.
 private func spliceContent(_ layer: Layer, index: Int, removeCount: Int, inserted: [Piece]) {
-    var children = layer.node.children
+    let nodes = inserted.map { XmlNode.element($0.node) }
+    if removeCount == 0 && index == layer.elements.count {
+        layer.node.children.append(contentsOf: nodes)
+        layer.elements.append(contentsOf: inserted.map(\.model))
+        return
+    }
     var removeAt: [Int] = []
     var k = 0
     var i = 0
-    while i < children.count && k < index + removeCount {
-        if isContentNode(children[i]) {
+    while i < layer.node.children.count && k < index + removeCount {
+        if isContentNode(layer.node.children[i]) {
             if k >= index { removeAt.append(i) }
             k += 1
         }
         i += 1
     }
     for offset in removeAt.reversed() {
-        children.remove(at: offset)
+        layer.node.children.remove(at: offset)
     }
-    let insertAt = nextContent(children, from: i - removeAt.count)
-    children.insert(contentsOf: inserted.map { XmlNode.element($0.node) }, at: insertAt)
-    layer.node.children = children
+    let insertAt = nextContent(layer.node.children, from: i - removeAt.count)
+    layer.node.children.insert(contentsOf: nodes, at: insertAt)
     layer.elements.replaceSubrange(index..<(index + removeCount), with: inserted.map(\.model))
 }
 

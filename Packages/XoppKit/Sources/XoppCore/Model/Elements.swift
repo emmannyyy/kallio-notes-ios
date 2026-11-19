@@ -13,6 +13,21 @@ public struct StrokePoint: Hashable, Sendable {
     }
 }
 
+/// Axis-aligned box of a stroke's points, not its width. Computed once: a committed stroke is never mutated.
+public struct StrokeBounds: Equatable, Sendable {
+    public var minX: Double
+    public var minY: Double
+    public var maxX: Double
+    public var maxY: Double
+
+    public init(minX: Double, minY: Double, maxX: Double, maxY: Double) {
+        self.minX = minX
+        self.minY = minY
+        self.maxX = maxX
+        self.maxY = maxY
+    }
+}
+
 public enum CapStyle: String, Hashable, Sendable {
     case round
     case butt
@@ -35,7 +50,7 @@ public enum ImageKind: String, Hashable, Sendable {
     case teximage
 }
 
-/// Immutable once committed. Bounds can be cached later because nothing mutates it.
+/// Immutable once committed. `bounds` is fixed in `init` because nothing mutates the points.
 public final class Stroke: Equatable, Sendable {
     public let tool: String
     public let color: Rgba
@@ -47,6 +62,8 @@ public final class Stroke: Equatable, Sendable {
     public let dashes: [Double]
     public let fn: String?
     public let ts: String?
+    /// Point box, computed once in `init`. Empty strokes have none.
+    public let bounds: StrokeBounds?
 
     public init(
         tool: String,
@@ -68,18 +85,37 @@ public final class Stroke: Equatable, Sendable {
         self.dashes = dashes
         self.fn = fn
         self.ts = ts
+        let box: StrokeBounds?
+        if let first = points.first {
+            var minX = first.x
+            var minY = first.y
+            var maxX = first.x
+            var maxY = first.y
+            for point in points.dropFirst() {
+                if point.x < minX { minX = point.x }
+                if point.y < minY { minY = point.y }
+                if point.x > maxX { maxX = point.x }
+                if point.y > maxY { maxY = point.y }
+            }
+            box = StrokeBounds(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+        } else {
+            box = nil
+        }
+        self.bounds = box
     }
 
     public static func == (lhs: Stroke, rhs: Stroke) -> Bool {
-        lhs.tool == rhs.tool
-            && lhs.color == rhs.color
-            && lhs.width == rhs.width
-            && lhs.points == rhs.points
-            && lhs.fill == rhs.fill
-            && lhs.cap == rhs.cap
-            && lhs.dashes == rhs.dashes
-            && lhs.fn == rhs.fn
-            && lhs.ts == rhs.ts
+        lhs === rhs || (
+            lhs.tool == rhs.tool
+                && lhs.color == rhs.color
+                && lhs.width == rhs.width
+                && lhs.points == rhs.points
+                && lhs.fill == rhs.fill
+                && lhs.cap == rhs.cap
+                && lhs.dashes == rhs.dashes
+                && lhs.fn == rhs.fn
+                && lhs.ts == rhs.ts
+        )
     }
 }
 

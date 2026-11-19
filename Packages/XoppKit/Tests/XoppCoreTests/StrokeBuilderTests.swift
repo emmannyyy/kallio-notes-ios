@@ -17,6 +17,25 @@ final class StrokeBuilderTests: XCTestCase {
         XCTAssertEqual(formatXoppNumber(0.425), "0.425")
         XCTAssertEqual(formatXoppNumber(-1), "-1")
         XCTAssertEqual(formatXoppNumber(1e-5), "1e-05")
+        XCTAssertEqual(formatXoppNumber(110.222815), "110.22281")
+        XCTAssertEqual(formatXoppNumber(100.015625), "100.01562")
+        XCTAssertEqual(formatXoppNumber(99999999.6), "1e+08")
+    }
+
+    func testExtendStrokeRejectsNonFiniteSamples() {
+        let draft = beginStroke(.pen, color: blue, width: 2, sample: Sample(x: 0, y: 0, pressure: 0.4))
+        XCTAssertFalse(extendStroke(draft, Sample(x: .nan, y: 1, pressure: 0.5)))
+        XCTAssertFalse(extendStroke(draft, Sample(x: 1, y: .infinity, pressure: 0.5)))
+        XCTAssertFalse(extendStroke(draft, Sample(x: 1, y: 1, pressure: .nan)))
+        XCTAssertEqual(draft.points.count, 1)
+        let plain = beginStroke(.pen, color: blue, width: 2, sample: Sample(x: 0, y: 0, pressure: nil))
+        XCTAssertFalse(extendStroke(plain, Sample(x: .nan, y: 4, pressure: nil)))
+        XCTAssertEqual(plain.points.count, 1)
+    }
+
+    func testCustomDashUsesADot() {
+        XCTAssertEqual(formatLineStyle([6, 3]), "dash")
+        XCTAssertEqual(formatLineStyle([1.5, 2.25]), "cust: 1.50 2.25")
     }
 
     func testIgnoresMousePressureAndSavesASingleWidth() {
@@ -120,6 +139,32 @@ final class StrokeBuilderTests: XCTestCase {
         XCTAssertEqual(sampleTime(timeStamp: nil, previous: 10, now: { 42 }), 42)
         XCTAssertEqual(sampleTime(timeStamp: 0, previous: 10, now: { 42 }), 42)
         XCTAssertEqual(sampleTime(timeStamp: .nan, previous: 50, now: { 42 }), 50.001)
+    }
+
+    func testSampleTimeDefaultIsSystemUptime() {
+        let before = ProcessInfo.processInfo.systemUptime * 1000
+        let sampled = sampleTime(timeStamp: nil, previous: 0)
+        let after = ProcessInfo.processInfo.systemUptime * 1000
+        XCTAssertGreaterThanOrEqual(sampled, before)
+        XCTAssertLessThanOrEqual(sampled, after + 1)
+    }
+
+    func testStrokeBoundsAndIdentity() {
+        let points = [
+            StrokePoint(x: 1, y: 2, z: -1),
+            StrokePoint(x: 4, y: -3, z: -1),
+        ]
+        let stroke = Stroke(tool: "pen", color: black, width: 1, points: points)
+        let bounds = stroke.bounds
+        XCTAssertEqual(bounds?.minX, 1)
+        XCTAssertEqual(bounds?.minY, -3)
+        XCTAssertEqual(bounds?.maxX, 4)
+        XCTAssertEqual(bounds?.maxY, 2)
+        XCTAssertEqual(stroke, stroke)
+        let copy = Stroke(tool: "pen", color: black, width: 1, points: points)
+        XCTAssertEqual(stroke, copy)
+        XCTAssertFalse(stroke === copy)
+        XCTAssertNil(Stroke(tool: "pen", color: black, width: 1, points: []).bounds)
     }
 
     func testFountainCurve() {

@@ -142,7 +142,7 @@ public final class Stabilizer {
         let bcx = end.x - b.x
         let bcy = end.y - b.y
         let normBC = hypot(bcx, bcy)
-        if normBC < 1e-9 { return [] }
+        if !normBC.isFinite || normBC < 1e-9 { return [] }
         func pressureAt(_ t: Double) -> Double? {
             if end.pressure == nil { return nil }
             if fromPressure == nil { return end.pressure }

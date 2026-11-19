@@ -65,6 +65,60 @@ final class HistoryTests: XCTestCase {
         }
     }
 
+    func testPdfPageStoresTheRoundedSize() {
+        let document = documentFromPdf(filename: "notes.pdf", pages: [(width: 100.123456789, height: 80.000001)])
+        XCTAssertEqual(document.pages[0].width, 100.12346)
+        XCTAssertEqual(document.pages[0].height, 80)
+        XCTAssertEqual(document.pages[0].node.value(forAttribute: "width"), "100.12346")
+        XCTAssertEqual(document.pages[0].node.value(forAttribute: "height"), "80")
+    }
+
+    func testUndoAndRedoReportWhetherTheNextStepIsStructural() throws {
+        let document = blankLinedDocument()
+        let history = History()
+        XCTAssertFalse(history.undoIsStructural)
+        XCTAssertFalse(history.redoIsStructural)
+        history.push([try insertStroke(document, pageIndex: 0, stroke: sampleStroke())])
+        XCTAssertFalse(history.undoIsStructural)
+        _ = history.undo(document)
+        history.pushStructure(NoopStructure(), pages: [0])
+        XCTAssertTrue(history.undoIsStructural)
+        XCTAssertFalse(history.redoIsStructural)
+        _ = history.undo(document)
+        XCTAssertFalse(history.undoIsStructural)
+        XCTAssertTrue(history.redoIsStructural)
+        _ = history.redo(document)
+        XCTAssertTrue(history.undoIsStructural)
+        XCTAssertFalse(history.redoIsStructural)
+    }
+
+    func testAppendKeepsEarlierNodeIdentity() throws {
+        let document = blankLinedDocument()
+        let layer = document.pages[0].layers[0]
+        let stamp = XmlText("stamp")
+        layer.node.children.append(.text(stamp))
+        _ = try insertStroke(document, pageIndex: 0, stroke: sampleStroke())
+        XCTAssertTrue(layer.node.children.contains { node in
+            if case .text(let text) = node { return text === stamp }
+            return false
+        })
+        XCTAssertEqual(layer.elements.count, 1)
+        let kept = layer.node.children
+        let edit = Edit(
+            pageIndex: 0,
+            layerIndex: 0,
+            index: 0,
+            removed: [],
+            inserted: [Piece(model: .stroke(sampleStroke()), node: strokeToNode(sampleStroke()))]
+        )
+        applyEdit(document, edit)
+        XCTAssertEqual(layer.elements.count, 2)
+        XCTAssertTrue(layer.node.children[0].element === kept[0].element || layer.node.children.contains { node in
+            if case .text(let text) = node { return text === stamp }
+            return false
+        })
+    }
+
     func testBlankDocumentIsALinedA4Page() {
         let document = blankLinedDocument()
         XCTAssertEqual(document.creator, "xournal-ios")
@@ -82,6 +136,11 @@ final class HistoryTests: XCTestCase {
             XCTFail("expected lined paper")
         }
     }
+}
+
+private final class NoopStructure: StructureStep {
+    func undo(_ document: XoppDocument) {}
+    func redo(_ document: XoppDocument) {}
 }
 
 private extension Element {

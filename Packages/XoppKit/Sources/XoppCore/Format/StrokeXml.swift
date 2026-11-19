@@ -13,7 +13,7 @@ public func formatLineStyle(_ dashes: [Double]) -> String? {
     for (name, pattern) in namedDashes {
         if dashes.elementsEqual(pattern) { return name }
     }
-    let body = dashes.map { String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), $0) }.joined(separator: " ")
+    let body = dashes.map { String(format: "%.2f", $0) }.joined(separator: " ")
     return "cust: \(body)"
 }
 

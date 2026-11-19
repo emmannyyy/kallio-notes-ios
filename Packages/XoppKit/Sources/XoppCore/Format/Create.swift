@@ -73,6 +73,8 @@ public func documentFromPdf(filename: String, pages: [(width: Double, height: Do
         .text(XmlText("\n")),
     ]
     for (index, size) in pages.enumerated() {
+        let width = roundedPageSize(size.width)
+        let height = roundedPageSize(size.height)
         let background = XmlElement(
             name: "background",
             attrs: [
@@ -86,8 +88,8 @@ public func documentFromPdf(filename: String, pages: [(width: Double, height: Do
         let pageNode = XmlElement(
             name: "page",
             attrs: [
-                XmlAttr(name: "width", value: formatCreateNumber(size.width)),
-                XmlAttr(name: "height", value: formatCreateNumber(size.height)),
+                XmlAttr(name: "width", value: formatCreateNumber(width)),
+                XmlAttr(name: "height", value: formatCreateNumber(height)),
             ],
             children: [
                 .text(XmlText("\n")),
@@ -102,8 +104,8 @@ public func documentFromPdf(filename: String, pages: [(width: Double, height: Do
         let layer = Layer(name: nil, elements: [], node: layerNode, visible: true)
         pageModels.append(
             Page(
-                width: size.width,
-                height: size.height,
+                width: width,
+                height: height,
                 background: .pdf(pageIndex: index, filename: filename, domain: "absolute"),
                 layers: [layer],
                 node: pageNode
@@ -129,8 +131,12 @@ public func documentFromPdf(filename: String, pages: [(width: Double, height: Do
 }
 
 /// At most 5 decimal places, the way `create.ts` `num` writes a page size.
+func roundedPageSize(_ n: Double) -> Double {
+    (n * 100_000).rounded() / 100_000
+}
+
 func formatCreateNumber(_ n: Double) -> String {
-    let rounded = (n * 100_000).rounded() / 100_000
+    let rounded = roundedPageSize(n)
     var s = String(format: "%.10f", locale: Locale(identifier: "en_US_POSIX"), rounded)
     if s.contains(".") {
         while s.last == "0" { s.removeLast() }

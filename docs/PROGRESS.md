@@ -5,7 +5,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | Milestone | Status | Notes |
 | --- | --- | --- |
 | M0 Scaffolding | blocked | Package tests and app build passed. UI smoke test not run: `df -g` shows 2 GB free. |
-| M1a Core types and stroke builder | done | `scripts/test.sh`: 35 tests, 0 failures. Goldens in `Fixtures/goldens/m1a.json`. |
+| M1a Core types and stroke builder | done | `scripts/test.sh`: 43 tests, 0 failures after the review fixes. Goldens in `Fixtures/goldens/m1a.json`. |
 | M1b Stroke painter and wet-ink planner | not started | |
 | M1c Canvas shell | not started | |
 | M1d Wet ink and input pipeline | not started | |
@@ -68,3 +68,8 @@ Behaviour that is not a straight copy of the web file:
 - `applyEdit` / `revertEdit` bump `page.revision` (plan 4.2). The web's `applyEdit` does not.
 - `formatXoppNumber` follows `format/numberFormat.ts`. Apple's `%e` prints `E`, so the exponent marker is rewritten to `e` before the same zero-stripping and two-digit padding. `String(format: "%.8g")` does not match those strings (`1e-05`, `12345679`, `595.27559`).
 - Golden JSON lives in `Fixtures/goldens/`, which is the path this milestone was given. Plan section 3.5 says `Fixtures/vectors/`.
+
+Review fixes, same milestone, still no simulator. `scripts/test.sh`: 43 tests, 0 failures.
+
+- `formatXoppNumber` is one C `vsnprintf("%.8g")`. `110.222815` is `110.22281`, `100.015625` is `100.01562`, and `99999999.6` is `1e+08` (C wins the exact ties; the web goldens leave those out). The golden file now has 206 number cases, the node point text and `color`, a highlighter, a ball pen, a no-pressure stroke, light and strong finger stabiliser runs, and one pen run without times.
+- `sampleTime` falls back to `ProcessInfo.processInfo.systemUptime` (milliseconds), the same clock as `UITouch.timestamp`. Non-finite samples are dropped before a width step can trap. A stroke's point box is computed once. History exposes `undoIsStructural` and `redoIsStructural`. A PDF page stores the size rounded to 5 decimal places, the same numbers written into the node.
