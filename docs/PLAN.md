@@ -168,7 +168,7 @@ xournal-ios/
     Tests/
       XoppCoreTests/  XoppRenderTests/  XoppLatexTests/  XoppSyncTests/
       Fixtures/public/<name>/doc.xopp (+ ref/p-N.png, + expected.xml)   copied from xournal-web/fixtures/public
-      Fixtures/vectors/*.json                                           golden input/output from the web code
+      Fixtures/goldens/*.json                                           golden input/output from the web code
   App/                        the iPad app (UIKit + SwiftUI + supabase-swift)
     XournalApp.swift  Session/  Canvas/  Toolbar/  Tools/  Library/  Cloud/  Debug/  Resources/
   AppUITests/                 XCUITests
@@ -219,7 +219,7 @@ Why this split: everything with real logic is in the package and runs with `swif
 ### 3.5 Testing approach
 
 1. **Ported unit tests** (`swift test`): each web `*.test.ts` that covers a ported module becomes an XCTest file with the same cases.
-2. **Golden vectors** (`swift test`): `scripts/gen-goldens.sh` runs a small TypeScript script (lives in `xournal-ios/scripts`, executed with `../xournal-web/node_modules/.bin/tsx`, imports the web modules read-only) and writes JSON into `Tests/Fixtures/vectors/`: inputs and the web code's outputs for the stroke builder, stabiliser, eraser split, squiggle, recogniser, shapes, number formatting, and the web's re-serialised XML for each public fixture (`expected.xml`). The JSON is committed, so tests never need Node. Swift must produce the same numbers (tolerance 1e-9) and the same XML.
+2. **Golden vectors** (`swift test`): `scripts/gen-goldens.sh` runs a small TypeScript script (lives in `xournal-ios/scripts`, executed with `../xournal-web/node_modules/.bin/tsx`, imports the web modules read-only) and writes JSON into `Tests/Fixtures/goldens/`: inputs and the web code's outputs for the stroke builder, stabiliser, eraser split, squiggle, recogniser, shapes, number formatting, and the web's re-serialised XML for each public fixture (`expected.xml`). The JSON is committed, so tests never need Node. Swift must produce the same numbers (tolerance 1e-9) and the same XML.
 3. **Render compare** (`swift test`): render fixture pages at 72 dpi with `XoppRender`, compare with `ref/p-N.png` (Xournal++ 1.2.7's own render). Per-pixel compare with a colour threshold; report mismatch %.
 4. **Desktop Xournal++ check** (manual script, not in `test.sh`): `scripts/xournalpp-check.sh file.xopp` runs `/Applications/Xournal++.app/Contents/MacOS/xournalpp --create-img=… --export-png-dpi=72` on a file saved by our code and compares with our render. About 2 s per file, no simulator.
 5. **XCUITests** (`scripts/uitest.sh`, simulator, only where UI matters). XCUITest cannot fake a Pencil, so:
@@ -311,7 +311,7 @@ Writing (`xml.ts:176-188`, `strokeXml.ts`, `elementXml.ts`, `numberFormat.ts`, `
   - stroke: `tool, ts, fn, color, width, fill, capStyle, style` (`strokeXml.ts:45-63`); highlighter alpha `7f`, others `ff`; points as `x y x y …`.
   - text: `font, size, x, y, color, …` when the matrix is a plain scale + move (size is multiplied by the scale), else `font, size, matrix, color` (`elementXml.ts:13-49`); link: `align, font, size, matrix, color, url` (`:51-61`).
   - image / teximage: `text` first for teximage; `left, top, right, bottom, natural_size` when axis-aligned with a known pixel size, else `matrix` (`elementXml.ts:63-107`).
-- Numbers: C `%.8g` (`numberFormat.ts`). In Swift: `String(format: "%.8g", x)` with `0` for zero and negative zero. Dash lists: `cust: a b …` with two decimals (`strokeXml.ts:19-26`).
+- Numbers: C `%.8g` (`numberFormat.ts`), which is what Xournal++ writes. In Swift: `vsnprintf` with `"%.8g"` into a stack buffer, with `0` for zero, negative zero and non-finite values. Never `String(format:locale:)`: passing a `Locale` rounds twice (110.222815 comes out `110.22282`, C and the web give `110.22281`) and costs about 14 µs a number against 0.26 µs. Where the web differs from C, C wins: exact ties (100.015625 is `100.01562` in C, `100.01563` on the web) and 99999999.6 (`1e+08` in C). Goldens taken from the web must leave those inputs out; a Swift-only test pins them. Dash lists: `cust: a b …` with two decimals (`strokeXml.ts:19-26`).
 - New documents (`create.ts:10-37`): `creator="xournal-ios"`, `fileversion="4"`, the standard `<title>`, A4 lined page `595.275591 × 841.889764`, or one PDF-background page per PDF page with `domain="absolute"`.
 - gzip with zlib defaults. Byte-identical gzip is not a goal; identical XML is.
 
