@@ -46,7 +46,10 @@ let package = Package(
         .testTarget(
             name: "XoppRenderTests",
             dependencies: ["XoppRender"],
-            path: "Tests/XoppRenderTests"
+            path: "Tests/XoppRenderTests",
+            resources: [
+                .copy("Reference"),
+            ]
         ),
         .testTarget(
             name: "XoppLatexTests",

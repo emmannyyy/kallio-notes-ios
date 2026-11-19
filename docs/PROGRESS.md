@@ -6,7 +6,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | --- | --- | --- |
 | M0 Scaffolding | blocked | Package tests and app build passed. UI smoke test not run: `df -g` shows 2 GB free. |
 | M1a Core types and stroke builder | done | `scripts/test.sh`: 43 tests, 0 failures after the review fixes. Goldens in `Fixtures/goldens/m1a.json`. |
-| M1b Stroke painter and wet-ink planner | not started | |
+| M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 66 tests, 0 failures. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
 | M1c Canvas shell | not started | |
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
@@ -66,10 +66,42 @@ Behaviour that is not a straight copy of the web file:
 
 - New documents use `creator="xournal-ios"` (plan 4.3). The web writes `xournal-web`.
 - `applyEdit` / `revertEdit` bump `page.revision` (plan 4.2). The web's `applyEdit` does not.
-- `formatXoppNumber` follows `format/numberFormat.ts`. Apple's `%e` prints `E`, so the exponent marker is rewritten to `e` before the same zero-stripping and two-digit padding. `String(format: "%.8g")` does not match those strings (`1e-05`, `12345679`, `595.27559`).
+- `formatXoppNumber` was first ported from `format/numberFormat.ts`. The review fix below replaced that with one C `vsnprintf("%.8g")`, which is what Xournal++ writes.
 - Golden JSON lives in `Fixtures/goldens/`, which is the path this milestone was given. Plan section 3.5 says `Fixtures/vectors/`.
 
 Review fixes, same milestone, still no simulator. `scripts/test.sh`: 43 tests, 0 failures.
 
 - `formatXoppNumber` is one C `vsnprintf("%.8g")`. `110.222815` is `110.22281`, `100.015625` is `100.01562`, and `99999999.6` is `1e+08` (C wins the exact ties; the web goldens leave those out). The golden file now has 206 number cases, the node point text and `color`, a highlighter, a ball pen, a no-pressure stroke, light and strong finger stabiliser runs, and one pen run without times.
 - `sampleTime` falls back to `ProcessInfo.processInfo.systemUptime` (milliseconds), the same clock as `UITouch.timestamp`. Non-finite samples are dropped before a width step can trap. A stroke's point box is computed once. History exposes `undoIsStructural` and `redoIsStructural`. A PDF page stores the size rounded to 5 decimal places, the same numbers written into the node.
+
+## M1b — Stroke painter and wet-ink planner
+
+Core Graphics on macOS. `scripts/test.sh`: 66 tests, 0 failures (43 from M1a after the review fixes, 23 new). No simulator, no app build.
+
+`StrokePainter.draw(_:in:)` is the one painter. `StrokeContour` is the Xournal++ outline. `WetInkPlanner` picks the dirty rectangle, the tail and any older run that crosses it. `WetInkRenderer` draws that plan. `TileGrid` is the 512 px tile maths. `canAppendStroke` is the "this stroke would be painted last" check.
+
+Tolerances, any channel:
+
+| Check | Threshold | Limit |
+| --- | --- | --- |
+| Incremental frames vs one draw of the same points, inside the stroke box | 12 | < 0.5% |
+| Stroke drawn on top of a page vs drawn last in one pass | 0 | < 0.1% (measured 0) |
+| Xournal++ 1.2.7, 72 dpi, whole 180×100 page (`m1b-plain.png`) | 8 | < 0.5% (measured about 0.28%) |
+| Same reference | 16 | 0% |
+
+Also: a 2 pt line at scale 2 is 4 px tall; yellow highlighter on rgb(128, 128, 128) is (128, 128, 68) ± 2; butt / square / round caps and a 6-on 3-off dash match the covered lengths within 2–8 px.
+
+Deviations from the plan:
+
+- The planner does not keep a `Stroke` that shares `draft.points`. A retained copy would duplicate the whole point list on the next sample. Predicted points are extended on a copy of the tail only.
+- A wet highlighter is painted opaque, then multiplied at 0.47 once. Multiplying every partial frame darkens the joins, so the equality test uses that overlay composite. The view that applies the multiply is still M1d.
+- Core Graphics' arc `clockwise` flag is inverted by the y-down flip, so canvas clockwise arcs pass `clockwise: false`.
+- `WetInkPlanner.reset()` counts one full redraw. The 600-frame loop does not add another.
+- Tiles are 512 px, from plan section 2.5. The web app has no tile module to port.
+- The append test's "page" is white plus strokes. Paper, text and PDF painters are later milestones. The Xournal++ PNG is one synthetic page (pen, dashed butt, pressure outline, highlighter), not the public fixtures.
+
+Open:
+
+- Filled highlighter boxes are checked for the multiply colour, not against Xournal++.
+- Public-fixture page compares wait until the parser and the other painters exist (M2d).
+- No iPad check.

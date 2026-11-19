@@ -12,3 +12,5 @@ Secrets.xcconfig
 *.local.xcconfig
 .env*
 fixtures/private/
+# Scratch renders (Xournal++ diffs). Small goldens live under Tests/Fixtures.
+.diff/
