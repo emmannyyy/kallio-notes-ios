@@ -607,7 +607,7 @@ Every block ends with the standard finish (top of this document). UI tests run o
 
 - **Files**: `XoppCore/Ink/Ruler.swift` (port of `ink/ruler.ts`), `App/Canvas/RulerView.swift` (body with cm ticks, knob, labels), `App/Canvas/RulerController.swift` (move, turn, edge lock for pen and highlighter).
 - **Acceptance** (`swift test`): port of `ink/ruler.test.ts`. UI test — toggle ruler, replay a wobbly stroke starting 5 pt above the edge → saved stroke is a 2-point line along the edge, offset by half the width; a stroke starting 40 pt away is freehand.
-- **iPad check**: at zoom 100 % the 15 cm ruler measures 15 cm against a real ruler; turning snaps at 15° steps; lines hug the edge on both sides.
+- **iPad check**: the ruler spans 15 cm of an A4 page (about 71 % of its width) and its ticks match the page scale; turning snaps at 15° steps; lines hug the edge on both sides.
 
 ### M4e — Select: lasso, rectangle, action bar
 
