@@ -1,0 +1,9 @@
+// Shared build settings. A missing secrets or signing file is fine:
+// the app builds and runs local-only.
+
+SUPABASE_HOST =
+SUPABASE_ANON_KEY =
+DEVELOPMENT_TEAM =
+
+#include? "Secrets.xcconfig"
+#include? "Signing.local.xcconfig"
