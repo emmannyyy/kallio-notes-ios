@@ -2,8 +2,9 @@ import CoreGraphics
 import XoppCore
 
 /// One stroke painter for wet ink, tiles, thumbnails and export.
-/// The context is y-down (see `BitmapContext`). Highlighter ink is multiply at alpha 0.47,
-/// unless the stroke is filled, in which case the fill goes through an off-screen mask.
+/// The context is y-down (see `BitmapContext`). Highlighter ink is multiply at alpha 0.47.
+/// A filled highlighter paints opaque into a transparency layer, then that layer is multiplied
+/// once, so the same path works in a PDF context (which reports a zero bitmap size).
 public enum StrokePainter {
     public static let highlighterAlpha = 0.47
 
@@ -51,36 +52,20 @@ public enum StrokePainter {
 
         if highlighter {
             let alpha = fill != -1 ? Double(fill) / 255 : highlighterAlpha
-            let paint = { (target: CGContext) in
-                setStroke(target, rgb, alpha: 1)
-                setFill(target, rgb, alpha: 1)
-                target.setLineWidth(CGFloat(width))
-                target.setLineCap(cgCap(cap))
-                target.setLineJoin(.round)
-                setDash(target, dashes)
-                target.beginPath()
-                trace(target, span)
-                if fill != -1 { target.fillPath() }
-                let first = span[0]
-                let last = span[span.count - 1]
-                let zero = span.count == 2 && first.x == last.x && first.y == last.y
-                if zero && cap == .round {
-                    target.beginPath()
-                    target.addArc(
-                        center: CGPoint(x: first.x, y: first.y),
-                        radius: CGFloat(width / 2),
-                        startAngle: 0,
-                        endAngle: CGFloat(tau),
-                        clockwise: false
-                    )
-                    target.fillPath()
-                } else if !(zero && cap == .round) {
-                    if fill != -1 { target.beginPath(); trace(target, span) }
-                    target.strokePath()
-                }
-            }
             if fill != -1 {
-                blitColoredMask(context, alpha: alpha, paint: paint)
+                // Group the opaque fill and stroke, then multiply the group once.
+                context.setBlendMode(.multiply)
+                context.setAlpha(CGFloat(alpha))
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+                context.setBlendMode(.normal)
+                context.setAlpha(1)
+                setStroke(context, rgb, alpha: 1)
+                setFill(context, rgb, alpha: 1)
+                context.beginPath()
+                trace(context, span)
+                context.fillPath()
+                drawNoPressure(context, width: width, cap: cap, dashes: dashes, span: span)
+                context.endTransparencyLayer()
             } else {
                 context.setBlendMode(.multiply)
                 context.setAlpha(CGFloat(alpha))
@@ -118,8 +103,28 @@ private func setFill(_ ctx: CGContext, _ color: Rgba, alpha: CGFloat) {
     ctx.setFillColor(red: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255, blue: CGFloat(color.b) / 255, alpha: alpha)
 }
 
+/// A dash list is painted only when every length is finite and non-negative and the pattern
+/// actually advances. `cust: 0 0` and a negative length would otherwise hang the contour walker,
+/// so those strokes are solid.
+func dashesPaint(_ dashes: [Double]) -> Bool {
+    guard !dashes.isEmpty else { return false }
+    var sum = 0.0
+    for dash in dashes {
+        if !dash.isFinite || dash < 0 { return false }
+        sum += dash
+    }
+    return sum > 1e-6
+}
+
 private func setDash(_ ctx: CGContext, _ dashes: [Double]) {
-    ctx.setLineDash(phase: 0, lengths: dashes.map { CGFloat($0) })
+    guard dashesPaint(dashes) else {
+        ctx.setLineDash(phase: 0, lengths: [])
+        return
+    }
+    var lengths: [CGFloat] = []
+    lengths.reserveCapacity(dashes.count)
+    for dash in dashes { lengths.append(CGFloat(dash)) }
+    ctx.setLineDash(phase: 0, lengths: lengths)
 }
 
 private func trace(_ ctx: CGContext, _ span: StrokePointSpan) {
@@ -205,7 +210,7 @@ private func drawPressure(_ ctx: CGContext, dashes: [Double], span: StrokePointS
                 endAngle: CGFloat(tau),
                 clockwise: false
             )
-        } else if !dashes.isEmpty {
+        } else if dashesPaint(dashes) {
             addDashedContour(ctx, portion, dashes)
         } else {
             addContour(ctx, portion)
@@ -214,30 +219,3 @@ private func drawPressure(_ ctx: CGContext, dashes: [Double], span: StrokePointS
     }
 }
 
-/// Filled highlighter: paint opaque into a mask, then multiply that image on at `alpha`.
-private func blitColoredMask(_ ctx: CGContext, alpha: Double, paint: (CGContext) -> Void) {
-    let width = ctx.width
-    let height = ctx.height
-    guard width > 0, height > 0, let space = ctx.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return }
-    guard let off = CGContext(
-        data: nil,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: space,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    ) else { return }
-    off.concatenate(ctx.ctm)
-    off.setAllowsAntialiasing(true)
-    off.setShouldAntialias(true)
-    off.setLineJoin(.round)
-    paint(off)
-    guard let image = off.makeImage() else { return }
-    ctx.saveGState()
-    ctx.concatenate(ctx.ctm.inverted())
-    ctx.setBlendMode(.multiply)
-    ctx.setAlpha(CGFloat(alpha))
-    ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-    ctx.restoreGState()
-}

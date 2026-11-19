@@ -13,18 +13,22 @@ public struct StrokePoint: Hashable, Sendable {
     }
 }
 
-/// Axis-aligned box of a stroke's points, not its width. Computed once: a committed stroke is never mutated.
+/// Axis-aligned box of a stroke's points, not its ink. Computed once: a committed stroke is never mutated.
+/// `maxWidth` is the widest the ink gets (`width`, or the largest positive point width). Tile culling
+/// grows the box by half of this.
 public struct StrokeBounds: Equatable, Sendable {
     public var minX: Double
     public var minY: Double
     public var maxX: Double
     public var maxY: Double
+    public var maxWidth: Double
 
-    public init(minX: Double, minY: Double, maxX: Double, maxY: Double) {
+    public init(minX: Double, minY: Double, maxX: Double, maxY: Double, maxWidth: Double) {
         self.minX = minX
         self.minY = minY
         self.maxX = maxX
         self.maxY = maxY
+        self.maxWidth = maxWidth
     }
 }
 
@@ -91,13 +95,16 @@ public final class Stroke: Equatable, Sendable {
             var minY = first.y
             var maxX = first.x
             var maxY = first.y
+            var widest = width.isFinite ? width : 0
+            if first.z.isFinite && first.z > widest { widest = first.z }
             for point in points.dropFirst() {
                 if point.x < minX { minX = point.x }
                 if point.y < minY { minY = point.y }
                 if point.x > maxX { maxX = point.x }
                 if point.y > maxY { maxY = point.y }
+                if point.z.isFinite && point.z > widest { widest = point.z }
             }
-            box = StrokeBounds(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+            box = StrokeBounds(minX: minX, minY: minY, maxX: maxX, maxY: maxY, maxWidth: widest)
         } else {
             box = nil
         }

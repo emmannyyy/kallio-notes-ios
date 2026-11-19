@@ -70,6 +70,35 @@ final class StrokePainterTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(Int(pixel.b) - 0), 2)
     }
 
+    /// `cust: 0 0` used to spin forever inside the dashed contour. A zero or negative pattern is solid ink.
+    func testZeroSumDashesDrawAsSolid() throws {
+        let straight = [
+            StrokePoint(x: 8, y: 16, z: -1),
+            StrokePoint(x: 70, y: 16, z: -1),
+        ]
+        let pressured = [
+            StrokePoint(x: 8, y: 16, z: 2),
+            StrokePoint(x: 40, y: 22, z: 3.5),
+            StrokePoint(x: 70, y: 14, z: -1),
+        ]
+        for points in [straight, pressured] {
+            let solid = try paintDashes([], points: points)
+            for dashes in [[0.0, 0.0], [0.0], [-2.0, 4.0], [Double.nan, 4.0]] {
+                let painted = try paintDashes(dashes, points: points)
+                let fraction = PixelCompare.mismatchFraction(
+                    painted,
+                    solid,
+                    in: CGRect(x: 0, y: 0, width: solid.width, height: solid.height),
+                    channelThreshold: 0
+                )
+                XCTAssertEqual(fraction, 0, "dashes \(dashes)")
+            }
+        }
+        XCTAssertFalse(dashesPaint([0, 0]))
+        XCTAssertFalse(dashesPaint([]))
+        XCTAssertTrue(dashesPaint([6, 3]))
+    }
+
     func testCapsAndDashCoverTheExpectedLengths() throws {
         let scale = 4.0
         let y = 8.0
@@ -214,6 +243,15 @@ private func renderLine(
         count += 1
     }
     return count
+}
+
+private func paintDashes(_ dashes: [Double], points: [StrokePoint]) throws -> BitmapContext {
+    let bitmap = try bitmap(width: 160, height: 48)
+    bitmap.fill(white)
+    bitmap.setPageTransform(scaleX: 2, scaleY: 2)
+    let stroke = Stroke(tool: "pen", color: black, width: 2, points: points, dashes: dashes)
+    StrokePainter.draw(stroke, in: bitmap.context)
+    return bitmap
 }
 
 private func lineStroke(color: Rgba, width: Double, y: Double, x0: Double, x1: Double) -> Stroke {

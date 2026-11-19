@@ -7,6 +7,8 @@ import XoppCore
 /// view supplies highlighter multiply. Otherwise the draft's own tool is used, so a frame
 /// matches a committed draw of the same points.
 public enum WetInkRenderer {
+    /// Bitmap helper. Puts the context back into y-down pixels, then draws.
+    /// The caller's transform is restored.
     public static func draw(
         _ frame: WetFrame,
         confirmed: [StrokePoint],
@@ -18,33 +20,60 @@ public enum WetInkRenderer {
         regionFill: Rgba?,
         opaqueOverlay: Bool
     ) {
-        guard let region = frame.region, region.width > 0, region.height > 0 else { return }
         let ctx = bitmap.context
         ctx.saveGState()
         bitmap.resetToPixels()
-        ctx.beginPath()
-        ctx.addRect(region)
-        ctx.clip()
+        draw(
+            frame,
+            confirmed: confirmed,
+            tool: tool,
+            color: color,
+            width: width,
+            view: view,
+            into: ctx,
+            regionFill: regionFill,
+            opaqueOverlay: opaqueOverlay
+        )
+        ctx.restoreGState()
+    }
+
+    /// `context` is already y-down pixels (a tile, a PDF page, or a bitmap after `resetToPixels`).
+    public static func draw(
+        _ frame: WetFrame,
+        confirmed: [StrokePoint],
+        tool: DrawingTool,
+        color: Rgba,
+        width: Double,
+        view: InkView,
+        into context: CGContext,
+        regionFill: Rgba?,
+        opaqueOverlay: Bool
+    ) {
+        guard let region = frame.region, region.width > 0, region.height > 0 else { return }
+        context.saveGState()
+        context.beginPath()
+        context.addRect(region)
+        context.clip()
         if let regionFill {
-            ctx.setFillColor(
+            context.setFillColor(
                 red: CGFloat(regionFill.r) / 255,
                 green: CGFloat(regionFill.g) / 255,
                 blue: CGFloat(regionFill.b) / 255,
                 alpha: CGFloat(regionFill.a) / 255
             )
-            ctx.fill(region)
+            context.fill(region)
         } else {
-            ctx.clear(region)
+            context.clear(region)
         }
-        ctx.translateBy(x: CGFloat(-view.x * view.sx), y: CGFloat(-view.y * view.sy))
-        ctx.scaleBy(x: CGFloat(view.sx), y: CGFloat(view.sy))
+        context.translateBy(x: CGFloat(-view.x * view.sx), y: CGFloat(-view.y * view.sy))
+        context.scaleBy(x: CGFloat(view.sx), y: CGFloat(view.sy))
 
         let drawnTool = opaqueOverlay ? DrawingTool.pen.rawValue : tool.rawValue
         var drawnColor = color
         drawnColor.a = 255
         for run in frame.runs where run.count >= 2 {
             StrokePainter.draw(
-                in: ctx,
+                in: context,
                 tool: drawnTool,
                 color: drawnColor,
                 width: width,
@@ -57,7 +86,7 @@ public enum WetInkRenderer {
         }
         if frame.tail.count >= 2 {
             StrokePainter.draw(
-                in: ctx,
+                in: context,
                 tool: drawnTool,
                 color: drawnColor,
                 width: width,
@@ -67,6 +96,6 @@ public enum WetInkRenderer {
                 dashes: []
             )
         }
-        ctx.restoreGState()
+        context.restoreGState()
     }
 }

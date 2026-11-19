@@ -6,7 +6,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | --- | --- | --- |
 | M0 Scaffolding | blocked | Package tests and app build passed. UI smoke test not run: `df -g` shows 2 GB free. |
 | M1a Core types and stroke builder | done | `scripts/test.sh`: 43 tests, 0 failures after the review fixes. Goldens in `Fixtures/goldens/m1a.json`. |
-| M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 66 tests, 0 failures. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
+| M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 68 tests, 0 failures after the review fixes. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
 | M1c Canvas shell | not started | |
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
@@ -100,8 +100,15 @@ Deviations from the plan:
 - Tiles are 512 px, from plan section 2.5. The web app has no tile module to port.
 - The append test's "page" is white plus strokes. Paper, text and PDF painters are later milestones. The Xournal++ PNG is one synthetic page (pen, dashed butt, pressure outline, highlighter), not the public fixtures.
 
+Review fixes, still no simulator. `scripts/test.sh`: 68 tests, 0 failures.
+
+- A dash pattern that does not advance (`cust: 0 0`, a negative length, NaN) is painted solid. The contour walker no longer loops on a zero sum.
+- `peekRegion` does not move `baked` or `stale`. `frame(predicted:mustCover:)` unions the draw rect before it chooses crossing runs. Two peeks and then one frame match one frame. `WetInkRenderer` also draws into a plain `CGContext`.
+- A filled highlighter is an opaque transparency layer multiplied once, including in a PDF context. `formatXoppNumber` uses `vsnprintf_l` with a nil locale. `StrokeBounds.maxWidth` is the widest ink, for tile culling.
+
 Open:
 
 - Filled highlighter boxes are checked for the multiply colour, not against Xournal++.
 - Public-fixture page compares wait until the parser and the other painters exist (M2d).
 - No iPad check.
+- Swift's Darwin overlay does not import `vsnprintf_l`, so the call is a `@_silgen_name` declaration of that C function. The locale argument is nil.

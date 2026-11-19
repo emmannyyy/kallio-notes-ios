@@ -160,6 +160,18 @@ final class StrokeBuilderTests: XCTestCase {
         XCTAssertEqual(bounds?.minY, -3)
         XCTAssertEqual(bounds?.maxX, 4)
         XCTAssertEqual(bounds?.maxY, 2)
+        XCTAssertEqual(bounds?.maxWidth, 1)
+        let pressured = Stroke(
+            tool: "pen",
+            color: black,
+            width: 1.5,
+            points: [
+                StrokePoint(x: 0, y: 0, z: 0.4),
+                StrokePoint(x: 2, y: 1, z: 4.25),
+                StrokePoint(x: 3, y: 1, z: -1),
+            ]
+        )
+        XCTAssertEqual(pressured.bounds?.maxWidth, 4.25)
         XCTAssertEqual(stroke, stroke)
         let copy = Stroke(tool: "pen", color: black, width: 1, points: points)
         XCTAssertEqual(stroke, copy)

@@ -137,6 +137,37 @@ final class WetInkPlannerTests: XCTestCase {
         XCTAssertLessThanOrEqual(region.maxX, 600)
     }
 
+    func testTwoPeeksThenOneFrameMatchOneFrame() {
+        let predicted = [Sample(x: 28, y: 40, pressure: 0.4), Sample(x: 32, y: 44, pressure: 0.6)]
+        let peeked = makePlanner(samples: 12)
+        let once = makePlanner(samples: 12)
+        let drawsBefore = peeked.planner.tailDraws
+        let firstPeek = peeked.planner.peekRegion(predicted: predicted)
+        let secondPeek = peeked.planner.peekRegion(predicted: predicted)
+        XCTAssertEqual(peeked.planner.tailDraws, drawsBefore)
+        XCTAssertEqual(peeked.planner.fullRedraws, once.planner.fullRedraws)
+        XCTAssertEqual(firstPeek, secondPeek)
+
+        let afterPeeks = peeked.planner.frame(predicted: predicted)
+        let direct = once.planner.frame(predicted: predicted)
+        XCTAssertEqual(afterPeeks.region, direct.region)
+        XCTAssertEqual(afterPeeks.region, firstPeek)
+        XCTAssertEqual(afterPeeks.runs, direct.runs)
+        XCTAssertEqual(afterPeeks.tail, direct.tail)
+        XCTAssertEqual(afterPeeks.touchedPoints, direct.touchedPoints)
+        XCTAssertEqual(peeked.planner.tailDraws, once.planner.tailDraws)
+        XCTAssertEqual(peeked.planner.fullRedraws, once.planner.fullRedraws)
+
+        let cover = CGRect(x: 0, y: 0, width: 80, height: 40)
+        let expanded = peeked.planner.frame(predicted: [], mustCover: cover)
+        let plain = once.planner.frame(predicted: [])
+        let expandedRegion = try! XCTUnwrap(expanded.region)
+        XCTAssertLessThanOrEqual(expandedRegion.minX, cover.minX)
+        XCTAssertLessThanOrEqual(expandedRegion.minY, cover.minY)
+        XCTAssertGreaterThanOrEqual(expandedRegion.maxX, min(cover.maxX, Double(peeked.planner.canvasWidth)))
+        XCTAssertGreaterThanOrEqual(expanded.touchedPoints, plain.touchedPoints)
+    }
+
     func testFountainClearRectCoversTheFullWidth() {
         let scale = 8.0
         let width = 6.0
@@ -167,6 +198,31 @@ final class WetInkPlannerTests: XCTestCase {
             }
         }
     }
+}
+
+private struct PlannedStroke {
+    var planner: WetInkPlanner
+}
+
+private func makePlanner(samples: Int) -> PlannedStroke {
+    let pageWidth = 595.0
+    let pageHeight = 842.0
+    let draft = beginStroke(.pen, color: black, width: 2, sample: Sample(x: 20, y: 40, pressure: 0.3))
+    let planner = WetInkPlanner(
+        canvasWidth: Int(pageWidth),
+        canvasHeight: Int(pageHeight),
+        pageWidth: pageWidth,
+        pageHeight: pageHeight,
+        draft: draft
+    )
+    planner.reset()
+    for index in 1...samples {
+        _ = extendStroke(draft, Sample(x: 20 + Double(index) * 3, y: 40 + Double(index % 3), pressure: 0.3))
+        if index < samples {
+            _ = planner.frame(predicted: [])
+        }
+    }
+    return PlannedStroke(planner: planner)
 }
 
 private func sampleAt(_ index: Int, pressure: Double? = nil) -> Sample {

@@ -72,12 +72,87 @@ public final class WetInkPlanner {
         fullRedraws += 1
     }
 
+    /// The rectangle a touch handler should invalidate. Does not advance `baked` or `stale`:
+    /// `frame` is what commits the plan, and it runs once, from inside `draw`.
+    public func peekRegion(predicted: [Sample]) -> CGRect? {
+        forecast(predicted: predicted).region
+    }
+
     /// Plan the new confirmed points and the predicted tail.
-    public func frame(predicted: [Sample]) -> WetFrame {
+    /// `mustCover` is a rectangle UIKit may already have cleared (often larger than the peek).
+    /// It is unioned into the region before the crossing runs are chosen.
+    /// State moves forward here, when the frame is planned for a draw, not when it is peeked.
+    public func frame(predicted: [Sample], mustCover: CGRect? = nil) -> WetFrame {
+        let points = draft.points
+        let count = points.count
+        let planned = forecast(predicted: predicted)
+        baked = planned.nextBaked
+        stale = planned.nextStale
+        let region = snap(union(planned.region, mustCover))
+        guard count > 0, canvasWidth > 0, canvasHeight > 0, let region else {
+            return WetFrame(region: nil, tail: planned.tail, runs: [], touchedPoints: 0)
+        }
+
+        let tailStart = planned.tailStart
+        let padding = pad
+        var runs: [Range<Int>] = []
+        var touched = planned.tail.count >= 2 ? planned.tail.count : 0
+        var runStart: Int?
+        var runEnd = 0
+        func flush() {
+            guard let startIndex = runStart else { return }
+            let from = max(0, startIndex - 1)
+            let through = min(runEnd + 1, tailStart)
+            if through > from {
+                let range = from..<(through + 1)
+                if range.count >= 2 {
+                    runs.append(range)
+                    touched += range.count
+                }
+            }
+            runStart = nil
+        }
+        if tailStart > 0 {
+            for index in 0..<tailStart where index + 1 < count {
+                let start = points[index]
+                let end = points[index + 1]
+                let minX = (min(start.x, end.x) - view.x) * view.sx - padding
+                let maxX = (max(start.x, end.x) - view.x) * view.sx + padding
+                let minY = (min(start.y, end.y) - view.y) * view.sy - padding
+                let maxY = (max(start.y, end.y) - view.y) * view.sy + padding
+                let misses = maxX < region.minX || minX > region.maxX || maxY < region.minY || minY > region.maxY
+                if misses {
+                    flush()
+                    continue
+                }
+                if runStart == nil || runEnd < index {
+                    flush()
+                    runStart = index
+                    runEnd = index + 1
+                } else {
+                    runEnd = index + 1
+                }
+            }
+        }
+        flush()
+        tailDraws += 1
+        return WetFrame(region: region, tail: planned.tail, runs: runs, touchedPoints: touched)
+    }
+
+    private struct Forecast {
+        var tail: [StrokePoint]
+        var region: CGRect?
+        var tailStart: Int
+        var nextBaked: Int
+        var nextStale: CGRect?
+    }
+
+    /// Tail, dirty rectangle and the baked index this frame would commit. Reads only.
+    private func forecast(predicted: [Sample]) -> Forecast {
         let points = draft.points
         let count = points.count
         guard count > 0, canvasWidth > 0, canvasHeight > 0 else {
-            return WetFrame(region: nil, tail: [], runs: [], touchedPoints: 0)
+            return Forecast(tail: [], region: nil, tailStart: 0, nextBaked: baked, nextStale: stale)
         }
         let tailStart = max(0, baked - 1)
         var tail: [StrokePoint] = []
@@ -93,6 +168,9 @@ public final class WetInkPlanner {
                 hasPressure: draft.hasPressure,
                 points: tail
             )
+            // Drop our reference first so `extendStroke` mutates the scratch buffer in place
+            // instead of copying the whole tail on the first predicted sample.
+            tail.removeAll(keepingCapacity: true)
             for sample in predicted {
                 _ = extendStroke(scratch, sample)
             }
@@ -101,49 +179,14 @@ public final class WetInkPlanner {
         if tail.count == 1 {
             tail.append(tail[0])
         }
-
-        let tailBox = box(of: tail, from: 0)
-        let region = snap(union(stale, tailBox))
         let nextBaked = max(0, count - 1 - Self.tailK)
-        stale = box(of: tail, from: nextBaked - tailStart)
-        baked = nextBaked
-        guard let region else {
-            return WetFrame(region: nil, tail: tail, runs: [], touchedPoints: 0)
-        }
-
-        let padding = pad
-        var raw: [(Int, Int)] = []
-        if tailStart > 0 {
-            for index in 0..<tailStart where index + 1 < count {
-                let start = points[index]
-                let end = points[index + 1]
-                let minX = (min(start.x, end.x) - view.x) * view.sx - padding
-                let maxX = (max(start.x, end.x) - view.x) * view.sx + padding
-                let minY = (min(start.y, end.y) - view.y) * view.sy - padding
-                let maxY = (max(start.y, end.y) - view.y) * view.sy + padding
-                if maxX < region.minX || minX > region.maxX || maxY < region.minY || minY > region.maxY { continue }
-                if let last = raw.last, last.1 >= index {
-                    raw[raw.count - 1].1 = index + 1
-                } else {
-                    raw.append((index, index + 1))
-                }
-            }
-        }
-
-        var runs: [Range<Int>] = []
-        var touched = tail.count >= 2 ? tail.count : 0
-        for (startIndex, endIndex) in raw {
-            let from = max(0, startIndex - 1)
-            let through = min(endIndex + 1, tailStart)
-            if through <= from { continue }
-            let range = from..<(through + 1)
-            if range.count >= 2 {
-                runs.append(range)
-                touched += range.count
-            }
-        }
-        tailDraws += 1
-        return WetFrame(region: region, tail: tail, runs: runs, touchedPoints: touched)
+        return Forecast(
+            tail: tail,
+            region: snap(union(stale, box(of: tail, from: 0))),
+            tailStart: tailStart,
+            nextBaked: nextBaked,
+            nextStale: box(of: tail, from: nextBaked - tailStart)
+        )
     }
 
     /// Half the widest the stroke can get, in device pixels, plus 2.
