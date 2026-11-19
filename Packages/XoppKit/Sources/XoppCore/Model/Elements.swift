@@ -194,12 +194,26 @@ public struct LegacyFrame: Hashable, Sendable {
     }
 }
 
-/// Points at the base64 text node. The bytes stay in the tree and are not copied.
+/// Points at the base64 text nodes. The bytes stay in the tree until `text` is read.
 public final class PayloadRef: @unchecked Sendable {
-    public let textNode: XmlText
+    /// Direct text children, in order. Empty when the image has no inline payload.
+    public let textNodes: [XmlText]
 
     public init(_ textNode: XmlText) {
-        self.textNode = textNode
+        self.textNodes = [textNode]
+    }
+
+    public init(textNodes: [XmlText]) {
+        self.textNodes = textNodes
+    }
+
+    public var textNode: XmlText? { textNodes.first }
+
+    /// Joined payload, whitespace preserved. This is the first time the bytes are copied.
+    public var text: String {
+        if textNodes.count == 1 { return textNodes[0].text }
+        if textNodes.isEmpty { return "" }
+        return textNodes.map(\.text).joined()
     }
 }
 

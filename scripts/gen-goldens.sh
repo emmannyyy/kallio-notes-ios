@@ -1,6 +1,7 @@
 #!/bin/bash
 # Generate golden vectors by running xournal-web (read-only) with tsx. No browser.
-# M1a writes stroke-builder and stabiliser vectors. M2b adds expected.xml.
+# M1a writes stroke-builder and stabiliser vectors.
+# M2a writes per-fixture parse counts and model signatures. M2b adds expected.xml.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,3 +23,4 @@ esac
 
 mkdir -p "$out"
 "$tsx" "$root/scripts/goldens/m1a.ts" "$out/m1a.json"
+"$tsx" "$root/scripts/goldens/m2a.ts" "$out/m2a.json"

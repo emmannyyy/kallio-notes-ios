@@ -10,7 +10,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. App build succeeded. UI test compiled, not run (2 GB free, headless Chrome running). |
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
-| M2a Read .xopp | not started | |
+| M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | not started | |
 | M2c Document session and local library | not started | |
 | M2d Draw text, images, formulas, paper | not started | |
@@ -135,3 +135,20 @@ Not run:
 
 - `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 2 GB available, and a headless Chrome is running. The guard wants 3 GB and no browser. The UI test was not started.
 - No iPad check.
+
+## M2a — Read `.xopp`
+
+Byte parser, gzip, number scan, and the model reader. `scripts/test.sh`: 87 tests, 0 failures (75 from M1c, 12 new). No simulator, no app build. Release check of the one perf test: `scripts/test.sh -c release --filter ParsePerfTests` passed.
+
+- All 12 public fixtures parse. Page, layer, element-kind, and background counts match `Fixtures/goldens/m2a.json`, and so does the model signature (tree, including whitespace, comments, preview bytes, and image payloads). The golden file is produced by `scripts/goldens/m2a.ts` through xournal-web's parser. Nothing was written into xournal-web.
+- Parsing cases from `format/roundtrip.test.ts` and `format/elementXml.test.ts`: fileversion 5, `pageno="2ll"`, pressure widths, custom dashes, `hi &amp; bye`, unknown `<foo>` kept with its comment, text `x`/`y`, rotated matrix text, teximage `&#10;` and legacy frame, pasted image bytes. `<timestamp>` stays in the tree and is not an element.
+- `scanDoubles` / `parseIntLoose` / `parseDoubleLoose` and the named and hex colours. Unclosed tags, comments, CDATA, processing instructions, and a bad gzip each throw `XoppFormatError` with a specific message. Plain XML is not inflated.
+- Image and teximage payloads stay a byte range on the source buffer until something reads `.text`. The 5 MB perf payload is still a range after `readXopp`. Stroke coordinates are scanned from that range, so they are not copied into a `String` either.
+- Perf, release, 20,663,166 bytes (100 pages × 500 strokes + a 5 MB image of `A`s, built in memory): **0.171 s**. The debug suite allows 45 s for the same test (measured 2.282 s) so `scripts/test.sh` stays green.
+
+Not ported, on purpose:
+
+- Serialising, and the "parse the saved file again" half of `roundtrip.test.ts`. That is M2b.
+- The write assertions in `elementXml.test.ts` (attribute order, `&#10;` inside a saved attribute, `resizeImage`). The parse-back values are covered by parsing the XML those writers emit.
+
+Deviation: an element or attribute name ends on a byte ≤ 32, `/`, or `>`. JavaScript's `\s` also treats a few Unicode spaces (for example U+00A0) as ending a name. None of the fixtures use those. Numbers go through C `strtod_l` with a nil locale; every fixture signature matched the web's `Number` scan.
