@@ -1,0 +1,10 @@
+.DS_Store
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+Secrets.xcconfig
+*.local.xcconfig
+.env*
+fixtures/private/
