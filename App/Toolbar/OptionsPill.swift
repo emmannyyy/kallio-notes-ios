@@ -5,11 +5,23 @@ import XoppCore
 final class OptionsPill: UIView {
     var onEraserMode: ((EraserMode) -> Void)?
     var onSelectMode: ((Bool) -> Void)?
+    var onTextFont: ((String) -> Void)?
+    var onTextSize: ((Double) -> Void)?
+    var onTextColor: ((Rgba) -> Void)?
     let whole = UIButton(type: .system)
     let split = UIButton(type: .system)
     let rect = UIButton(type: .system)
     let lasso = UIButton(type: .system)
     let note = UILabel()
+    private var fontButtons: [UIButton] = []
+    private var sizeButtons: [UIButton] = []
+    private var colorButtons: [UIButton] = []
+    private var mode: Mode = .note
+    private var textFont = TextFonts.default
+    private var textSize = TextFonts.defaultSize
+    private var textColor = black
+
+    private enum Mode { case eraser, select, note, text }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -37,6 +49,47 @@ final class OptionsPill: UIView {
         addSubview(note)
         rect.isHidden = true
         lasso.isHidden = true
+        for (index, family) in TextFonts.families.enumerated() {
+            let button = UIButton(type: .system)
+            button.setTitle(TextFonts.label(family), for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+            button.setTitleColor(BarChrome.ink, for: .normal)
+            button.accessibilityIdentifier = "font-\(index)"
+            button.accessibilityLabel = family
+            button.tag = index
+            button.layer.cornerRadius = 8
+            button.addTarget(self, action: #selector(pickFont(_:)), for: .touchUpInside)
+            button.isHidden = true
+            fontButtons.append(button)
+            addSubview(button)
+        }
+        for (index, size) in TextFonts.sizes.enumerated() {
+            let button = UIButton(type: .system)
+            button.setTitle(String(Int(size)), for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+            button.accessibilityIdentifier = "text-size-\(Int(size))"
+            button.accessibilityLabel = "Text size \(Int(size))"
+            button.tag = index
+            button.layer.cornerRadius = 8
+            button.addTarget(self, action: #selector(pickSize(_:)), for: .touchUpInside)
+            button.isHidden = true
+            sizeButtons.append(button)
+            addSubview(button)
+        }
+        for (index, entry) in paletteColors.enumerated() {
+            let button = UIButton(type: .custom)
+            button.backgroundColor = BarChrome.uiColor(entry.color)
+            button.layer.cornerRadius = 12
+            button.layer.borderWidth = 1
+            button.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
+            button.accessibilityLabel = entry.name
+            button.accessibilityIdentifier = "text-color-\(index)"
+            button.tag = index
+            button.addTarget(self, action: #selector(pickColor(_:)), for: .touchUpInside)
+            button.isHidden = true
+            colorButtons.append(button)
+            addSubview(button)
+        }
         isHidden = true
     }
 
@@ -44,7 +97,9 @@ final class OptionsPill: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func showEraser(mode: EraserMode) {
+        self.mode = .eraser
         isHidden = false
+        showChoices(text: false)
         whole.isHidden = false
         split.isHidden = false
         note.isHidden = true
@@ -56,7 +111,9 @@ final class OptionsPill: UIView {
     }
 
     func showSelect(lasso on: Bool) {
+        mode = .select
         isHidden = false
+        showChoices(text: false)
         whole.isHidden = true
         split.isHidden = true
         note.isHidden = true
@@ -68,7 +125,9 @@ final class OptionsPill: UIView {
     }
 
     func showNote(_ text: String) {
+        mode = .note
         isHidden = false
+        showChoices(text: false)
         whole.isHidden = true
         split.isHidden = true
         rect.isHidden = true
@@ -78,8 +137,34 @@ final class OptionsPill: UIView {
         accessibilityLabel = "Tool options"
     }
 
+    func showText(font: String, size: Double, color: Rgba) {
+        mode = .text
+        textFont = font
+        textSize = size
+        textColor = color
+        isHidden = false
+        whole.isHidden = true
+        split.isHidden = true
+        rect.isHidden = true
+        lasso.isHidden = true
+        note.isHidden = true
+        showChoices(text: true)
+        refreshText()
+        accessibilityLabel = "Text options"
+        setNeedsLayout()
+    }
+
+    func fittingSize(maxWidth: CGFloat) -> CGSize {
+        if mode == .text {
+            return CGSize(width: min(640, max(360, maxWidth)), height: 118)
+        }
+        return CGSize(width: 280, height: 52)
+    }
+
     func hide() {
         isHidden = true
+        mode = .note
+        showChoices(text: false)
     }
 
     override func layoutSubviews() {
@@ -89,6 +174,23 @@ final class OptionsPill: UIView {
         rect.frame = CGRect(x: 8, y: 8, width: 110, height: 36)
         lasso.frame = CGRect(x: 126, y: 8, width: 90, height: 36)
         note.frame = bounds.insetBy(dx: 12, dy: 8)
+        guard mode == .text else { return }
+        var x: CGFloat = 8
+        for button in fontButtons {
+            let width = button.sizeThatFits(CGSize(width: 200, height: 32)).width + 16
+            button.frame = CGRect(x: x, y: 8, width: width, height: 32)
+            x += width + 4
+        }
+        x = 8
+        for button in sizeButtons {
+            button.frame = CGRect(x: x, y: 44, width: 44, height: 32)
+            x += 48
+        }
+        x += 8
+        for button in colorButtons {
+            button.frame = CGRect(x: x, y: 48, width: 24, height: 24)
+            x += 28
+        }
     }
 
     private func style(_ button: UIButton, title: String, identifier: String) {
@@ -108,4 +210,51 @@ final class OptionsPill: UIView {
     @objc private func pickSplit() { onEraserMode?(.standard) }
     @objc private func pickRect() { onSelectMode?(false) }
     @objc private func pickLasso() { onSelectMode?(true) }
+
+    @objc private func pickFont(_ sender: UIButton) {
+        guard TextFonts.families.indices.contains(sender.tag) else { return }
+        textFont = TextFonts.families[sender.tag]
+        refreshText()
+        onTextFont?(textFont)
+    }
+
+    @objc private func pickSize(_ sender: UIButton) {
+        guard TextFonts.sizes.indices.contains(sender.tag) else { return }
+        textSize = TextFonts.sizes[sender.tag]
+        refreshText()
+        onTextSize?(textSize)
+    }
+
+    @objc private func pickColor(_ sender: UIButton) {
+        guard paletteColors.indices.contains(sender.tag) else { return }
+        textColor = paletteColors[sender.tag].color
+        refreshText()
+        onTextColor?(textColor)
+    }
+
+    private func showChoices(text: Bool) {
+        for button in fontButtons { button.isHidden = !text }
+        for button in sizeButtons { button.isHidden = !text }
+        for button in colorButtons { button.isHidden = !text }
+    }
+
+    private func refreshText() {
+        for (index, button) in fontButtons.enumerated() {
+            let on = TextFonts.families[index] == textFont
+            button.backgroundColor = on ? BarChrome.accent : BarChrome.pressed
+            button.setTitleColor(on ? .white : BarChrome.ink, for: .normal)
+        }
+        for (index, button) in sizeButtons.enumerated() {
+            let on = TextFonts.sizes[index] == textSize
+            button.backgroundColor = on ? BarChrome.accent : BarChrome.pressed
+            button.setTitleColor(on ? .white : BarChrome.ink, for: .normal)
+        }
+        for (index, button) in colorButtons.enumerated() {
+            let on = paletteColors[index].color.r == textColor.r
+                && paletteColors[index].color.g == textColor.g
+                && paletteColors[index].color.b == textColor.b
+            button.layer.borderWidth = on ? 2 : 1
+            button.layer.borderColor = (on ? BarChrome.accent : UIColor(white: 0, alpha: 0.35)).cgColor
+        }
+    }
 }

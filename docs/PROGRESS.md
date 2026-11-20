@@ -22,7 +22,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4d Ruler | done | On-page ruler, body move, knob turn, edge lock. UI: a stroke 5 pt above the edge becomes a 2-point line; one 40 pt away stays freehand. |
 | M4e Select | done | Rectangle and lasso, sprite drag, action bar. `SelectionTests` 3 passed on iPad Pro 11-inch (M5). |
 | M4f Multi-finger commands, clipboard, images | done | Classifier tests passed. `TouchCommandUITests` 5 passed on iPad Pro 11-inch (M5). |
-| M4g Text tool | not started | |
+| M4g Text tool | done | Tap to place, tap to edit. `scripts/test.sh`: 369 tests, 0 failures. App build succeeded. UI test not run (disk 2 GB). Xournal++ ink origin matches within 1 px. |
 | M4h LaTeX | not started | |
 | M4i Layers and page actions | done | Layer panel and the File menu page actions. `LayerPageTests` 2 passed on iPad Pro 11-inch (M5). |
 | M4j Page sidebar and paper templates | done | Thumbnails, reorder, templates. `PageSidebarTests` 2 passed. `movePages` / `deletePages` / template round-trip in `StructureTests`. |
@@ -605,6 +605,18 @@ Two-finger tap undoes and three-finger tap redoes. Three-finger pinch out pastes
 Deviation: the canvas is not a text view, so iPadOS's own three-finger editing gestures are not attached. The recogniser is the only listener, which is what keeps them from firing twice.
 
 iPad check: two-finger tap undo and three-finger tap redo never fire while writing with the palm down; three-finger pinch copies and pastes; paste a screenshot from another app; insert a photo and resize it.
+
+## M4g — Text tool
+
+Tap places a text box; tap an existing box to edit it. Empty text writes nothing. Clearing a box removes it, and one undo puts it back. The editor is a TextKit 1 `UITextView` on the page, scaled with the zoom, in the same PostScript face `TextPainter` uses. The first baseline is `ceil(ascender)` via a top inset, and later lines use the Pango line height. The page scrolls only when the field would sit under the keyboard. Fonts are Sans, Sans Bold, Arial, Arial Bold, Serif, and Bradley Hand Bold. Sizes are 12, 18, 24, and 36. Colour is the Xournal++ palette. New text is black, 12 pt, Sans.
+
+`ObjectsTests`: attribute order is `font`, `size`, `x`, `y`, `color`; a cleared new box is not an element. `TextSampleTests`: "Hello\\nthere" at (80, 120) paints with its ink on the box top. `scripts/xournalpp-check.sh` opened that file. The first dark pixel in the text column is row 123 in our render and in Xournal++ 1.2.
+
+`TextToolTests` was not run. The internal disk had 2 GB free, and `scripts/sim-guard.sh` requires 3 GB.
+
+Deviation: the editor does not wrap. Xournal++ 1.2 stores no width, and a new box has none. Scribble is the system text view; it was not exercised here.
+
+iPad check: the keyboard does not shove the page when the field is already on screen; the glyphs do not jump when editing ends; fonts and sizes apply; Scribble writes into the field.
 
 ## M4i — Layers and page actions
 

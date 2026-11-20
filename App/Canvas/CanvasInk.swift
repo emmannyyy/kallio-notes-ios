@@ -176,6 +176,11 @@ extension CanvasViewController {
         view.addGestureRecognizer(touchCommands)
         images = ImageInsertController()
         images.canvas = self
+        textTool = TextToolController()
+        textTool.attach(self)
+        toolbar.onTextFont = { [weak self] font in self?.textTool.setFont(font) }
+        toolbar.onTextSize = { [weak self] size in self?.textTool.setSize(size) }
+        toolbar.onTextColor = { [weak self] color in self?.textTool.setColor(color) }
         FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
         FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
         FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
@@ -424,6 +429,7 @@ extension CanvasViewController {
 
     func performUndo() {
         guard !penDown else { return }
+        textTool?.closeWithoutCommit()
         let structure = document.structureGeneration
         let before = document.pages.map(\.revision)
         let strokes = coordinator.peekUndoStrokes()
@@ -447,6 +453,7 @@ extension CanvasViewController {
 
     func performRedo() {
         guard !penDown else { return }
+        textTool?.closeWithoutCommit()
         let structure = document.structureGeneration
         let before = document.pages.map(\.revision)
         let strokes = coordinator.peekRedoStrokes()
@@ -1209,6 +1216,8 @@ extension CanvasViewController {
         case .eraser, .select, .text, .shape:
             break
         }
+        if tool != .text { textTool?.commit() }
+        textTool?.setEnabled(tool == .text)
         hover.cursorSuppressed = tool == .eraser
         if tool != .eraser {
             eraser?.hideRing()

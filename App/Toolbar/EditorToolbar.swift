@@ -29,6 +29,12 @@ final class EditorToolbar: UIView {
     var onZoomOut: (() -> Void)?
     var onZoomIn: (() -> Void)?
     var onFit: (() -> Void)?
+    var onTextFont: ((String) -> Void)?
+    var onTextSize: ((Double) -> Void)?
+    var onTextColor: ((Rgba) -> Void)?
+    private(set) var textFont = TextFonts.default
+    private(set) var textSize = TextFonts.defaultSize
+    private(set) var textColor = black
 
     let tools = ToolButtons()
     let presets = PenPresetsBar()
@@ -107,6 +113,18 @@ final class EditorToolbar: UIView {
             self?.pill.showSelect(lasso: lasso)
             self?.onSelectMode?(lasso)
         }
+        pill.onTextFont = { [weak self] font in
+            self?.textFont = font
+            self?.onTextFont?(font)
+        }
+        pill.onTextSize = { [weak self] size in
+            self?.textSize = size
+            self?.onTextSize?(size)
+        }
+        pill.onTextColor = { [weak self] color in
+            self?.textColor = color
+            self?.onTextColor?(color)
+        }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
         presets.onEndEditing = { [weak self] in self?.onEndEditing?() }
@@ -148,12 +166,18 @@ final class EditorToolbar: UIView {
             popover.isHidden = true
             parkPresets()
             pill.showSelect(lasso: selectLasso)
+        } else if tool == .text {
+            optionsOpen = true
+            popover.isHidden = true
+            parkPresets()
+            pill.showText(font: textFont, size: textSize, color: textColor)
         } else {
             optionsOpen = false
             popover.isHidden = true
             pill.hide()
             parkPresets()
         }
+        setNeedsLayout()
     }
 
     func setPage(page: Int, count: Int) {
@@ -209,7 +233,10 @@ final class EditorToolbar: UIView {
 
         let anchorButton = tools.button(for: tools.tool)
         let anchor = anchorButton.map { $0.convert($0.bounds, to: self) } ?? tools.frame
-        pill.frame = CGRect(x: max(8, anchor.minX), y: bounds.height + 6, width: 280, height: 52)
+        let pillSize = pill.fittingSize(maxWidth: bounds.width - 16)
+        var pillX = anchor.minX
+        pillX = min(max(8, pillX), max(8, bounds.width - 8 - pillSize.width))
+        pill.frame = CGRect(x: pillX, y: bounds.height + 6, width: pillSize.width, height: pillSize.height)
         let popSize = popover.sizeThatFits(bounds.size)
         var popX = anchor.midX - popSize.width / 2
         popX = min(max(8, popX), max(8, bounds.width - 8 - popSize.width))
@@ -291,7 +318,7 @@ final class EditorToolbar: UIView {
             return
         case .text:
             popover.isHidden = true
-            pill.showNote(placeholder(tool))
+            pill.showText(font: textFont, size: textSize, color: textColor)
             return
         default:
             popover.isHidden = true
@@ -359,6 +386,15 @@ final class EditorToolbar: UIView {
         }
     }
 
+    func applyTextStyle(font: String, size: Double, color: Rgba) {
+        textFont = font
+        textSize = size
+        textColor = color
+        if tools.tool == .text {
+            pill.showText(font: font, size: size, color: color)
+        }
+    }
+
     func setInk(color: Rgba, width: Double) {
         shownColor = color
         shownWidth = width
@@ -414,7 +450,7 @@ final class EditorToolbar: UIView {
 
     private func placeholder(_ tool: CanvasTool) -> String {
         switch tool {
-        case .text: return "Text arrives with the next update."
+        case .text: return ""
         case .shape: return "Shapes arrive with the next update."
         default: return ""
         }

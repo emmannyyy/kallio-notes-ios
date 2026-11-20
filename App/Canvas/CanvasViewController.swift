@@ -73,6 +73,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var selection: SelectionController!
     var touchCommands: MultiTouchCommandRecognizer!
     var images: ImageInsertController!
+    var textTool: TextToolController!
     var zoomBeforeThree: CGFloat?
     let layerPanel = LayerPanel()
     let pageSidebar = PageSidebar()
@@ -250,6 +251,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     func sync(_ event: ViewportEvent, refreshPreviews: Bool = true) {
         // No new tiles while the nib is down. The page cannot move, and a re-tile would blink.
         if penDown { return }
+        textTool?.relayout()
         if event == .settled {
             scrollView.snapPageOrigins()
         }
@@ -698,6 +700,27 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
     }
 
+    private func textFacts() -> (count: Int, x: Double, y: Double, body: String) {
+        var count = 0
+        var x = -1.0
+        var y = -1.0
+        var body = ""
+        for page in document.pages {
+            for layer in page.layers {
+                for element in layer.elements {
+                    guard case .text(let box) = element, box.kind == .text else { continue }
+                    if count == 0 {
+                        x = box.matrix.x
+                        y = box.matrix.y
+                        body = box.text
+                    }
+                    count += 1
+                }
+            }
+        }
+        return (count, x, y, body)
+    }
+
     private func imageCount() -> Int {
         document.pages.reduce(0) { pages, page in
             pages + page.layers.reduce(0) { count, layer in
@@ -726,6 +749,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let scales = scrollView.pageViews.flatMap { $0.tiles.readyImageScales }
         let meter = wetView.meter
         let visible = visibleStrokeRect()
+        let text = textFacts()
         var payload: [String: Any] = [
             "strokes": strokeCounts(),
             "undoDepth": coordinator?.undoCount ?? 0,
@@ -817,6 +841,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "selected": selection?.selection?.indexes.count ?? 0,
             "elementCount": elementCount(),
             "imageCount": imageCount(),
+            "textCount": text.count,
+            "textX": text.x,
+            "textY": text.y,
+            "textBody": text.body,
+            "textEditor": textTool?.editorText ?? "",
+            "textEditing": textTool?.isEditing ?? false,
             "strokeX": firstStrokePoint()?.x ?? -1,
             "strokeY": firstStrokePoint()?.y ?? -1,
             "replayScript": replayScript ?? "",

@@ -28,6 +28,50 @@ public func measureTextBox(_ box: TextBox) -> TextSize {
     return TextSize(width: laid.width, height: laid.height)
 }
 
+/// What the on-page editor needs so its glyphs sit on the same baselines as `TextPainter`.
+/// The PostScript name is the face `FontMap` draws with, bold included.
+public struct TextEditorMetrics: Sendable {
+    public var postScriptName: String
+    public var ascent: Double
+    public var lineHeight: Double
+    public var width: Double
+    public var height: Double
+
+    public init(postScriptName: String, ascent: Double, lineHeight: Double, width: Double, height: Double) {
+        self.postScriptName = postScriptName
+        self.ascent = ascent
+        self.lineHeight = lineHeight
+        self.width = width
+        self.height = height
+    }
+}
+
+/// An empty string is measured as a single space, the same stand-in the web editor uses.
+/// Width is at least `4 × size` (the web's 64 px box at a 16 px font, scaled back to points).
+public func textEditorMetrics(font: String, size: Double, text: String) -> TextEditorMetrics {
+    let sample = text.isEmpty ? " " : text
+    let box = TextBox(
+        kind: .text,
+        font: font,
+        size: size,
+        color: black,
+        matrix: .identity,
+        text: sample
+    )
+    let laid = TextMeasure.layout(box)
+    let measured = TextMeasure.measure(box)
+    let face = CTFontCopyPostScriptName(laid.font) as String
+    let width = max(size * 4, measured.width)
+    let height = max(laid.lineH, measured.height)
+    return TextEditorMetrics(
+        postScriptName: face,
+        ascent: laid.ascent,
+        lineHeight: laid.lineH,
+        width: width,
+        height: height
+    )
+}
+
 /// Line breaks, wrapping, tabs and the box size. Port of `layoutText` / `measureTextBox`.
 enum TextMeasure {
     static func measure(_ box: TextBox) -> (width: Double, height: Double, lineH: Double) {
