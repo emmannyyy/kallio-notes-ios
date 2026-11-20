@@ -17,9 +17,9 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
 | M4a Eraser, squiggle, Pencil double-tap | done | `scripts/test.sh`: 316 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5), including the four eraser cases. |
-| M4b Toolbar, presets, prefs, keyboard | done | `scripts/test.sh`: 330 tests, 0 failures. Full UI suite on iPad Pro 11-inch (M5): 33 passed, then the preset relaunch failed because Hide toolbar had been left on; `ToolbarTests` 5/5 passed after that. |
-| M4c Hold-to-snap and shapes | logic done | Recogniser and shape strokes. UI (hold, shape tool) not built. |
-| M4d Ruler | logic done | Geometry only. The on-page ruler view is not built. |
+| M4b Toolbar, presets, prefs, keyboard | done | Look pass plus the M4b review fixes. `scripts/test.sh`: 362 tests, 0 failures (suite includes later milestones). Toolbar screenshots in `docs/screenshots/` and `COMPARE.md`. |
+| M4c Hold-to-snap and shapes | done | Hold 550 ms and the shapes tool. UI: 600 ms rest snaps to 73 points; 300 ms keeps the raw stroke; a rectangle drag is a 5-point closed stroke. |
+| M4d Ruler | done | On-page ruler, body move, knob turn, edge lock. UI: a stroke 5 pt above the edge becomes a 2-point line; one 40 pt away stays freehand. |
 | M4e Select | logic done | Hit tests, move, scale, rotate. The action bar and sprite are not built. |
 | M4f Multi-finger commands, clipboard, images | not started | |
 | M4g Text tool | not started | |
@@ -555,3 +555,31 @@ The app was not rebuilt for this screen, and the UI tests were not run: another 
 iPad check: the same account shows the same notebooks, folders, stars and covers as xournal.studyszn.com; drag a notebook onto a folder; portrait collapses the sidebar; dark mode looks right.
 
 iPad check: draw on the iPad, open the same notebook on the web; edit on the web, reopen on the iPad; edit both while the iPad is offline, reconnect, and a "(copy)" appears; background the app right after writing; open a large notebook and watch the progress. No sign-in has been run.
+
+## M4b look and review fixes
+
+The bar follows the web: SVG icon paths (24-unit box, stroke 1.8), grey chips (`#e8ebf1` / `#2e3648`), the active tool filled `#2f62e6` (dark `#3d6df2`), tools centred, size slots as dots, a ring on the active colour, and a pen-options card (colours, size dots, colour plus size readout, Ball / Fountain, Stabiliser). Screenshots: `docs/screenshots/toolbar-landscape.png`, `toolbar-portrait.png`, `toolbar-pen-options.png`, and the dark set. Side by side with the web in `docs/screenshots/COMPARE.md`.
+
+Review fixes: Hide toolbar is restored on a normal launch (`-xwUITest` without `-xwKeepPrefs` still clears it). A hidden bar does not take taps. Pen and highlighter keep their own colour and width (defaults `#3333cc` / 0.85 and `#ffff00` / 8.5), saved as `xournal-pen-color`, `xournal-pen-width`, `xournal-highlighter-color`, `xournal-highlighter-width`. The marked slot is the one that matches the live value. A size slot never writes the eraser. The size editor uses the tool's range. The page is inset by the safe area plus the bar. Cmd `=` / `+` / `-` / `0` zoom. Zoom steps are × 1.2.
+
+`scripts/test.sh`: 362 tests, 0 failures. On iPad Pro 11-inch (M5) the full UI suite passed except three cases that the options card was covering; those passed on the rerun (`EraserTests` 4, `ShapeToolTests` 1, the eraser-preset case). `ToolbarTests` otherwise passed in the full run, including separate pen and highlighter ink.
+
+Deviations: the web's cloud chip and More menu are not on the bar (cloud is M5d; LaTeX, laser, tape and read are later). The ruler stays a visible chip because the UI tests tap `tool-ruler`. A Pages chip is in the left group and does not open a sidebar yet.
+
+iPad check: compare the bar with xournal-web in light and dark, landscape and portrait; long-press a size dot and type a highlighter width above 12; hide the bar, quit, and relaunch.
+
+## M4c — Hold-to-snap and the shapes tool
+
+A pen that rests 550 ms within 5 screen points is replaced by the recognised shape (haptic tick). Only a snapped line keeps following the pen. The shapes tool drags a line, arrow, rectangle, ellipse, circle, or axes; a spline is taps, ended by a double tap, tapping the last point, or Return. Highlighter Straight and Box use the highlighter shape strokes. Nothing under 1.5 pt is kept.
+
+`HoldShapeTests`: a rough circle with a 600 ms rest is one stroke of 73 points and a single width; 300 ms keeps the pressured stroke. `ShapeToolTests`: a rectangle drag is a 5-point closed stroke. Both passed on iPad Pro 11-inch (M5).
+
+iPad check: hold a wobbly line, circle, rectangle and triangle; handwriting pauses must not snap; arrows and axes; a spline ends on a double tap.
+
+## M4d — Ruler
+
+The ruler is 15 cm (or 90% of the page) across the page in view, with centimetre ticks, a knob, and a length or angle label. Drag the body to move it and the knob to turn it (15° within 3°). A pen or freehand highlighter that starts within 14 screen points of an edge becomes a two-point line offset by half the width.
+
+`RulerTests` passed: the stroke 5 pt above the edge is that line; the stroke 40 pt away stays freehand.
+
+iPad check: the ruler spans about 71% of an A4 width and the ticks match the page; turning snaps at 15°; lines hug both edges.
