@@ -3,6 +3,7 @@
 # If none is connected, the build is left in DerivedData and the install command is printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-lock.sh
 
 xcodegen generate
 

@@ -2,6 +2,7 @@
 # Swift package tests on macOS. Does not boot a simulator.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-lock.sh
 
 # Debug saves in the app leave this off. Tests compare a cache hit with a fresh walk.
 export XOPP_VERIFY_CACHE=1

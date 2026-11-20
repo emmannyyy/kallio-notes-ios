@@ -2,6 +2,7 @@
 # Guarded XCUITests. Always shuts simulators down, including on failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-lock.sh
 
 shutdown_sims() {
   xcrun simctl shutdown all || true

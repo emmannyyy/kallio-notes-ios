@@ -2,6 +2,7 @@
 # Generate the Xcode project and compile for the simulator. Boots nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-lock.sh
 
 xcodegen generate
 xcodebuild \

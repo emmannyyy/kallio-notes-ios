@@ -51,3 +51,11 @@ MACHINE RULES — this is a 16 GB Mac that shut down twice on 19–20 Nov 2026. 
 11. If a command hangs or the machine feels slow (swap), stop, shut down the simulator, and report
     instead of retrying in a loop.
 ```
+
+## Two agents at once (since 2026-11-20)
+
+Up to two implementation agents may work in this checkout at the same time, each in its own file area named in its brief.
+
+- Every build, test and simulator run goes through the scripts (`scripts/test.sh`, `build-app.sh`, `uitest.sh`, `build-device.sh`, `xournalpp-check.sh`) or `scripts/xcb.sh <xcodebuild args>` for ad-hoc xcodebuild. They take `/tmp/xournal-ios-build.lock` and wait for the other agent. Never call `swift test`, `swift build` or `xcodebuild` directly.
+- Stay inside your file area. If you must touch a shared file (`project.yml`, `docs/PROGRESS.md`, `AGENTS.md`), keep the edit small and re-read it just before committing.
+- Commit only your own paths (`git add <paths>`, never `git add -A` or `git commit -a`). Don't revert, reformat or "fix" the other agent's uncommitted changes. If the build breaks in the other agent's area, wait a few minutes and retry rather than editing their files.

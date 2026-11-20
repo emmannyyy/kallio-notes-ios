@@ -3,6 +3,7 @@
 # Not part of scripts/test.sh. One file at a time. Output goes to .diff/ (gitignored).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-lock.sh
 
 bin="/Applications/Xournal++.app/Contents/MacOS/xournalpp"
 if [[ ! -x "$bin" ]]; then
