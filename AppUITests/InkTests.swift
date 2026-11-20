@@ -266,6 +266,63 @@ final class InkTests: XCTestCase {
         XCTAssertEqual(rerendered, beforeHashes, debug.label)
     }
 
+    func testEstimatedForceRewritesBakedWidths() {
+        let app = launchReplay("estimate-force", extra: ["-xwPenType", "fountain", "-xwStabilizer", "off"])
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["replayDone"] as? Bool == true && number(report, "estimatesApplied") > 60
+        }, debug.label)
+        let report = json(debug.label)
+        XCTAssertGreaterThan(number(report, "estimatesRemembered"), 60, debug.label)
+        XCTAssertGreaterThan(number(report, "estimatesReceived"), 60, debug.label)
+        XCTAssertEqual(number(report, "lastStrokeX"), 40, accuracy: 0.01, debug.label)
+        XCTAssertGreaterThan(number(report, "lastStrokeMinWidth"), 1.8, debug.label)
+    }
+
+    func testStrongStabiliserTailDoesNotReverse() {
+        let app = launchReplay("strong-tail", extra: ["-xwStabilizer", "strong"])
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["replayDone"] as? Bool == true && number(report, "wetTailDraws") > 8
+        }, debug.label)
+        let report = json(debug.label)
+        XCTAssertEqual(number(report, "wetTailReversals"), 0, debug.label)
+        XCTAssertEqual(report["stabilizer"] as? String, "strong", debug.label)
+    }
+
+    func testPenDownDuringAGlideSettlesThePage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwReplay", "glide", "-xwStabilizer", "off"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["new-from-pdf"].waitForExistence(timeout: 5))
+        app.buttons["new-from-pdf"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            number(report, "pageCount") == 3 && report["settled"] as? Bool == true && number(report, "tilesReady") > 0
+        }, debug.label)
+        app.buttons["force-rerender"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["settled"] as? Bool == true && report["rasterIdle"] as? Bool == true
+                && (report["tileHashes"] as? [String: String])?.isEmpty == false
+        }, debug.label)
+        let before = json(debug.label)["tileHashes"] as? [String: String] ?? [:]
+        let strokesBefore = strokes(json(debug.label)).reduce(0, +)
+        let scroll = app.scrollViews["document-scroll"]
+        let bottom = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82))
+        let top = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        bottom.press(forDuration: 0.01, thenDragTo: top)
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 6) { report in
+            guard report["replayDone"] as? Bool == true, report["settled"] as? Bool == true else { return false }
+            guard strokes(report).reduce(0, +) == strokesBefore + 1 else { return false }
+            let after = report["tileHashes"] as? [String: String] ?? [:]
+            return after != before && !after.isEmpty
+        }, debug.label)
+    }
+
     private func launchReplay(_ name: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwReplay", name] + extra

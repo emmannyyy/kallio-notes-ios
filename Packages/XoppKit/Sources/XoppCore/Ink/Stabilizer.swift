@@ -91,18 +91,6 @@ public final class Stabilizer {
         last = first
     }
 
-    /// A copy for predicted samples. Pushing into the copy must not move the live stabiliser.
-    public func copy() -> Stabilizer {
-        let clone = Stabilizer(config: config, first: raw, firstTime: times.last)
-        clone.buf = buf
-        clone.times = times
-        clone.brush = brush
-        clone.speed = speed
-        clone.raw = raw
-        clone.last = last
-        return clone
-    }
-
     /// The smoothed sample for one real sample, or `nil` for a zero-pressure stylus sample.
     public func push(_ sample: Sample, time: Double? = nil) -> Sample? {
         if sample.pressure == 0 { return nil }

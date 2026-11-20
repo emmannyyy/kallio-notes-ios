@@ -60,7 +60,10 @@ final class CommitCoordinator {
             let edit = try insertStroke(document, pageIndex: pageIndex, stroke: stroke)
             history.push([edit])
             let result = append(stroke, edit.layerIndex, before)
-            if result.committed || result.missed.isEmpty {
+            if result.needsTiles {
+                // No tiles under the pen. Leave the overlay; the caller syncs and clears it
+                // when the bitmaps land, so the stroke does not vanish for a second.
+            } else if result.committed || result.missed.isEmpty {
                 clearWet()
             } else if result.missed.count <= 4 {
                 let pending = renderNow(pageIndex, result.missed)

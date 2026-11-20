@@ -215,6 +215,10 @@ final class WetInkView: UIView, WetInkSurface {
 final class WetDrawMeter {
     private(set) var samples: [Double] = []
 
+    init() {
+        samples.reserveCapacity(5000)
+    }
+
     func reset() {
         samples.removeAll(keepingCapacity: true)
         last = 0

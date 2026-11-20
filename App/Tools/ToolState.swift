@@ -7,6 +7,7 @@ struct ToolState {
     var stabilizer: StabilizerLevel
     var fingerDraws: Bool
     var penSeen: Bool
+    var fingerDrawsChosen: Bool
 
     static func load(arguments: [String] = ProcessInfo.processInfo.arguments) -> ToolState {
         let defaults = UserDefaults.standard
@@ -16,16 +17,20 @@ struct ToolState {
         var stabilizer = storedStabilizer(defaults.string(forKey: PrefKeys.stabilizer) ?? "")
         var finger = defaults.bool(forKey: PrefKeys.fingerDraws)
         var seen = defaults.bool(forKey: PrefKeys.penSeen)
-        if !defaults.bool(forKey: PrefKeys.fingerDrawsChosen) {
+        var chosen = defaults.bool(forKey: PrefKeys.fingerDrawsChosen)
+        if !chosen {
+            // A saved pen means fingers scroll. Until one has been seen, a finger can still draw,
+            // unless iPadOS is set to "Only Draw with Apple Pencil".
+            var pencilOnly = false
             if #available(iOS 17.5, *) {
-                finger = !UIPencilInteraction.prefersPencilOnlyDrawing
-            } else {
-                finger = true
+                pencilOnly = UIPencilInteraction.prefersPencilOnlyDrawing
             }
+            finger = !seen && !pencilOnly
         }
         if uiTest && !keep {
             finger = arguments.contains("-xwFingerDraws")
             seen = arguments.contains("-xwPenSeen")
+            chosen = false
             stabilizer = .light
             penType = .fountain
         }
@@ -37,7 +42,13 @@ struct ToolState {
         }
         if arguments.contains("-xwFingerDraws") { finger = true }
         if arguments.contains("-xwPenSeen") { seen = true }
-        return ToolState(penType: penType, stabilizer: stabilizer, fingerDraws: finger, penSeen: seen)
+        return ToolState(
+            penType: penType,
+            stabilizer: stabilizer,
+            fingerDraws: finger,
+            penSeen: seen,
+            fingerDrawsChosen: chosen
+        )
     }
 
     func savePenType() {

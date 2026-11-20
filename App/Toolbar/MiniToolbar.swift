@@ -11,10 +11,12 @@ final class MiniToolbar: UIView {
     var onPenType: ((PenType) -> Void)?
     var onStabilizer: ((StabilizerLevel) -> Void)?
     var onFingerDrawsMenu: ((Bool) -> Void)?
+    var onLatency: ((Bool) -> Void)?
 
     private var penType: PenType = .fountain
     private var stabilizer: StabilizerLevel = .light
     private var fingerDraws = false
+    private var showLatency = false
 
     private let penButton = UIButton(type: .system)
     private let highlighterButton = UIButton(type: .system)
@@ -84,10 +86,11 @@ final class MiniToolbar: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func setOptions(penType: PenType, stabilizer: StabilizerLevel, fingerDraws: Bool) {
+    func setOptions(penType: PenType, stabilizer: StabilizerLevel, fingerDraws: Bool, showLatency: Bool = false) {
         self.penType = penType
         self.stabilizer = stabilizer
         self.fingerDraws = fingerDraws
+        self.showLatency = showLatency
         optionsButton.menu = makeMenu()
     }
 
@@ -185,6 +188,10 @@ final class MiniToolbar: UIView {
             guard let self else { return }
             self.onFingerDrawsMenu?(!self.fingerDraws)
         }
-        return UIMenu(title: "Pen", children: [fountain, ball, off, light, strong, finger])
+        let latency = UIAction(title: "Latency HUD", state: showLatency ? .on : .off) { [weak self] _ in
+            guard let self else { return }
+            self.onLatency?(!self.showLatency)
+        }
+        return UIMenu(title: "Pen", children: [fountain, ball, off, light, strong, finger, latency])
     }
 }

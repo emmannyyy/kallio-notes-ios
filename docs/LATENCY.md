@@ -22,11 +22,12 @@ Gate: our gap ≤ GoodNotes' gap + about one frame (8 ms on ProMotion). If it fa
 
 ## How a number is taken
 
-1. **HUD** (`latency-hud`, always on the canvas). For each touch delivery it records, without allocating on the pen path:
+1. **HUD** (`latency-hud`, hidden until Opts → Latency HUD). For each touch delivery it records, without allocating on the pen path:
    - touch age: `CACurrentMediaTime() − newest coalesced UITouch.timestamp`, at the handler
    - coalesced count and the interval since the previous delivery
    - `WetInkLayer.display()` (backing-store copy plus `draw(_:)`, signpost `WetDraw`)
-   - touch-to-commit: the transaction's completion block. `CATransaction.addCommitHandler` is not in this SDK; with no animation the completion block runs when the transaction group commits, after `display()`
+   - touch-to-commit: one completion block per run-loop turn, not per delivery. `CATransaction.addCommitHandler` is not in this SDK. The completion block runs when the transaction group commits, after `display()`, and it also waits for any animation added in that group (scroll indicators fading after a palm rollback, for example). A few commit samples can therefore read hundreds of milliseconds. Read p50 and p95, not the max.
+   - estimated force: samples remembered, corrections received, corrections applied. On a Pencil, received should be close to remembered. Received at 0 means the update callback was filtered out.
    - on pen-up: time inside `commit` and how many tiles were appended
    The label refreshes at most twice a second and never while the pen is down. It also shows Low Power Mode and `UIScreen.maximumFramesPerSecond`. On a ProMotion iPad the delivery interval should be about 8.3 ms with 2 coalesced samples. 16.7 ms means the screen is at 60 Hz (Low Power Mode does that).
 2. **Camera test** (the number that decides Metal). Film the nib at 240 fps while drawing fast straight lines along a ruler. Gap between nib and ink head, in mm, divided by pen speed, is the lag. Do the same line in GoodNotes and in xournal-web on the same iPad.

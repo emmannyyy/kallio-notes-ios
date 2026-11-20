@@ -11,6 +11,10 @@ final class PerfCounters: @unchecked Sendable {
         var tileRenders = 0
         var backdropRenders = 0
         var imageDecodes = 0
+        var estimatesRemembered = 0
+        var estimatesReceived = 0
+        var estimatesApplied = 0
+        var wetTailReversals = 0
     }
 
     private let lock = NSLock()
@@ -43,6 +47,30 @@ final class PerfCounters: @unchecked Sendable {
     func addWetTailDraw() {
         lock.lock()
         values.wetTailDraws += 1
+        lock.unlock()
+    }
+
+    func addEstimateRemembered() {
+        lock.lock()
+        values.estimatesRemembered += 1
+        lock.unlock()
+    }
+
+    func addEstimateReceived() {
+        lock.lock()
+        values.estimatesReceived += 1
+        lock.unlock()
+    }
+
+    func addEstimateApplied() {
+        lock.lock()
+        values.estimatesApplied += 1
+        lock.unlock()
+    }
+
+    func addWetTailReversal() {
+        lock.lock()
+        values.wetTailReversals += 1
         lock.unlock()
     }
 

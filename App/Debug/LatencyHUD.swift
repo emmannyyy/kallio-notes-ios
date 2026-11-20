@@ -25,8 +25,13 @@ final class LatencyHUD {
     private var pendingCoalesced = 0
     private var pendingInterval = 0.0
     var drawing = false
+    private(set) var shown = false
+    /// One commit handler per run-loop turn. A delivery does not allocate another block.
+    private var commitArmed = false
     /// The wet layer's latest `display()` time, read after the commit that drew this delivery.
     var displayMilliseconds: () -> Double = { 0 }
+    /// Estimates remembered, updates received, updates applied.
+    var estimateCounts: () -> (Int, Int, Int) = { (0, 0, 0) }
 
     func install(in view: UIView) {
         label.isAccessibilityElement = true
@@ -34,14 +39,21 @@ final class LatencyHUD {
         label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         label.textColor = .label
         label.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.9)
-        label.numberOfLines = 3
+        label.numberOfLines = 4
         label.isUserInteractionEnabled = false
+        label.isHidden = true
         label.text = "latency —"
         view.addSubview(label)
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.refresh(force: false)
         }
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func setShown(_ on: Bool) {
+        shown = on
+        label.isHidden = !on
+        if on { refresh(force: true) }
     }
 
     /// Call at the start of a touch delivery. `now` is `CACurrentMediaTime`.
@@ -56,6 +68,8 @@ final class LatencyHUD {
     /// This SDK's `CATransaction` has no `addCommitHandler`. The completion block runs when the
     /// transaction group commits, and with no animation that is the commit itself, after `display()`.
     func armCommit() {
+        guard shown, !commitArmed else { return }
+        commitArmed = true
         let age = pendingAge
         let coalesced = pendingCoalesced
         let interval = pendingInterval
@@ -64,6 +78,7 @@ final class LatencyHUD {
         CATransaction.setCompletionBlock { [weak self] in
             previous?()
             guard let self else { return }
+            self.commitArmed = false
             let commitMs = (CACurrentMediaTime() - started) * 1000
             self.push(age: age, coalesced: coalesced, interval: interval, display: self.displayMilliseconds(), commit: commitMs)
         }
@@ -83,6 +98,7 @@ final class LatencyHUD {
     }
 
     func refresh(force: Bool) {
+        guard shown else { return }
         let now = CACurrentMediaTime()
         if !force {
             if drawing { return }
@@ -102,8 +118,9 @@ final class LatencyHUD {
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let fps = UIScreen.main.maximumFramesPerSecond
         let pen = penUpValues()
+        let estimates = estimateCounts()
         return String(
-            format: "commit p50 %.2f  p95 %.2f ms   display p50 %.2f\nage p50 %.2f   interval p50 %.2f   coalesced %d\npen-up p50 %.2f ms  tiles %d   %@   %d Hz",
+            format: "commit p50 %.2f  p95 %.2f ms   display p50 %.2f\nage p50 %.2f   interval p50 %.2f   coalesced %d\npen-up p50 %.2f ms  tiles %d   %@   %d Hz\nestimates %d  received %d  applied %d",
             percentile(commits, 0.50),
             percentile(commits, 0.95),
             percentile(displays, 0.50),
@@ -113,7 +130,10 @@ final class LatencyHUD {
             percentile(pen.times, 0.50),
             pen.tiles,
             lowPower ? "Low Power" : "Full Power",
-            fps
+            fps,
+            estimates.0,
+            estimates.1,
+            estimates.2
         )
     }
 

@@ -31,6 +31,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var tilesStale = false
     var anchor: StrokeAnchor?
     var lastStrokeXML = ""
+    var lastStrokeMinWidth = 0.0
     var lastStrokePage = -1
     var lastStrokeX = 0.0
     var lastStrokeY = 0.0
@@ -38,6 +39,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var penType: PenType = .fountain
     var stabilizerLevel: StabilizerLevel = .light
     var penSeen = false
+    var fingerDrawsChosen = false
+    /// The first Pencil stroke turns Finger draws off when the user has not chosen it.
+    var pendingFingerOff = false
+    var showLatency = false
     var inkColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     var inkWidth = 1.41
     let palm = PalmGuardController()
@@ -115,6 +120,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         hover.attach(to: view)
         hud.install(in: view)
         hud.displayMilliseconds = { [weak self] in self?.wetView.meter.last ?? 0 }
+        hud.estimateCounts = { [weak self] in
+            let values = self?.counters.snapshot
+            return (values?.estimatesRemembered ?? 0, values?.estimatesReceived ?? 0, values?.estimatesApplied ?? 0)
+        }
         configureChrome()
         if session != nil {
             missingPdfName = session?.missingPdf
@@ -603,7 +612,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         runReplayButton.frame = CGRect(x: 350, y: top + 8, width: 88, height: 32)
         forceRerenderButton.frame = CGRect(x: 446, y: top + 8, width: 108, height: 32)
         ghostButton.frame = CGRect(x: 560, y: top + 8, width: 72, height: 32)
-        hud.label.frame = CGRect(x: 12, y: top + 44, width: min(420, width - 24), height: 48)
+        hud.label.frame = CGRect(x: 12, y: top + 92, width: min(460, width - 24), height: 62)
         exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
         shareButton.frame = CGRect(x: 12, y: view.bounds.height - bottom - 48, width: 88, height: 32)
@@ -674,7 +683,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "lastStrokePage": lastStrokePage,
             "lastStrokeX": lastStrokeX,
             "lastStrokeY": lastStrokeY,
-            "lastStrokeXML": lastStrokeXML,
+            "lastStrokeXML": lastStrokeXML.count > 4000 ? String(lastStrokeXML.prefix(180)) : lastStrokeXML,
+            "lastStrokeMinWidth": lastStrokeMinWidth,
             "visibleMinX": visible.minX,
             "visibleMinY": visible.minY,
             "visibleMaxX": visible.maxX,
@@ -684,6 +694,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "wetDrawP50": meter.percentile(0.50),
             "wetDrawP95": meter.percentile(0.95),
             "wetDrawMax": meter.peak,
+            "estimatesRemembered": values.estimatesRemembered,
+            "estimatesReceived": values.estimatesReceived,
+            "estimatesApplied": values.estimatesApplied,
+            "wetTailReversals": values.wetTailReversals,
+            "latencyHUD": hud.shown,
         ]
         if let replayError {
             payload["replayError"] = replayError

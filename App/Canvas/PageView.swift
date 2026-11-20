@@ -66,6 +66,9 @@ final class PageView: UIView {
             record.scale > 0 && StrokeCull.intersects(stroke, region: record.region, scale: record.scale)
         }
         let crossedIndexes = Set(crossed.map(\.index))
+        if records.isEmpty {
+            return AppendStrokeResult(committed: false, tileCount: 0, missed: [], needsTiles: true)
+        }
         guard canAppendStroke(page, layerIndex: layerIndex, stroke) else {
             tiles.stampRevision(revision, from: fromRevision, except: crossedIndexes)
             return AppendStrokeResult(committed: false, tileCount: 0, missed: crossed.map(\.index))
@@ -112,4 +115,6 @@ struct AppendStrokeResult {
     var committed: Bool
     var tileCount: Int
     var missed: [TileIndex]
+    /// No tile records existed under the stroke. The overlay stays until a settled sync paints them.
+    var needsTiles: Bool = false
 }

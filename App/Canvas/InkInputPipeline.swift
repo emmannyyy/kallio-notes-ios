@@ -89,6 +89,10 @@ final class InkInputPipeline {
     private var stab: Stabilizer?
     private var usePressure = false
     private var estimateSlots = [EstimateSlot](repeating: EstimateSlot(), count: 64)
+    /// Next slot to overwrite once all 64 are in use. Corrections normally free a slot first.
+    private var nextSlot = 0
+    /// Last non-zero fountain factor, so a zero-force sample that is still an estimate keeps its place.
+    private var lastFactor = 0.0
     private(set) var pageIndex = 0
     private(set) var isDrawing = false
 
@@ -119,6 +123,7 @@ final class InkInputPipeline {
         stab = nil
         isDrawing = false
         clearEstimates()
+        lastFactor = 0
         pageClip = clip
         // Read once per stroke. Fountain uses the web curve; ball and highlighter do not.
         usePressure = tool == .pen && penType == .fountain && pointer == "pen"
@@ -126,7 +131,7 @@ final class InkInputPipeline {
             surface?.clearInk()
         }
         guard let surface, surface.canvasWidth > 0, surface.canvasHeight > 0 else { return }
-        let curved = widthFactor(sample.pressure)
+        let curved = factor(for: sample)
         let draft = beginStroke(
             tool,
             color: color,
@@ -170,28 +175,41 @@ final class InkInputPipeline {
         invalidate()
     }
 
-    /// A corrected Pencil force. Rewrites only points that are still in the unbaked tail.
-    func updateEstimatedForce(index: Int, pressure: Double) {
-        guard let planner, usePressure, let slot = estimateSlots.first(where: { $0.used && $0.index == index }) else { return }
-        guard slot.first >= planner.bakedIndex else { return }
+    /// A corrected Pencil force. `final` is set once the touch is no longer expecting a force update.
+    /// The correction is applied even when the point is already baked: `markStale` redraws that range.
+    func updateEstimatedForce(index: Int, pressure: Double, final: Bool) {
+        counters.addEstimateReceived()
+        guard let planner, usePressure,
+              let slotIndex = estimateSlots.firstIndex(where: { $0.used && $0.index == index }) else { return }
+        let slot = estimateSlots[slotIndex]
         let curved = fountainPressure(min(1, max(0, pressure)))
         let z = curved * planner.draft.width
         let total = planner.draft.points.count
         if slot.count <= 0 {
-            guard slot.first < total else { return }
-            planner.draft.points[slot.first].z = z
-        } else {
-            let end = min(total, slot.first + slot.count)
-            let n = end - slot.first
-            guard n > 0 else { return }
+            // This sample stored no point. Do not write onto the next sample's point.
+            // A lone first point still thickens, the same rule as `extendStroke`.
+            if total == 1, planner.draft.points[0].z < z {
+                planner.draft.points[0].z = z
+                planner.markStale(from: 0)
+                counters.addEstimateApplied()
+                invalidate()
+            }
+            if final { estimateSlots[slotIndex].used = false }
+            return
+        }
+        let end = min(total, slot.first + slot.count)
+        let n = end - slot.first
+        if n > 0, slot.first >= 0, slot.first < total {
             let startZ = slot.first > 0 ? planner.draft.points[slot.first - 1].z : z
             for offset in 0..<n {
                 let t = Double(offset + 1) / Double(n)
                 planner.draft.points[slot.first + offset].z = startZ + (z - startZ) * t
             }
+            planner.markStale(from: slot.first)
+            counters.addEstimateApplied()
+            invalidate()
         }
-        planner.markStale(from: slot.first)
-        invalidate()
+        if final { estimateSlots[slotIndex].used = false }
     }
 
     /// Finish the stored stroke. Coalesced samples are stored and not invalidated:
@@ -202,7 +220,7 @@ final class InkInputPipeline {
         for item in coalesced {
             store(item, recordEstimate: false)
         }
-        let curved = widthFactor(sample.pressure)
+        let curved = factor(for: sample)
         let release = Sample(x: sample.x, y: sample.y, pressure: curved)
         if let stab {
             _ = stabilizeEnd(planner.draft, stab, release)
@@ -280,17 +298,27 @@ final class InkInputPipeline {
         context.restoreGState()
     }
 
-    /// Fountain factor, or nil when this stroke ignores pressure. Zero stays zero (pen lifting).
-    private func widthFactor(_ pressure: Double?) -> Double? {
-        guard usePressure, let pressure, pressure.isFinite else { return nil }
-        return fountainPressure(min(1, max(0, pressure)))
+    /// Fountain factor, or nil when this stroke ignores pressure.
+    /// A real zero stays zero (the pen is lifting). A zero that is still an estimate keeps the
+    /// last real factor, or `fountainMin`, so the point is stored and the update can set the width.
+    private func factor(for sample: InkSample) -> Double? {
+        guard usePressure, let pressure = sample.pressure, pressure.isFinite else { return nil }
+        if pressure <= 0 {
+            if sample.estimateIndex != nil {
+                return lastFactor > 0 ? lastFactor : fountainMin
+            }
+            return 0
+        }
+        let curved = fountainPressure(min(1, pressure))
+        lastFactor = curved
+        return curved
     }
 
     private func store(_ sample: InkSample, recordEstimate: Bool) {
         guard let planner else { return }
         let time = sampleTime(timeStamp: sample.time, previous: previousTime)
         previousTime = time
-        let curved = widthFactor(sample.pressure)
+        let curved = factor(for: sample)
         let raw = Sample(x: sample.x, y: sample.y, pressure: curved)
         let smoothed: Sample
         if let stab {
@@ -306,22 +334,34 @@ final class InkInputPipeline {
         }
     }
 
-    /// Stabilised points are already in the draft. The tail then runs to the real nib, then the prediction.
-    /// Predicted samples go through a copy of the stabiliser.
+    /// Stabilised points are already in the draft. The tail is the real nib, then predicted samples raw.
+    /// Smoothing the prediction pulls it back behind the nib (Strong does this by a wide margin).
     private func predictedTail(_ samples: [InkSample]) -> [Sample] {
-        guard let stab else {
-            return samples.map { Sample(x: $0.x, y: $0.y, pressure: widthFactor($0.pressure)) }
+        let mapped = samples.map { Sample(x: $0.x, y: $0.y, pressure: factor(for: $0)) }
+        guard let stab else { return mapped }
+        let tail = [stab.raw] + mapped
+        noteTailReversals(tail)
+        return tail
+    }
+
+    /// A predicted point behind the nib, opposite the stroke's direction, is the doubled-back tail.
+    private func noteTailReversals(_ tail: [Sample]) {
+        guard tail.count >= 2, let points = planner?.draft.points, let last = points.last else { return }
+        let nib = tail[0]
+        var dx = nib.x - last.x
+        var dy = nib.y - last.y
+        if dx * dx + dy * dy < 1, points.count >= 2 {
+            let previous = points[points.count - 2]
+            dx = last.x - previous.x
+            dy = last.y - previous.y
         }
-        var extra: [Sample] = [stab.raw]
-        extra.reserveCapacity(samples.count + 1)
-        let copy = stab.copy()
-        for sample in samples {
-            let raw = Sample(x: sample.x, y: sample.y, pressure: widthFactor(sample.pressure))
-            if let smoothed = copy.push(raw, time: sample.time) {
-                extra.append(smoothed)
+        guard dx * dx + dy * dy > 1 else { return }
+        for sample in tail.dropFirst() {
+            let along = (sample.x - nib.x) * dx + (sample.y - nib.y) * dy
+            if along < -1 {
+                counters.addWetTailReversal()
             }
         }
-        return extra
     }
 
     private func rememberEstimate(_ index: Int, first: Int, count: Int) {
@@ -330,14 +370,22 @@ final class InkInputPipeline {
             estimateSlots[slot].count = count
             return
         }
-        guard let free = estimateSlots.firstIndex(where: { !$0.used }) else { return }
-        estimateSlots[free] = EstimateSlot(index: index, first: first, count: count, used: true)
+        let slot: Int
+        if let free = estimateSlots.firstIndex(where: { !$0.used }) {
+            slot = free
+        } else {
+            slot = nextSlot % estimateSlots.count
+            nextSlot = slot + 1
+        }
+        estimateSlots[slot] = EstimateSlot(index: index, first: first, count: count, used: true)
+        counters.addEstimateRemembered()
     }
 
     private func clearEstimates() {
         for slot in estimateSlots.indices {
             estimateSlots[slot].used = false
         }
+        nextSlot = 0
     }
 
     private func invalidate() {

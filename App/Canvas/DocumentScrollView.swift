@@ -229,12 +229,8 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        // Writing contentSize while the pinch is active snaps the zoom back to the start.
-        // The centring inset alone does not: below fit width the page stays centred.
-        if isZooming {
-            updateCentering()
-            return
-        }
+        // Writing contentSize or the centring inset while the pinch is active moves the focal point.
+        if isZooming { return }
         contentSize = contentView.frame.size
         updateCentering()
     }
@@ -265,7 +261,11 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
     }
 
     /// Stop a flick or a rubber-band before the pen-down anchor is frozen.
-    func stopMotion() {
+    /// A programmatic offset does not call `scrollViewDidEndDecelerating`, so a page that was
+    /// moving is marked settled here. The return is true when that happened.
+    @discardableResult
+    func stopMotion() -> Bool {
+        let moving = isDragging || isDecelerating || isZoomBouncing || !isSettled
         performWithoutEvents {
             setContentOffset(clampedContentOffset(contentOffset), animated: false)
             if isZoomBouncing {
@@ -273,6 +273,8 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
                 setZoomScale(zoom, animated: false)
             }
         }
+        if moving { isSettled = true }
+        return moving
     }
 
     func clampedContentOffset(_ offset: CGPoint) -> CGPoint {
