@@ -2,13 +2,17 @@ import CoreGraphics
 import XoppCore
 
 /// Draws an image or teximage through its matrix, or the legacy left/top/right/bottom frame.
-/// The context is y-down. `CGImage` is stored top-row-first, so the draw flips once inside
-/// the element's transform and the picture stays upright.
+/// The context is y-down. A PNG or JPEG is a bitmap. A PDF formula is drawn as vectors
+/// into the element's rectangle, at the crop box's exact point size.
 enum ImagePainter {
     static func draw(_ box: ImageBox, in context: CGContext, cache: ImageCache) {
-        guard let image = cache.image(for: box) else { return }
-        let naturalW = Double(image.width)
-        let naturalH = Double(image.height)
+        guard let decoded = cache.decoded(for: box) else { return }
+        draw(box, decoded: decoded, in: context)
+    }
+
+    static func draw(_ box: ImageBox, decoded: DecodedImage, in context: CGContext) {
+        let naturalW = decoded.naturalWidth
+        let naturalH = decoded.naturalHeight
         guard naturalW > 0, naturalH > 0 else { return }
         let matrix = box.matrix ?? legacyMatrix(box.legacy, naturalW: naturalW, naturalH: naturalH)
         guard let matrix else { return }
@@ -17,7 +21,12 @@ enum ImagePainter {
         context.concatenate(CGAffineTransform(
             a: matrix.xx, b: matrix.yx, c: matrix.xy, d: matrix.yy, tx: matrix.x, ty: matrix.y
         ))
-        draw(image, in: CGRect(x: 0, y: 0, width: naturalW, height: naturalH), context: context)
+        switch decoded {
+        case .bitmap(let image, _, _):
+            draw(image, in: CGRect(x: 0, y: 0, width: naturalW, height: naturalH), context: context)
+        case .pdf(let document, _, _, _):
+            drawPDF(document, width: naturalW, height: naturalH, in: context)
+        }
         context.restoreGState()
     }
 
@@ -27,6 +36,20 @@ enum ImagePainter {
         context.translateBy(x: rect.minX, y: rect.maxY)
         context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        context.restoreGState()
+    }
+
+    /// PDF page into the local y-down rectangle `(0, 0, width, height)`.
+    /// `getDrawingTransform` maps the crop box, including `/Rotate`, with no pixel rounding.
+    private static func drawPDF(_ document: CGPDFDocument, width: Double, height: Double, in context: CGContext) {
+        guard let page = document.page(at: 1) else { return }
+        context.saveGState()
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        let dest = CGRect(x: 0, y: 0, width: width, height: height)
+        context.clip(to: dest)
+        context.concatenate(page.getDrawingTransform(.cropBox, rect: dest, rotate: 0, preserveAspectRatio: true))
+        context.drawPDFPage(page)
         context.restoreGState()
     }
 

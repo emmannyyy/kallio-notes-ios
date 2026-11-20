@@ -33,6 +33,8 @@ final class PageRasterizer {
     private var pumping = false
     private var sequence = 0
     var pdfDocument: PdfDocumentHandle?
+    let images = ImageCache()
+    var assets = PdfAssetBag()
     let backdrops = BackdropStore()
 
     private final class Job {
@@ -114,7 +116,15 @@ final class PageRasterizer {
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
             let paint = self.pdfPaint(snapshot: snapshot, page: key.page, region: region, scale: scale, counters: counters)
-            PageRenderer.render(snapshot: snapshot, region: region, scale: scale, into: bitmap, pdf: paint)
+            PageRenderer.render(
+                snapshot: snapshot,
+                region: region,
+                scale: scale,
+                into: bitmap,
+                cache: self.images,
+                assets: self.assets,
+                pdf: paint
+            )
             guard isCurrent(), let image = bitmap.makeImage() else { return }
             counters.addTileRender()
             DispatchQueue.main.async {
@@ -146,6 +156,8 @@ final class PageRasterizer {
                 region: region,
                 scale: scale,
                 into: bitmap,
+                cache: self.images,
+                assets: self.assets,
                 pdf: paint
             )
             guard isCurrent(), let image = bitmap.makeImage() else { return }

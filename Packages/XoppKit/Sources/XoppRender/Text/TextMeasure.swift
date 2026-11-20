@@ -19,6 +19,7 @@ struct TextLayout {
     var width: Double
     var lineH: Double
     var ascent: Double
+    var font: CTFont
 }
 
 /// Line breaks, wrapping, tabs and the box size. Port of `layoutText` / `measureTextBox`.
@@ -31,6 +32,13 @@ enum TextMeasure {
     }
 
     static func layout(_ box: TextBox) -> TextLayout {
+        if let cached = LayoutStore.shared.layout(for: box) { return cached }
+        let laid = compute(box)
+        LayoutStore.shared.store(laid, for: box)
+        return laid
+    }
+
+    private static func compute(_ box: TextBox) -> TextLayout {
         let parsed = FontMap.parse(box.font)
         let font = FontMap.font(spec: box.font, size: box.size)
         let fontPx = max(1, box.size)
@@ -75,10 +83,7 @@ enum TextMeasure {
             let limit = wrap ?? 0
             var tokens: [(text: String, width: Double, space: Bool)] = []
             for token in splitKeepingSpaces(expanded) where !token.isEmpty {
-                let spaceToken = token.unicodeScalars.allSatisfy { scalar in
-                    scalar.value == 32 || scalar.value == 9 || scalar.value == 10 || scalar.value == 13
-                        || scalar.value == 12 || scalar.value == 11
-                }
+                let spaceToken = token.allSatisfy(isJSWhitespace)
                 tokens.append((token, measureWidth(token, font: font), spaceToken))
             }
             if tokens.isEmpty {
@@ -113,7 +118,13 @@ enum TextMeasure {
 
         var maxW = wrap ?? 0
         for line in lines { maxW = max(maxW, line.width) }
-        return TextLayout(lines: lines, width: max(1, maxW), lineH: metrics.lineH, ascent: metrics.ascent)
+        return TextLayout(
+            lines: lines,
+            width: max(1, maxW),
+            lineH: metrics.lineH,
+            ascent: metrics.ascent,
+            font: font
+        )
     }
 
     static func measureWidth(_ text: String, font: CTFont) -> Double {
@@ -132,7 +143,7 @@ private func splitKeepingSpaces(_ text: String) -> [String] {
     var current = ""
     var currentSpace: Bool?
     for character in text {
-        let space = character.isWhitespace
+        let space = isJSWhitespace(character)
         if let currentSpace, currentSpace != space {
             tokens.append(current)
             current = ""
@@ -142,4 +153,52 @@ private func splitKeepingSpaces(_ text: String) -> [String] {
     }
     if !current.isEmpty { tokens.append(current) }
     return tokens
+}
+
+/// JavaScript `\s`: the ASCII set plus the Unicode spaces ES2018 matches.
+func isJSWhitespace(_ character: Character) -> Bool {
+    guard character.unicodeScalars.count == 1, let scalar = character.unicodeScalars.first else {
+        return false
+    }
+    switch scalar.value {
+    case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
+        return true
+    case 0x2000...0x200A:
+        return true
+    default:
+        return false
+    }
+}
+
+/// `TextBox` is immutable, so the laid lines and the font are reused across tiles.
+private final class LayoutStore: @unchecked Sendable {
+    static let shared = LayoutStore()
+
+    private struct Entry {
+        weak var box: TextBox?
+        var layout: TextLayout
+    }
+
+    private let lock = NSLock()
+    private var entries: [ObjectIdentifier: Entry] = [:]
+
+    func layout(for box: TextBox) -> TextLayout? {
+        let key = ObjectIdentifier(box)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[key], entry.box === box else {
+            if entries[key] != nil { entries[key] = nil }
+            return nil
+        }
+        return entry.layout
+    }
+
+    func store(_ layout: TextLayout, for box: TextBox) {
+        lock.lock()
+        if entries.count > 64 {
+            entries = entries.filter { $0.value.box != nil }
+        }
+        entries[ObjectIdentifier(box)] = Entry(box: box, layout: layout)
+        lock.unlock()
+    }
 }

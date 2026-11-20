@@ -57,11 +57,31 @@ enum PaperPainter {
         return data
     }
 
+    /// JS `Number` trims and treats `""` as 0. Anything else non-finite uses the fallback.
     private static func num(_ cfg: [String: String], _ key: String, _ fallback: Double) -> Double {
         guard let raw = cfg[key] else { return fallback }
-        let value = Double(raw)
-        return value?.isFinite == true ? (value ?? fallback) : fallback
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return 0 }
+        guard let value = Double(trimmed), value.isFinite else { return fallback }
+        return value
     }
+
+    /// A non-finite or enormous stroke width is the style's normal width.
+    private static func strokeWidth(_ value: Double, fallback: Double) -> Double {
+        guard value.isFinite, value > 0, value <= 256 else { return fallback }
+        return value
+    }
+
+    /// `Int(_:)` traps on NaN, infinity and values outside the integer range.
+    private static func safeInt(_ value: Double) -> Int? {
+        guard value.isFinite, abs(value) < 1e9 else { return nil }
+        return Int(value.rounded(.towardZero))
+    }
+
+    /// Spacing below a quarter point, or more than 20 000 lines, is not paper.
+    /// The caller has already filled the page colour, so this is plain paper.
+    private static let minimumStep = 0.25
+    private static let maximumSpan = 20_000
 
     private static func colorOr(_ cfg: [String: String], _ key: String, _ fallback: Rgba) -> Rgba {
         guard let raw = cfg[key], !raw.isEmpty else { return fallback }
@@ -76,9 +96,12 @@ enum PaperPainter {
         margin: Double,
         length: Double
     ) -> (Int, Int) {
-        if !(step > 0) { return (0, -1) }
-        let start = Int(ceil(Swift.max(min, margin) / step))
-        let end = Int(floor(Swift.min(max, length - margin) / step))
+        if !(step.isFinite && step >= minimumStep) { return (0, -1) }
+        guard let start = safeInt(ceil(Swift.max(min, margin) / step)),
+              let end = safeInt(floor(Swift.min(max, length - margin) / step)) else {
+            return (0, -1)
+        }
+        if end - start > maximumSpan { return (0, -1) }
         return (start, end)
     }
 
@@ -90,7 +113,7 @@ enum PaperPainter {
         cfg: [String: String],
         in context: CGContext
     ) -> Double {
-        let lineWidth = num(cfg, "lw", 0.5)
+        let lineWidth = strokeWidth(num(cfg, "lw", 0.5), fallback: 0.5)
         let spacing = num(cfg, "r1", 24)
         let lineColor = isLight(paper) ? colorOr(cfg, "f1", dodgerBlue) : colorOr(cfg, "af1", darkSlate)
         let header = 80.0
@@ -124,11 +147,12 @@ enum PaperPainter {
         cfg: [String: String],
         in context: CGContext
     ) {
-        let lineWidth = num(cfg, "lw", 0.5)
+        let lineWidth = strokeWidth(num(cfg, "lw", 0.5), fallback: 0.5)
         let square = num(cfg, "r1", 14.17)
         let margin = num(cfg, "m1", 0)
-        let boldEvery = Int(num(cfg, "bli", 0))
-        let boldWidth = num(cfg, "blw", 1.5)
+        let boldRaw = num(cfg, "bli", 0).rounded(.towardZero)
+        let boldEvery = max(0, Int(exactly: boldRaw) ?? 0)
+        let boldWidth = strokeWidth(num(cfg, "blw", 1.5), fallback: 1.5)
         let foreground = isLight(paper) ? colorOr(cfg, "f1", silver) : colorOr(cfg, "af1", darkSlate)
         var roundUp = false
         if margin > 0, num(cfg, "rm", 0) != 0 { roundUp = true }
@@ -198,7 +222,7 @@ enum PaperPainter {
         cfg: [String: String],
         in context: CGContext
     ) {
-        let lineWidth = num(cfg, "lw", 1.5)
+        let lineWidth = strokeWidth(num(cfg, "lw", 1.5), fallback: 1.5)
         let square = num(cfg, "r1", 14.17)
         let foreground = isLight(paper) ? colorOr(cfg, "f1", silver) : colorOr(cfg, "af1", darkSlate)
         let half = 0.5 * lineWidth
@@ -227,7 +251,7 @@ enum PaperPainter {
         cfg: [String: String],
         in context: CGContext
     ) {
-        let lineWidth = num(cfg, "lw", 0.5)
+        let lineWidth = strokeWidth(num(cfg, "lw", 0.5), fallback: 0.5)
         let foreground = isLight(paper) ? colorOr(cfg, "f1", black) : colorOr(cfg, "af1", white)
         let header = 80.0
         let footer = 60.0
@@ -273,14 +297,16 @@ enum PaperPainter {
         kind: IsoKind,
         in context: CGContext
     ) {
-        let lineWidth = num(cfg, "lw", kind == .graph ? 1 : 1.5)
+        let lineWidth = strokeWidth(num(cfg, "lw", kind == .graph ? 1 : 1.5), fallback: kind == .graph ? 1 : 1.5)
         let triangle = num(cfg, "r1", 14.17)
         let foreground = isLight(paper) ? colorOr(cfg, "f1", silver) : colorOr(cfg, "af1", darkSlate)
+        guard triangle.isFinite, triangle >= minimumStep else { return }
         let xstep = (3.0.squareRoot() / 2) * triangle
         let ystep = triangle / 2
+        guard xstep >= minimumStep, ystep >= minimumStep else { return }
         let margin = triangle
-        let contentCols = Int(floor((width - 2 * margin) / xstep))
-        let contentRows = Int(floor((height - 2 * margin) / ystep))
+        guard let contentCols = safeInt(floor((width - 2 * margin) / xstep)),
+              let contentRows = safeInt(floor((height - 2 * margin) / ystep)) else { return }
         let contentW = Double(contentCols) * xstep
         let contentH = Double(contentRows) * ystep
         var originX = (width - contentW) / 2

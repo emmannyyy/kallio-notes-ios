@@ -155,6 +155,8 @@ final class PdfRenderTests: XCTestCase {
             region: CGRect(x: 0, y: 0, width: 220, height: 100),
             scale: 1,
             into: bitmap,
+            cache: ImageCache(),
+            assets: PdfAssetBag(),
             pdf: PdfPaint(image: rendered.image, placement: .page)
         )
         let ink = bitmap.pixel(x: 40, y: 40)

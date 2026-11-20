@@ -3,19 +3,53 @@ import Foundation
 import ImageIO
 import XoppCore
 
+/// A decoded image or a PDF formula kept as vectors.
+/// Bitmap `naturalWidth` / `naturalHeight` are the full pixel size after EXIF
+/// orientation, not the thumbnail that is actually stored.
+enum DecodedImage {
+    case bitmap(CGImage, naturalWidth: Double, naturalHeight: Double)
+    case pdf(CGPDFDocument, box: CGRect, naturalWidth: Double, naturalHeight: Double)
+
+    var naturalWidth: Double {
+        switch self {
+        case .bitmap(_, let width, _), .pdf(_, _, let width, _):
+            return width
+        }
+    }
+
+    var naturalHeight: Double {
+        switch self {
+        case .bitmap(_, _, let height), .pdf(_, _, _, let height):
+            return height
+        }
+    }
+
+    /// Decoded pixel bytes. A PDF payload reports 0; the cache uses the file size.
+    var storageCost: Int {
+        guard case .bitmap(let image, _, _) = self else { return 0 }
+        if image.bytesPerRow > 0, image.height > 0 {
+            return image.bytesPerRow * image.height
+        }
+        return image.width * image.height * 4
+    }
+}
+
 /// PNG and JPEG through ImageIO. A teximage is a PNG in fileversion 1.0 and a PDF
 /// in 1.1 and later; the kind is decided by the magic bytes, not the version.
 /// Sizes match `edit/geometry.ts` `pngSize` / `jpegSize`.
 enum ImageDecoder {
-    static func decode(_ box: ImageBox) -> CGImage? {
+    /// Longest side of a cached photo. Two of these fit in `ImageCache`'s budget.
+    static let thumbnailMaxPixelSize = 3072
+
+    static func decode(_ box: ImageBox, maxPixelSize: Int = thumbnailMaxPixelSize) -> DecodedImage? {
         guard let data = box.payload.decodedData(), !data.isEmpty else { return nil }
-        return decode(data)
+        return decode(data, maxPixelSize: maxPixelSize)
     }
 
-    static func decode(_ data: Data) -> CGImage? {
+    static func decode(_ data: Data, maxPixelSize: Int = thumbnailMaxPixelSize) -> DecodedImage? {
         if data.isEmpty { return nil }
-        if isPDF(data) { return renderPDF(data) }
-        return decodeBitmap(data)
+        if isPDF(data) { return decodePDF(data) }
+        return decodeBitmap(data, maxPixelSize: maxPixelSize)
     }
 
     static func pixelSize(_ data: Data) -> (w: Int, h: Int)? {
@@ -74,38 +108,48 @@ enum ImageDecoder {
         Int(data[offset]) << 24 | Int(data[offset + 1]) << 16 | Int(data[offset + 2]) << 8 | Int(data[offset + 3])
     }
 
-    private static func decodeBitmap(_ data: Data) -> CGImage? {
+    /// Downsamples to `maxPixelSize` on the long side and applies EXIF orientation.
+    /// The natural size stays the full rotated pixel size, for the placement matrix.
+    private static func decodeBitmap(_ data: Data, maxPixelSize: Int) -> DecodedImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let rawW = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let rawH = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let swap = (5...8).contains(orientation)
+        var naturalW = swap ? rawH : rawW
+        var naturalH = swap ? rawW : rawH
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        if !(naturalW > 0) || !(naturalH > 0) {
+            naturalW = Double(image.width)
+            naturalH = Double(image.height)
+        }
+        return .bitmap(image, naturalWidth: naturalW, naturalHeight: naturalH)
     }
 
-    /// First page at 1 pt = 1 px, crop box. The image's top row is the top of the page.
-    static func renderPDF(_ data: Data) -> CGImage? {
+    /// Keeps the PDF. Natural size is the crop box in points, swapped when rotated,
+    /// with no rounding. Callers draw the page as vectors.
+    private static func decodePDF(_ data: Data) -> DecodedImage? {
         guard let provider = CGDataProvider(data: data as CFData),
               let document = CGPDFDocument(provider),
               let page = document.page(at: 1) else { return nil }
         var box = page.getBoxRect(.cropBox)
-        if box.isEmpty || box.width < 1 || box.height < 1 {
+        if box.isNull || box.isEmpty || box.width < 1 || box.height < 1 {
             box = page.getBoxRect(.mediaBox)
         }
-        let pixelsW = min(4096, max(1, Int(ceil(box.width))))
-        let pixelsH = min(4096, max(1, Int(ceil(box.height))))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil,
-                width: pixelsW,
-                height: pixelsH,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return nil }
-        context.clear(CGRect(x: 0, y: 0, width: pixelsW, height: pixelsH))
-        context.saveGState()
-        context.scaleBy(x: CGFloat(pixelsW) / box.width, y: CGFloat(pixelsH) / box.height)
-        context.translateBy(x: -box.origin.x, y: -box.origin.y)
-        context.drawPDFPage(page)
-        context.restoreGState()
-        return context.makeImage()
+        let turns = ((page.rotationAngle % 360) + 360) % 360 / 90
+        let swap = turns % 2 == 1
+        let naturalW = Double(swap ? box.height : box.width)
+        let naturalH = Double(swap ? box.width : box.height)
+        guard naturalW > 0, naturalH > 0, naturalW.isFinite, naturalH.isFinite else { return nil }
+        return .pdf(document, box: box, naturalWidth: naturalW, naturalHeight: naturalH)
     }
 }

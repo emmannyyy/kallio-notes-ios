@@ -9,7 +9,7 @@ enum TextPainter {
     static func draw(_ box: TextBox, in context: CGContext) {
         if box.text.isEmpty { return }
         let laid = TextMeasure.layout(box)
-        let font = FontMap.font(spec: box.font, size: box.size)
+        let font = laid.font
         let boxW = box.wrap ?? laid.width
         let color = opaque(box.color)
         let cg = CGColor(
@@ -66,6 +66,12 @@ enum TextPainter {
         context.scaleBy(x: 1, y: -1)
         context.textMatrix = .identity
         context.textPosition = .zero
+        // macOS bitmap contexts smooth fonts; iPad does not. Match the iPad.
+        context.setShouldSmoothFonts(false)
+        context.setAllowsFontSubpixelPositioning(true)
+        context.setShouldSubpixelPositionFonts(true)
+        context.setAllowsFontSubpixelQuantization(false)
+        context.setShouldSubpixelQuantizeFonts(false)
         CTLineDraw(line, context)
         context.restoreGState()
     }

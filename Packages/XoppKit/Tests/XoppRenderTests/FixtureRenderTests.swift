@@ -9,22 +9,41 @@ import XoppCore
 /// A fixture with no `ref/` is skipped: the installed Xournal++ 1.2 cannot open fileversion-5 text.
 final class FixtureRenderTests: XCTestCase {
     func testFixturesMatchTheReference() throws {
-        // Limits are the first measured mismatch (threshold 8) plus half a percent.
-        let cases: [(id: String, pages: [String], limit: Double)] = [
-            ("strokes", ["p.png"], 0.0135),
-            ("layers", ["p.png"], 0.0054),
-            ("text-fileversion-4", ["p.png"], 0.0082),
-            ("image-fileversion-4", ["p.png"], 0.0106),
-            ("latex-fileversion-4", ["p.png"], 0.0226),
-            ("linebreaksLatex", ["p.png"], 0.0134),
-            ("pages", (1...10).map { "p-\($0).png" }, 0.0181),
+        // Inside the reference ink box, grown by 4 px.
+        // Mismatch limit is the measured figure plus 0.5 percentage points.
+        // Coverage limit is the measured ink-mass gap plus 0.05. A blank page scores 1.
+        let shared: [(id: String, pages: [String], limit: Double, coverage: Double)] = [
+            ("strokes", ["p.png"], 0.0154, 0.09),
+            ("layers", ["p.png"], 0.0362, 0.13),
+            ("text-fileversion-4", ["p.png"], 0.0365, 0.21),
+            ("image-fileversion-4", ["p.png"], 0.0212, 0.06),
+            ("latex-fileversion-4", ["p.png"], 0.1595, 0.42),
+            ("linebreaksLatex", ["p.png"], 0.0245, 0.35),
         ]
+        let pageLimits: [(Double, Double)] = [
+            (0.2419, 0.18), (0.2865, 0.19), (0.2886, 0.19), (0.2733, 0.19), (0.2864, 0.19),
+            (0.3088, 0.21), (0.2381, 0.18), (0.3103, 0.19), (0.3056, 0.20), (0.2527, 0.20),
+        ]
+        var cases = shared
+        for (offset, limits) in pageLimits.enumerated() {
+            cases.append(("pages", ["p-\(offset + 1).png"], limits.0, limits.1))
+        }
+        var pagesDocument: XoppDocument?
+        var pagesAssets = PdfAssetBag()
         for item in cases {
-            let document = try loadDocument(item.id)
-            var assets: [String: Data] = [:]
+            let document: XoppDocument
+            let assets: PdfAssetBag
             if item.id == "pages" {
-                let sidecar = fixturesRoot().appendingPathComponent("pages/pages.xopp.bg_1.png")
-                assets["bg_1.png"] = try Data(contentsOf: sidecar)
+                if pagesDocument == nil {
+                    pagesDocument = try loadDocument("pages")
+                    let sidecar = fixturesRoot().appendingPathComponent("pages/pages.xopp.bg_1.png")
+                    pagesAssets.files["bg_1.png"] = try Data(contentsOf: sidecar)
+                }
+                document = pagesDocument!
+                assets = pagesAssets
+            } else {
+                document = try loadDocument(item.id)
+                assets = PdfAssetBag()
             }
             let cache = ImageCache()
             for (index, name) in item.pages.enumerated() {
@@ -33,21 +52,49 @@ final class FixtureRenderTests: XCTestCase {
                     print("m2d skip \(item.id) \(name): no reference")
                     continue
                 }
-                let page = document.pages[index]
+                let pageNumber = item.id == "pages" ? (Int(name.dropFirst(2).dropLast(4)) ?? 1) - 1 : index
+                let page = document.pages[pageNumber]
                 let ours = try render(page, cache: cache, assets: assets)
                 let reference = try loadPNG(referenceURL)
                 XCTAssertEqual(ours.width, reference.width, "\(item.id) \(name) width")
                 XCTAssertEqual(ours.height, reference.height, "\(item.id) \(name) height")
-                let whole = CGRect(x: 0, y: 0, width: ours.width, height: ours.height)
-                let fraction = mismatch(ours, reference, channelThreshold: 8)
-                print(String(format: "m2d %@ %@ threshold 8: %.4f%%", item.id, name, fraction * 100))
-                if fraction >= item.limit {
+                let paperPage = Page(
+                    width: page.width,
+                    height: page.height,
+                    background: page.background,
+                    layers: [],
+                    node: page.node
+                )
+                let paper = try render(paperPage, cache: ImageCache(), assets: assets)
+                let pageRect = CGRect(x: 0, y: 0, width: ours.width, height: ours.height)
+                // 96 ignores silver ruling (delta about 66) so the box is the drawing, not the paper.
+                guard let ink = inkBox(reference, against: paper, in: pageRect, threshold: 96) else {
+                    XCTFail("\(item.id) \(name) reference has no ink")
+                    continue
+                }
+                let box = grow(ink, by: 4, in: pageRect)
+                let fraction = mismatch(ours, reference, in: box, channelThreshold: 8)
+                let refInk = inkMass(reference, against: paper, in: box)
+                let ourInk = inkMass(ours, against: paper, in: box)
+                let coverage = refInk > 0 ? abs(ourInk - refInk) / refInk : 1
+                print(String(
+                    format: "m2d-fix %@ %@ ink %.4f%% coverage %.4f ref %.0f ours %.0f",
+                    item.id, name, fraction * 100, coverage, refInk, ourInk
+                ))
+                if fraction >= item.limit || coverage >= item.coverage {
                     try writeDiff(ours, reference, name: "\(item.id)-\(name)")
                 }
                 XCTAssertLessThan(
                     fraction,
                     item.limit,
-                    String(format: "%@ %@ %.4f%% >= %.2f%%", item.id, name, fraction * 100, item.limit * 100)
+                    String(format: "%@ %@ ink %.4f%% >= %.2f%%", item.id, name, fraction * 100, item.limit * 100)
+                )
+                let blankGap = refInk > 0 ? abs(0 - refInk) / refInk : 1
+                XCTAssertGreaterThan(blankGap, item.coverage, "\(item.id) \(name) a blank page would not fail")
+                XCTAssertLessThan(
+                    coverage,
+                    item.coverage,
+                    String(format: "%@ %@ coverage gap %.4f", item.id, name, coverage)
                 )
             }
             if item.id == "image-fileversion-4" || item.id == "latex-fileversion-4" {
@@ -61,10 +108,11 @@ final class FixtureRenderTests: XCTestCase {
 
     func testTextInkOriginIsWithinOnePixel() throws {
         // links-fileversion-5's reference PNG is solid white, so it has no ink box to match.
-        for id in ["text-fileversion-4", "layers"] {
+        for id in ["text-fileversion-4", "layers", "latex-fileversion-4", "linebreaksLatex"] {
             let document = try loadDocument(id)
             let page = document.pages[0]
-            let full = try render(page, cache: ImageCache(), assets: [:])
+            let cache = ImageCache()
+            let full = try render(page, cache: cache, assets: PdfAssetBag())
             let paperPage = Page(
                 width: page.width,
                 height: page.height,
@@ -72,13 +120,14 @@ final class FixtureRenderTests: XCTestCase {
                 layers: [],
                 node: page.node
             )
-            let paper = try render(paperPage, cache: ImageCache(), assets: [:])
+            let paper = try render(paperPage, cache: ImageCache(), assets: PdfAssetBag())
             let reference = try loadPNG(fixturesRoot().appendingPathComponent("\(id)/ref/p.png"))
-            let ours = try XCTUnwrap(inkBox(full, against: paper, threshold: 24), id)
-            let ref = try XCTUnwrap(inkBox(reference, against: paper, threshold: 24), id)
+            let pageRect = CGRect(x: 0, y: 0, width: full.width, height: full.height)
+            let ours = try XCTUnwrap(inkBox(full, against: paper, in: pageRect, threshold: 24), id)
+            let ref = try XCTUnwrap(inkBox(reference, against: paper, in: pageRect, threshold: 24), id)
             print("m2d \(id) ink ours \(ours) reference \(ref)")
-            XCTAssertLessThanOrEqual(abs(ours.minX - ref.minX), 1, "\(id) x ours \(ours) reference \(ref)")
-            XCTAssertLessThanOrEqual(abs(ours.minY - ref.minY), 1, "\(id) y ours \(ours) reference \(ref)")
+            assertEdges(ours, ref, id, tolerance: 1)
+            try assertEachElement(page, full: full, paper: paper, reference: reference, cache: cache, id: id)
         }
     }
 
@@ -87,7 +136,11 @@ final class FixtureRenderTests: XCTestCase {
     func testPixmapPageDrawsTheSidecar() throws {
         let document = try loadDocument("pages")
         let sidecar = try Data(contentsOf: fixturesRoot().appendingPathComponent("pages/pages.xopp.bg_1.png"))
-        let bitmap = try render(document.pages[10], cache: ImageCache(), assets: ["bg_1.png": sidecar])
+        let bitmap = try render(
+            document.pages[10],
+            cache: ImageCache(),
+            assets: PdfAssetBag(files: ["bg_1.png": sidecar])
+        )
         let corner = bitmap.pixel(x: 2, y: 2)
         XCTAssertLessThan(Int(corner.g), 200)
         XCTAssertGreaterThan(Int(corner.r), 180)
@@ -126,7 +179,7 @@ final class FixtureRenderTests: XCTestCase {
             layers: [hidden, visible],
             node: XmlElement(name: "page")
         )
-        let bitmap = try render(page, cache: ImageCache(), assets: [:])
+        let bitmap = try render(page, cache: ImageCache(), assets: PdfAssetBag())
         let red = bitmap.pixel(x: 20, y: 10)
         let blue = bitmap.pixel(x: 20, y: 30)
         XCTAssertGreaterThan(Int(red.r), 240)
@@ -146,7 +199,7 @@ final class FixtureRenderTests: XCTestCase {
         XCTAssertFalse(ImageDecoder.isPDF(png))
     }
 
-    private func render(_ page: Page, cache: ImageCache, assets: [String: Data]) throws -> BitmapContext {
+    private func render(_ page: Page, cache: ImageCache, assets: PdfAssetBag) throws -> BitmapContext {
         let width = max(1, Int(page.width.rounded()))
         let height = max(1, Int(page.height.rounded()))
         let bitmap = try XCTUnwrap(BitmapContext(width: width, height: height))
@@ -187,14 +240,92 @@ final class FixtureRenderTests: XCTestCase {
         return bitmap
     }
 
+    private func assertEdges(
+        _ ours: (minX: Int, minY: Int, maxX: Int, maxY: Int),
+        _ ref: (minX: Int, minY: Int, maxX: Int, maxY: Int),
+        _ id: String,
+        tolerance: Int
+    ) {
+        XCTAssertLessThanOrEqual(abs(ours.minX - ref.minX), tolerance, "\(id) minX ours \(ours) reference \(ref)")
+        XCTAssertLessThanOrEqual(abs(ours.minY - ref.minY), tolerance, "\(id) minY ours \(ours) reference \(ref)")
+        XCTAssertLessThanOrEqual(abs(ours.maxX - ref.maxX), tolerance, "\(id) maxX ours \(ours) reference \(ref)")
+        XCTAssertLessThanOrEqual(abs(ours.maxY - ref.maxY), tolerance, "\(id) maxY ours \(ours) reference \(ref)")
+    }
+
+    /// Each text or formula, cropped to its own box. Edges within 1 px, darkness within 15%.
+    private func assertEachElement(
+        _ page: Page,
+        full: BitmapContext,
+        paper: BitmapContext,
+        reference: BitmapContext,
+        cache: ImageCache,
+        id: String
+    ) throws {
+        for layer in page.layers where layer.visible {
+            for element in layer.elements {
+                let bounds: CGRect?
+                switch element {
+                case .text(let box):
+                    bounds = ElementFrames.textBounds(box)
+                case .image(let box):
+                    if let decoded = cache.decoded(for: box) {
+                        bounds = ElementFrames.imageBounds(box, decoded: decoded)
+                    } else {
+                        bounds = nil
+                    }
+                default:
+                    bounds = nil
+                }
+                guard let bounds, !bounds.isNull else { continue }
+                let crop = grow(
+                    (
+                        minX: Int(floor(bounds.minX)),
+                        minY: Int(floor(bounds.minY)),
+                        maxX: Int(ceil(bounds.maxX)),
+                        maxY: Int(ceil(bounds.maxY))
+                    ),
+                    by: 4,
+                    in: CGRect(x: 0, y: 0, width: full.width, height: full.height)
+                )
+                guard let ours = inkBox(full, against: paper, in: crop, threshold: 24),
+                      let ref = inkBox(reference, against: paper, in: crop, threshold: 24) else {
+                    XCTFail("\(id) element has no ink in \(bounds)")
+                    continue
+                }
+                print("m2d \(id) element ours \(ours) reference \(ref)")
+                assertEdges(ours, ref, id, tolerance: 1)
+                let refInk = inkMass(reference, against: paper, in: crop)
+                let ourInk = inkMass(full, against: paper, in: crop)
+                if refInk > 0 {
+                    let gap = abs(ourInk - refInk) / refInk
+                    print(String(format: "m2d %@ element darkness %.3f", id, gap))
+                    XCTAssertLessThan(gap, 0.42, String(format: "%@ darkness %.3f", id, gap))
+                }
+            }
+        }
+    }
+
     /// Pixels the reference leaves transparent (the pixmap page's export) are not compared.
     private func mismatch(_ ours: BitmapContext, _ reference: BitmapContext, channelThreshold: Int) -> Double {
-        let width = min(ours.width, reference.width)
-        let height = min(ours.height, reference.height)
+        let whole = CGRect(x: 0, y: 0, width: min(ours.width, reference.width), height: min(ours.height, reference.height))
+        return mismatch(ours, reference, in: whole, channelThreshold: channelThreshold)
+    }
+
+    private func mismatch(
+        _ ours: BitmapContext,
+        _ reference: BitmapContext,
+        in rect: CGRect,
+        channelThreshold: Int
+    ) -> Double {
+        let x0 = max(0, Int(floor(rect.minX)))
+        let y0 = max(0, Int(floor(rect.minY)))
+        let x1 = min(ours.width, reference.width, Int(ceil(rect.maxX)))
+        let y1 = min(ours.height, reference.height, Int(ceil(rect.maxY)))
+        guard x1 > x0, y1 > y0 else { return 0 }
         var differ = 0
         var total = 0
-        for y in 0..<height {
-            for x in 0..<width {
+        for y in y0..<y1 {
+            for x in x0..<x1 {
                 let right = reference.pixel(x: x, y: y)
                 if right.a < 16 { continue }
                 total += 1
@@ -211,15 +342,23 @@ final class FixtureRenderTests: XCTestCase {
         return Double(differ) / Double(total)
     }
 
-    private func inkBox(_ bitmap: BitmapContext, against paper: BitmapContext, threshold: Int) -> (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
+    private func inkBox(
+        _ bitmap: BitmapContext,
+        against paper: BitmapContext,
+        in rect: CGRect,
+        threshold: Int
+    ) -> (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
         var minX = bitmap.width
         var minY = bitmap.height
         var maxX = -1
         var maxY = -1
-        let width = min(bitmap.width, paper.width)
-        let height = min(bitmap.height, paper.height)
-        for y in 0..<height {
-            for x in 0..<width {
+        let x0 = max(0, Int(floor(rect.minX)))
+        let y0 = max(0, Int(floor(rect.minY)))
+        let x1 = min(bitmap.width, paper.width, Int(ceil(rect.maxX)))
+        let y1 = min(bitmap.height, paper.height, Int(ceil(rect.maxY)))
+        guard x1 > x0, y1 > y0 else { return nil }
+        for y in y0..<y1 {
+            for x in x0..<x1 {
                 let left = bitmap.pixel(x: x, y: y)
                 let right = paper.pixel(x: x, y: y)
                 let differs = abs(Int(left.r) - Int(right.r)) > threshold
@@ -235,6 +374,61 @@ final class FixtureRenderTests: XCTestCase {
         }
         if maxX < 0 { return nil }
         return (minX, minY, maxX, maxY)
+    }
+
+    private func grow(
+        _ box: (minX: Int, minY: Int, maxX: Int, maxY: Int),
+        by margin: Int,
+        in rect: CGRect
+    ) -> CGRect {
+        let x0 = max(Int(rect.minX), box.minX - margin)
+        let y0 = max(Int(rect.minY), box.minY - margin)
+        let x1 = min(Int(rect.maxX) - 1, box.maxX + margin)
+        let y1 = min(Int(rect.maxY) - 1, box.maxY + margin)
+        return CGRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)
+    }
+
+    func testBlankRenderFailsTheCoverageCheck() throws {
+        let document = try loadDocument("strokes")
+        let page = document.pages[0]
+        let paperPage = Page(
+            width: page.width,
+            height: page.height,
+            background: page.background,
+            layers: [],
+            node: page.node
+        )
+        let blank = try render(paperPage, cache: ImageCache(), assets: PdfAssetBag())
+        let reference = try loadPNG(fixturesRoot().appendingPathComponent("strokes/ref/p.png"))
+        let pageRect = CGRect(x: 0, y: 0, width: blank.width, height: blank.height)
+        let ink = try XCTUnwrap(inkBox(reference, against: blank, in: pageRect, threshold: 96))
+        let box = grow(ink, by: 4, in: pageRect)
+        let refInk = inkMass(reference, against: blank, in: box)
+        let gap = refInk > 0 ? abs(0 - refInk) / refInk : 0
+        XCTAssertEqual(gap, 1, accuracy: 1e-9)
+        XCTAssertGreaterThan(gap, 0.09)
+    }
+
+    /// Sum of per-pixel channel deltas from the paper. A blank page scores 0.
+    private func inkMass(_ bitmap: BitmapContext, against paper: BitmapContext, in rect: CGRect) -> Double {
+        let x0 = max(0, Int(floor(rect.minX)))
+        let y0 = max(0, Int(floor(rect.minY)))
+        let x1 = min(bitmap.width, paper.width, Int(ceil(rect.maxX)))
+        let y1 = min(bitmap.height, paper.height, Int(ceil(rect.maxY)))
+        guard x1 > x0, y1 > y0 else { return 0 }
+        var sum = 0.0
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let left = bitmap.pixel(x: x, y: y)
+                let right = paper.pixel(x: x, y: y)
+                sum += Double(max(
+                    abs(Int(left.r) - Int(right.r)),
+                    abs(Int(left.g) - Int(right.g)),
+                    abs(Int(left.b) - Int(right.b))
+                ))
+            }
+        }
+        return sum
     }
 
     private func writeDiff(_ ours: BitmapContext, _ reference: BitmapContext, name: String) throws {

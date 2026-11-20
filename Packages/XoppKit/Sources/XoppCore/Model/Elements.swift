@@ -222,6 +222,17 @@ public final class PayloadRef: @unchecked Sendable {
     /// (whitespace skipped) and is not copied into a `String`.
     public func decodedData() -> Data? {
         if textNodes.isEmpty { return Data() }
+        if textNodes.count == 1, textNodes[0].holdsSourceRange {
+            return textNodes[0].withSourceBytes { buffer in
+                guard let base = buffer.baseAddress, buffer.count > 0 else { return Data() }
+                let view = Data(
+                    bytesNoCopy: UnsafeMutableRawPointer(mutating: base),
+                    count: buffer.count,
+                    deallocator: .none
+                )
+                return decodeBase64Payload(view) ?? Data()
+            }
+        }
         var raw = Data()
         for node in textNodes {
             if let chunk = node.withSourceBytes({ Data($0) }) {

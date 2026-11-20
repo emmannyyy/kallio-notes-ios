@@ -13,7 +13,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
 | M2c Document session and local library | not started | |
-| M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). |
+| M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free, Playwright running). |
 | M3b PDF export, print, covers | not started | |
 | M4a Eraser, squiggle, Pencil double-tap | not started | |
@@ -228,6 +228,27 @@ Deviations:
 - A teximage whose bytes start with `%PDF` is rendered with `CGPDFDocument` at the crop box, 1 pt = 1 px. PNG and JPEG go through ImageIO. The decoded image is cached by the image node and the base64 string is not kept.
 - The glyph draw flips locally in the y-down context so the letters stay upright, including under a text matrix.
 - No iPad check.
+
+M2d review fixes, applied at the start of M3b. `scripts/test.sh`: 156 tests, 0 failures (147 from M3a, 9 new). No simulator.
+
+- The canvas keeps one `ImageCache` and the asset bag and passes both into every tile and preview. The cache is cleared when the document is replaced and on a memory warning. An entry holds the image box weakly and hits only while it is still that object. Hits move to the front of the LRU list. `decodes` is read under the lock.
+- Photos are thumbnailed at 3072 px on the long side, with EXIF orientation applied. The matrix still uses the full rotated pixel size. Cost is `bytesPerRow × height`. The budget is 128 MB so two of those photos stay resident. A PDF formula stays a `CGPDFDocument` and is drawn as vectors into the exact crop-box rectangle (no 72 dpi bitmap, no size rounding). PNG payloads stay bitmaps.
+- Paper config that would trap or hang (`r1=0`, `r1=1e-320`, `r1=0.01`, `bli=1e30`, `lw=1e308`) falls back to the filled page. Spacing under 0.25 pt or more than 20 000 lines is plain paper.
+- Pixmap files go through `lookupAsset` (exact name, basename, attach sidecar) and the image cache. Fonts are cached by family, size and style, opened by PostScript name. Text layout is cached per text box. Host renders turn font smoothing off and allow subpixel positions so they match iPad. Unknown families use the same ceil-ascent and leading rule as the Pango table. Whitespace splitting uses one JavaScript `\s` predicate. A single source-range payload is base64-decoded without copying the bytes into a `String`. Gzip's reserve is also capped at `count × 1032`. Gunzip still rejects trailing bytes; Xournal++'s zlib does not. That difference was already true after M2a.
+
+Compare is inside the reference ink box (pixels that differ from our paper by more than 96, so silver ruling is not the box) grown by 4 px. A blank page's ink mass is 0, so its coverage gap is 1 and the test fails. Locked mismatch is the measured figure plus 0.5 percentage points. Locked coverage is the measured ink-mass gap plus 0.05.
+
+| Fixture | Ink-box mismatch | Locked | Ink-mass gap | Locked |
+| --- | --- | --- | --- | --- |
+| strokes | 1.033% | 1.54% | 3.1% | 9% |
+| layers | 3.110% | 3.62% | 7.2% | 13% |
+| text-fileversion-4 | 3.142% | 3.65% | 15.4% | 21% |
+| image-fileversion-4 | 1.610% | 2.12% | 0.1% | 6% |
+| latex-fileversion-4 | 15.441% | 15.95% | 36.4% | 42% |
+| linebreaksLatex | 1.941% | 2.45% | 29.7% | 35% |
+| pages p-1 … p-10 (worst mismatch p-8, worst gap p-6) | 30.529% | 31.03% | 15.1% | 21% |
+
+Text, layers, latex and linebreaks: each element's ink box is within 1 px on all four edges. Darkness (ink mass) is at most 18.8% on text, 7.9% on layers, 36.4% on the latex fixtures. Locked at 42%, which a blank page fails. 216 dpi references were not regenerated: the internal disk is about 1 GB free and the installed Xournal++ is 1.2.
 
 ## M3a — PDF backgrounds
 

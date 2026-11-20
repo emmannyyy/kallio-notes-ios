@@ -124,7 +124,10 @@ public func encodeXopp(_ xml: Data) throws -> Data {
 /// Capped so a hostile trailer cannot reserve gigabytes up front.
 private func gzipReserve(_ data: Data) -> Int {
     let cap = 64 * 1024 * 1024
-    guard data.count >= 4 else { return min(cap, max(64, data.count * 2)) }
+    // A hostile ISIZE must not reserve more than about the worst deflate expansion.
+    let expansion = data.count > 0 && data.count <= cap / 1032 ? data.count * 1032 : cap
+    let modest = min(cap, expansion, max(64, data.count * 2))
+    guard data.count >= 4 else { return modest }
     let isize = data.withUnsafeBytes { raw -> Int in
         let bytes = raw.bindMemory(to: UInt8.self)
         let index = bytes.count - 4
@@ -134,8 +137,8 @@ private func gzipReserve(_ data: Data) -> Int {
             | (UInt32(bytes[index + 3]) << 24)
         return Int(value)
     }
-    if isize <= 0 { return min(cap, max(64, data.count * 2)) }
-    return min(cap, isize)
+    if isize <= 0 { return modest }
+    return min(cap, expansion, isize)
 }
 
 private func gzipStatus(_ code: Int32) -> String {

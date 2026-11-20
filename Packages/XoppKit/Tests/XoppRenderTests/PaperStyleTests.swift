@@ -64,6 +64,20 @@ final class PaperStyleTests: XCTestCase {
         XCTAssertTrue(gaps.prefix(4).allSatisfy { $0 == 5 }, "starts \(starts)")
     }
 
+    func testBadConfigFallsBackToPlainPaper() throws {
+        let styles = ["plain", "lined", "ruled", "graph", "dotted", "staves", "isograph", "isodotted"]
+        let configs = ["r1=0", "r1=1e-320", "r1=0.01", "bli=1e30", "lw=1e308", "r1=", "lw=nan"]
+        for style in styles {
+            for config in configs {
+                let started = Date()
+                let page = try render(style: style, config: config, width: 400, height: 400)
+                let elapsed = Date().timeIntervalSince(started)
+                XCTAssertLessThan(elapsed, 0.1, "\(style) \(config) took \(elapsed)")
+                XCTAssertEqual(Int(page.pixel(x: 8, y: 8).a), 255, "\(style) \(config)")
+            }
+        }
+    }
+
     func testIsometricDotsAreNotABlankPage() throws {
         let dotted = try render(style: "isodotted", config: "", width: 80, height: 80)
         let graph = try render(style: "isograph", config: "", width: 80, height: 80)
@@ -91,7 +105,9 @@ final class PaperStyleTests: XCTestCase {
             snapshot: PageSnapshot(page: page),
             region: CGRect(x: 0, y: 0, width: width, height: height),
             scale: 1,
-            into: bitmap
+            into: bitmap,
+            cache: ImageCache(),
+            assets: PdfAssetBag()
         )
         return bitmap
     }

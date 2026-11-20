@@ -56,10 +56,14 @@ enum PangoMetrics {
         )
     }
 
-    /// Fallback when the family is not in the Pango table: the font's own ascender and descender.
+    /// Same rule as the table: ceil the ascender, and keep the leading in the line height.
     static func fontMetrics(_ font: CTFont) -> PangoLineMetrics {
         let ascent = Double(CTFontGetAscent(font))
         let descent = Double(CTFontGetDescent(font))
-        return PangoLineMetrics(ascent: ascent, lineH: max(1, ascent + descent))
+        let leading = Double(CTFontGetLeading(font))
+        return PangoLineMetrics(
+            ascent: ceil(ascent - 1e-6),
+            lineH: max(1, ascent + descent + leading)
+        )
     }
 }

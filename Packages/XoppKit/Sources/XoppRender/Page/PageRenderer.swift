@@ -36,8 +36,8 @@ public enum PageRenderer {
         region: CGRect,
         scale: Double,
         into bitmap: BitmapContext,
-        cache: ImageCache = ImageCache(),
-        assets: [String: Data] = [:],
+        cache: ImageCache,
+        assets: PdfAssetBag,
         pdf: PdfPaint? = nil
     ) {
         guard scale > 0, region.width > 0, region.height > 0 else { return }
@@ -48,7 +48,7 @@ public enum PageRenderer {
             originY: region.minY
         )
         let ctx = bitmap.context
-        drawBackground(snapshot, assets: assets, pdf: pdf, bitmap: bitmap, in: ctx)
+        drawBackground(snapshot, assets: assets, cache: cache, pdf: pdf, bitmap: bitmap, in: ctx)
         for layer in snapshot.layers {
             for element in layer {
                 switch element {
@@ -56,9 +56,15 @@ public enum PageRenderer {
                     guard StrokeCull.intersects(stroke, region: region, scale: scale) else { continue }
                     StrokePainter.draw(stroke, in: ctx)
                 case .text(let box):
+                    guard ElementFrames.intersects(ElementFrames.textBounds(box), region: region) else { continue }
                     TextPainter.draw(box, in: ctx)
                 case .image(let box):
-                    ImagePainter.draw(box, in: ctx, cache: cache)
+                    guard box.matrix != nil || box.legacy != nil else { continue }
+                    guard let decoded = cache.decoded(for: box) else { continue }
+                    guard ElementFrames.intersects(ElementFrames.imageBounds(box, decoded: decoded), region: region) else {
+                        continue
+                    }
+                    ImagePainter.draw(box, decoded: decoded, in: ctx)
                 case .unknown:
                     break
                 }
@@ -69,7 +75,8 @@ public enum PageRenderer {
 
 private func drawBackground(
     _ snapshot: PageSnapshot,
-    assets: [String: Data],
+    assets: PdfAssetBag,
+    cache: ImageCache,
     pdf: PdfPaint?,
     bitmap: BitmapContext,
     in ctx: CGContext
@@ -101,6 +108,7 @@ private func drawBackground(
             filename: filename,
             domain: domain,
             assets: assets,
+            cache: cache,
             width: width,
             height: height,
             in: ctx

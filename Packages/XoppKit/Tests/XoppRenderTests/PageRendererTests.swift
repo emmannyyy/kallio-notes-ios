@@ -100,7 +100,9 @@ final class PageRendererTests: XCTestCase {
             snapshot: PageSnapshot(page: page),
             region: CGRect(x: 0, y: 0, width: page.width, height: page.height),
             scale: scale,
-            into: bitmap
+            into: bitmap,
+            cache: ImageCache(),
+            assets: PdfAssetBag()
         )
         return bitmap
     }

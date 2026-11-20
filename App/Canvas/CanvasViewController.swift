@@ -253,6 +253,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         rasterizer.backdrops.setPinnedPages(onScreen)
         previews.drop(except: onScreen)
+        rasterizer.images.removeAll()
         rasterizer.cancelAll()
         sync(.settled)
     }
@@ -365,6 +366,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         self.document = document
         missingPdfName = missing
         rasterizer.pdfDocument = pdf
+        rasterizer.images.removeAll()
+        rasterizer.assets = PdfAssetBag()
         rasterizer.backdrops.removeAll()
         rasterizer.cancelAll()
         previews.drop(except: [])
