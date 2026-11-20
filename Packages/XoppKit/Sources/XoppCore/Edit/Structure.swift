@@ -348,6 +348,164 @@ public func movePage(_ document: XoppDocument, from: Int, to: Int) -> StructureS
     })
 }
 
+/// Where a block of pages starts after `movePages`.
+public struct PageMove {
+    public let step: StructureStep
+    public let at: Int
+}
+
+/// Solid paper the template picker offers. Xournal++ writes these `style` values.
+public let templateStyles = ["plain", "lined", "ruled", "graph", "dotted"]
+
+public let templateColors: [(id: String, label: String, color: Rgba)] = [
+    ("white", "White", white),
+    ("yellow", "Yellow", Rgba(r: 255, g: 255, b: 128)),
+]
+
+/// A new page's paper, or a copy of the page it is added next to.
+public enum PageTemplate: Equatable, Sendable {
+    case same
+    case paper(style: String, color: String)
+}
+
+public func templateKey(_ template: PageTemplate) -> String {
+    switch template {
+    case .same:
+        return "same"
+    case .paper(let style, let color):
+        return "paper:\(style):\(color)"
+    }
+}
+
+public func storedTemplate(_ raw: String) -> PageTemplate {
+    let parts = raw.split(separator: ":").map(String.init)
+    if parts.count == 3, parts[0] == "paper",
+       templateStyles.contains(parts[1]),
+       templateColors.contains(where: { $0.id == parts[2] }) {
+        return .paper(style: parts[1], color: parts[2])
+    }
+    return .same
+}
+
+/// Move `indexes` as one block, in their current order, to the gap before `to`
+/// (0…count, counted in the current order). One undo step. Nil when nothing moves.
+public func movePages(_ document: XoppDocument, _ indexes: [Int], to: Int) -> PageMove? {
+    let picked = cleanIndexes(document, indexes)
+    if picked.isEmpty { return nil }
+    let slot = max(0, min(to, document.pages.count))
+    let before = document.pages
+    let moving = picked.map { before[$0] }
+    let movingIds = Set(moving.map(ObjectIdentifier.init))
+    let rest = before.filter { !movingIds.contains(ObjectIdentifier($0)) }
+    let at = slot - picked.filter { $0 < slot }.count
+    let after = Array(rest.prefix(at)) + moving + Array(rest.dropFirst(at))
+    if after.elementsEqual(before, by: { $0 === $1 }) { return nil }
+    return PageMove(step: orderStep(document, before, after), at: at)
+}
+
+/// Delete several pages as one undo step. At least one page always stays.
+public func deletePages(_ document: XoppDocument, _ indexes: [Int]) -> StructureStep? {
+    let picked = cleanIndexes(document, indexes)
+    if picked.isEmpty || picked.count >= document.pages.count { return nil }
+    let before = document.pages
+    let gone = Set(picked.map { ObjectIdentifier(before[$0]) })
+    let after = before.filter { !gone.contains(ObjectIdentifier($0)) }
+    return orderStep(document, before, after)
+}
+
+/// Duplicate several pages, each copy placed just after its page, as one undo step.
+public func duplicatePages(_ document: XoppDocument, _ indexes: [Int]) throws -> StructureStep? {
+    let picked = Set(cleanIndexes(document, indexes))
+    if picked.isEmpty { return nil }
+    let before = document.pages
+    var after: [Page] = []
+    for (index, page) in before.enumerated() {
+        after.append(page)
+        if picked.contains(index) {
+            after.append(try duplicatePageModel(page))
+        }
+    }
+    return orderStep(document, before, after)
+}
+
+public func makeTemplatePage(_ source: Page, _ template: PageTemplate) throws -> Page {
+    if case .same = template { return try makeInsertedPage(source) }
+    guard case .paper(let style, let colorId) = template else { return try makeInsertedPage(source) }
+    let page = try makeInsertedPage(source)
+    let node = paperNode(style, colorId)
+    if let index = page.node.children.firstIndex(where: { $0.element?.name == "background" }) {
+        page.node.children[index] = .element(node)
+    } else {
+        page.node.children.insert(.element(node), at: 0)
+    }
+    let parsed = try parsePage(page.node)
+    parsed.activeLayer = 0
+    return parsed
+}
+
+public func insertTemplatePage(
+    _ document: XoppDocument,
+    _ index: Int,
+    like likeIndex: Int,
+    _ template: PageTemplate
+) throws -> StructureStep {
+    let source = try mustPage(document, likeIndex)
+    return insertPage(document, index, try makeTemplatePage(source, template))
+}
+
+private func cleanIndexes(_ document: XoppDocument, _ indexes: [Int]) -> [Int] {
+    var seen = Set<Int>()
+    var result: [Int] = []
+    for index in indexes where index >= 0 && index < document.pages.count && seen.insert(index).inserted {
+        result.append(index)
+    }
+    return result.sorted()
+}
+
+/// One undo step for a whole new page order. `after` is applied now.
+/// `structureGeneration` rises here, and again on undo and redo.
+private func orderStep(_ document: XoppDocument, _ before: [Page], _ after: [Page]) -> StructureStep {
+    setPageOrder(document, after)
+    return step({ doc in
+        setPageOrder(doc, before)
+    }, { doc in
+        setPageOrder(doc, after)
+    })
+}
+
+private func setPageOrder(_ document: XoppDocument, _ order: [Page]) {
+    let before = document.pages
+    let root = document.xml.root
+    let slots = childPositions(root, "page")
+    let nodes = order.map { XmlNode.element($0.node) }
+    if slots.count == nodes.count {
+        for (index, slot) in slots.enumerated() {
+            root.children[slot] = nodes[index]
+        }
+    } else {
+        for slot in slots.reversed() {
+            root.children.remove(at: slot)
+        }
+        let at = slots.first ?? root.children.count
+        root.children.insert(contentsOf: nodes, at: at)
+    }
+    document.pages = order
+    document.bumpStructure()
+    carryPdfFilename(document, previous: before)
+}
+
+private func paperNode(_ style: String, _ colorId: String) -> XmlElement {
+    let color = templateColors.first { $0.id == colorId }?.color ?? white
+    return XmlElement(
+        name: "background",
+        attrs: [
+            XmlAttr(name: "type", value: "solid"),
+            XmlAttr(name: "color", value: formatXoppColor(color, alpha: 255)),
+            XmlAttr(name: "style", value: style),
+        ]
+    )
+}
+
 public func insertedBackground(_ page: Page) -> (color: Rgba, style: String, config: String)? {
     if case .solid(let color, let style, let config) = page.background {
         return (color, style, config)

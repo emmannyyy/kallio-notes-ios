@@ -206,6 +206,88 @@ final class StructureTests: XCTestCase {
         XCTAssertNil(deletePage(document, 0))
         XCTAssertEqual(document.pages.count, 1)
     }
+
+    func testMovePagesAndDeletePagesUndoAsOneStep() throws {
+        let document = try loadModel(solidDoc())
+        let history = History()
+        history.pushStructure(try insertBlankPage(document, 1, like: 0), document: document, pages: [0, 1])
+        history.pushStructure(try insertBlankPage(document, 2, like: 0), document: document, pages: [0, 1, 2])
+        let original = document.pages
+        let revisions = original.map(\.revision)
+        let before = document.structureGeneration
+        let moved = try XCTUnwrap(movePages(document, [2], to: 0))
+        XCTAssertEqual(moved.at, 0)
+        XCTAssertEqual(document.structureGeneration, before + 1)
+        XCTAssertTrue(document.pages[0] === original[2])
+        XCTAssertTrue(document.pages[1] === original[0])
+        XCTAssertTrue(document.pages[2] === original[1])
+        XCTAssertEqual(document.pages.map(\.revision), [revisions[2], revisions[0], revisions[1]])
+        history.pushStructure(moved.step, document: document, pages: [0, 1, 2])
+        _ = history.undo(document)
+        XCTAssertTrue(document.pages.elementsEqual(original, by: { $0 === $1 }))
+        XCTAssertGreaterThan(document.structureGeneration, before + 1)
+        _ = history.redo(document)
+        XCTAssertTrue(document.pages[0] === original[2])
+
+        let block = try XCTUnwrap(movePages(document, [2, 0], to: 1))
+        history.pushStructure(block.step, document: document, pages: [0, 1, 2])
+        XCTAssertTrue(document.pages[0] === original[2])
+        XCTAssertTrue(document.pages[1] === original[1])
+        XCTAssertTrue(document.pages[2] === original[0])
+        _ = history.undo(document)
+        XCTAssertTrue(document.pages[0] === original[2])
+
+        let kept = document.pages[1]
+        let removed = try XCTUnwrap(deletePages(document, [0, 2]))
+        history.pushStructure(removed, document: document, pages: [0, 1, 2])
+        XCTAssertEqual(document.pages.count, 1)
+        XCTAssertTrue(document.pages[0] === kept)
+        XCTAssertEqual(document.pages[0].revision, kept.revision)
+        _ = history.undo(document)
+        XCTAssertEqual(document.pages.count, 3)
+        XCTAssertTrue(document.pages[0] === original[2])
+        XCTAssertNil(deletePages(document, [0, 1, 2]))
+        XCTAssertEqual(document.pages.count, 3)
+        XCTAssertNil(movePages(document, [0], to: 0))
+    }
+
+    func testTemplateBackgroundRoundTrips() throws {
+        let document = try loadModel(solidDoc(style: "graph", extra: " config=\"r1=14\""))
+        let history = History()
+        let cases: [(PageTemplate, String, String)] = [
+            (.paper(style: "plain", color: "white"), "plain", "#ffffffff"),
+            (.paper(style: "lined", color: "yellow"), "lined", "#ffff80ff"),
+            (.paper(style: "ruled", color: "white"), "ruled", "#ffffffff"),
+            (.paper(style: "graph", color: "yellow"), "graph", "#ffff80ff"),
+            (.paper(style: "dotted", color: "white"), "dotted", "#ffffffff"),
+            (.same, "graph", "#ffff00ff"),
+        ]
+        for (template, style, color) in cases {
+            let step = try insertTemplatePage(document, 1, like: 0, template)
+            let page = document.pages[1]
+            guard case .solid(let rgba, let gotStyle, _) = page.background else {
+                return XCTFail(style)
+            }
+            XCTAssertEqual(gotStyle, style)
+            XCTAssertEqual(formatXoppColor(rgba, alpha: 255), color)
+            let saved = xmlText(document)
+            XCTAssertTrue(saved.contains("style=\"\(style)\""), saved)
+            XCTAssertTrue(saved.contains("color=\"\(color)\""), saved)
+            let again = try loadModel(saved)
+            guard case .solid(_, let roundStyle, _) = again.pages[1].background else {
+                return XCTFail("round trip")
+            }
+            XCTAssertEqual(roundStyle, style)
+            XCTAssertEqual(again.pages[1].width, document.pages[0].width)
+            history.pushStructure(step, document: document, pages: [0, 1])
+            _ = history.undo(document)
+            XCTAssertEqual(document.pages.count, 1)
+        }
+        XCTAssertEqual(templateKey(.paper(style: "graph", color: "white")), "paper:graph:white")
+        XCTAssertEqual(storedTemplate("paper:dotted:yellow"), .paper(style: "dotted", color: "yellow"))
+        XCTAssertEqual(storedTemplate("nope"), .same)
+        XCTAssertEqual(templateKey(.same), "same")
+    }
 }
 
 private func pen(_ y: Double) -> Stroke {
