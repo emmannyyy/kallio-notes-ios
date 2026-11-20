@@ -13,7 +13,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. |
 | M2c Document session and local library | not started | |
-| M2d Draw text, images, formulas, paper | not started | |
+| M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). |
 | M3a PDF backgrounds | not started | |
 | M3b PDF export, print, covers | not started | |
 | M4a Eraser, squiggle, Pencil double-tap | not started | |
@@ -192,3 +192,39 @@ Deviations:
 - Replacing or deleting an element and undoing it follows the web splice: a trailing newline that sat after the element ends up before the restored node, so that undo is not the original pretty-printed bytes. The saved undo matches `replace-text-undo.xml` and `remove-text-undo.xml`. Appending does restore the original bytes.
 - `imageToNode` shares one source-range payload instead of copying it into a `String`. The written bytes are the same.
 - The page cache lives on `XoppDocument.saver`, keyed by the page object and `page.revision`.
+
+## M2d — Draw text, images, formulas, paper
+
+Core Graphics on macOS. `scripts/test.sh`: 131 tests, 0 failures (118 after the M2a review fixes, 13 new). No simulator, no app build. The internal disk is still about 2 GB free.
+
+`PageRenderer` paints the paper, then each visible layer in order. A hidden layer is left out of the snapshot, so it is not drawn. Text, images and formulas use the same y-down context as the strokes.
+
+Mismatch against the fixture PNGs, any channel, threshold 8. The locked limit is the measured figure plus 0.5 percentage points.
+
+| Fixture | Measured | Locked |
+| --- | --- | --- |
+| strokes (graph paper) | 0.845% | 1.35% |
+| layers | 0.033% | 0.54% |
+| text-fileversion-4 | 0.316% | 0.82% |
+| image-fileversion-4 | 0.559% | 1.06% |
+| latex-fileversion-4 | 1.760% | 2.26% |
+| linebreaksLatex | 0.840% | 1.34% |
+| pages p-1 … p-10 (worst is p-6, 1.305%) | 1.305% | 1.81% |
+
+Text ink box, same threshold 24 against a paper-only render: `text-fileversion-4` matches the reference exactly (origin 131, 45). `layers` is 1 px lower (124 vs 123).
+
+Paper styles have a structural check: lined ruling is 24 pt from the header at 80, the margin is pink and 72 pt in (or `width - 72` when `m1=-72`), graph columns are 14–15 px apart, dotted points sit on the 14 pt grid, staves start a new line every 5 px, isometric dots and the isometric grid are not the same picture.
+
+Not compared, and why:
+
+- `text-fileversion-5` has no reference PNG. The installed Xournal++ is 1.2 and traps on fileversion-5 text that has a matrix and no `x`/`y`, so a reference was not generated.
+- `latex-fileversion-5` and `image-fileversion-5` have no reference PNG in the fixtures. They were not on the acceptance list.
+- `links-fileversion-5/ref/p.png` is a solid white RGB image (no ink). The links are drawn; there is nothing in that PNG to match.
+- `pages` p-11's reference is transparent except the green word "p11". The pixmap sidecar is not in that export. The page is still painted from `pages.xopp.bg_1.png`, and a corner of the render is the sidecar's orange.
+
+Deviations:
+
+- Sans, Liberation Sans, Nimbus Sans and system-ui open Helvetica. Serif and Times open Times New Roman. Bradley Hand stays Bradley Hand. Known families use the Pango ascender table (`ceil` of the em fraction); the first baseline is that ascent.
+- A teximage whose bytes start with `%PDF` is rendered with `CGPDFDocument` at the crop box, 1 pt = 1 px. PNG and JPEG go through ImageIO. The decoded image is cached by the image node and the base64 string is not kept.
+- The glyph draw flips locally in the y-down context so the letters stay upright, including under a text matrix.
+- No iPad check.

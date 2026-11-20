@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import XoppCore
 
 /// How far past the point box ink can reach. The box is the points only.
@@ -26,15 +27,17 @@ public enum StrokeCull {
     }
 }
 
-/// Draws one page region into a y-down bitmap. Plain and lined paper, then strokes.
-/// The other paper styles, text, images and PDF backdrops arrive in later milestones;
-/// until then a solid page is a fill plus ruling, and anything else is the paper colour.
+/// Draws one page region into a y-down bitmap: paper, then each visible layer's
+/// elements in order. Hidden layers are already absent from the snapshot.
+/// PDF backdrops are still a white page; the PDF itself is a later milestone.
 public enum PageRenderer {
     public static func render(
         snapshot: PageSnapshot,
         region: CGRect,
         scale: Double,
-        into bitmap: BitmapContext
+        into bitmap: BitmapContext,
+        cache: ImageCache = ImageCache(),
+        assets: [String: Data] = [:]
     ) {
         guard scale > 0, region.width > 0, region.height > 0 else { return }
         bitmap.setPageTransform(
@@ -44,28 +47,43 @@ public enum PageRenderer {
             originY: region.minY
         )
         let ctx = bitmap.context
-        drawBackground(snapshot, in: ctx)
+        drawBackground(snapshot, assets: assets, in: ctx)
         for layer in snapshot.layers {
             for element in layer {
-                guard case .stroke(let stroke) = element else { continue }
-                guard StrokeCull.intersects(stroke, region: region, scale: scale) else { continue }
-                StrokePainter.draw(stroke, in: ctx)
+                switch element {
+                case .stroke(let stroke):
+                    guard StrokeCull.intersects(stroke, region: region, scale: scale) else { continue }
+                    StrokePainter.draw(stroke, in: ctx)
+                case .text(let box):
+                    TextPainter.draw(box, in: ctx)
+                case .image(let box):
+                    ImagePainter.draw(box, in: ctx, cache: cache)
+                case .unknown:
+                    break
+                }
             }
         }
     }
 }
 
-private func drawBackground(_ snapshot: PageSnapshot, in ctx: CGContext) {
+private func drawBackground(_ snapshot: PageSnapshot, assets: [String: Data], in ctx: CGContext) {
     let width = snapshot.width
     let height = snapshot.height
     switch snapshot.background {
-    case .solid(let color, let style, _):
-        fill(color, width: width, height: height, in: ctx)
-        if style == "lined" {
-            drawLined(width: width, height: height, paper: color, in: ctx)
-        }
-    case .pdf, .pixmap:
+    case .solid(let color, let style, let config):
+        PaperPainter.draw(width: width, height: height, color: color, style: style, config: config, in: ctx)
+    case .pdf:
         fill(white, width: width, height: height, in: ctx)
+    case .pixmap(let filename, let domain):
+        fill(white, width: width, height: height, in: ctx)
+        PixmapBackground.draw(
+            filename: filename,
+            domain: domain,
+            assets: assets,
+            width: width,
+            height: height,
+            in: ctx
+        )
     }
 }
 
@@ -77,51 +95,4 @@ private func fill(_ color: Rgba, width: Double, height: Double, in ctx: CGContex
         alpha: 1
     )
     ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-}
-
-/// Xournal++ lined paper: ruled lines (`r1` 24, header 80, footer 60) and a margin at 72.
-/// `M2d` replaces this with the full paper painter. Defaults only; `config` is ignored for now.
-private func drawLined(width: Double, height: Double, paper: Rgba, in ctx: CGContext) {
-    let lineWidth = 0.5
-    let spacing = 24.0
-    let header = 80.0
-    let footer = 60.0
-    let ruling = isLight(paper) ? dodgerBlue : darkSlate
-    let marginColor = isLight(paper) ? deepPink : midnightBlue
-    ctx.setLineCap(.butt)
-    ctx.setLineWidth(CGFloat(lineWidth))
-    ctx.beginPath()
-    let lower = 0 - header - 0.5 * lineWidth
-    let upper = height - header + 0.5 * lineWidth
-    let limit = height - header - footer
-    let first = Int(ceil(max(lower, 0) / spacing))
-    let last = Int(floor(min(upper, limit) / spacing))
-    if last >= first {
-        for index in first...last {
-            let y = header + Double(index) * spacing
-            ctx.move(to: CGPoint(x: 0, y: y))
-            ctx.addLine(to: CGPoint(x: width, y: y))
-        }
-    }
-    setStroke(ruling, in: ctx)
-    ctx.strokePath()
-
-    var margin = 72.0
-    if margin < 0 { margin += width }
-    ctx.beginPath()
-    ctx.move(to: CGPoint(x: margin, y: 0))
-    ctx.addLine(to: CGPoint(x: margin, y: height))
-    ctx.setLineWidth(CGFloat(lineWidth))
-    ctx.setLineCap(.butt)
-    setStroke(marginColor, in: ctx)
-    ctx.strokePath()
-}
-
-private func setStroke(_ color: Rgba, in ctx: CGContext) {
-    ctx.setStrokeColor(
-        red: CGFloat(color.r) / 255,
-        green: CGFloat(color.g) / 255,
-        blue: CGFloat(color.b) / 255,
-        alpha: 1
-    )
 }
