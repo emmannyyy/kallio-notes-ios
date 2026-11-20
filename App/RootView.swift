@@ -51,7 +51,7 @@ struct RootView: View {
                 CanvasHost(session: nil)
                     .ignoresSafeArea()
             case .library:
-                LocalLibraryScreen(model: model, cloud: cloudChrome)
+                LibraryScreen(model: model, cloudChrome: cloudChrome)
             case .editor(let fromLibrary):
                 if let session = model.session {
                     ZStack(alignment: .top) {

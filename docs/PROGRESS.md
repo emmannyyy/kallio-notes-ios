@@ -28,7 +28,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4j Page sidebar and paper templates | not started | |
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
 | M5b Supabase, sign-in, access | done | `scripts/test.sh`: 346 tests, 0 failures (330 after M4b, 16 new). App build succeeded with and without `Secrets.xcconfig`. Full UI suite on iPad Pro 11-inch (M5): 36 tests, 0 failures, including `AccessGateTests`. supabase-swift 2.55.7. |
-| M5c Library screen | not started | |
+| M5c Library screen | code landed | Preview library, folders, move, star, trash, search, grid/list. App rebuild and UI tests were waiting on the other lane's `xcodebuild test` (simulator booted, lock held). Screenshots not captured. |
 | M5d Open, save, sync | done | `SyncControllerTests` 12 passed. Cloud cadence is the web's 25 s / 2 min. App build succeeded. The preview-library UI test is with M5c. |
 | M6a Speed and memory | not started | |
 | M6b Look and small touches | not started | |
@@ -533,3 +533,25 @@ Deviations:
 Owner step before the iPad check: add `xournal://auth-callback` to the Supabase Auth redirect allow-list. Do not change any other Auth setting.
 
 iPad check: Google sign-in returns to the app; an approved account lands in the library and notebooks are stored under that user id; an unapproved account sees the not-authorised screen with Sign out; airplane mode at launch shows the local library, not "Checking access…".
+
+## M5d — Open, save and sync
+
+Cloud autosave for an open notebook. `SyncControllerTests`: 12 passed (cadence, background, leave, offline collapse, conflict copy, landed bytes, local-until-save, 2 GB eviction, deep link, pending record, title node). `scripts/build-app.sh` succeeded. No UI test in this commit: the preview library screen is M5c.
+
+- The clock is the web's `SaveCadence` (25 s after the last edit, at most 2 min), not the plan's "10 min" sentence. Local autosave stays at 2 s.
+- The upload is the `Data` from `onLanded`. The generation is read before those bytes are taken. An edit during that capture stays unsaved.
+- Offline edits collapse to one queue item and keep the original base version. A server that moved on inserts "Title (copy)" and does not change the original row.
+- `NWPathMonitor` drains the queue on reconnect. Leaving the editor and backgrounding both flush. The cloud store is called on `xournal.cloud-sync`, not the main thread.
+- `xournal://notebook/<uuid>` opens that notebook. `xournal://auth-callback` is still left to the sign-in sheet.
+
+Deviation: the plan's acceptance says "edit → 10 min → one save". The web and `SaveCadence` are 25 s / 2 min, so the test advances 25 s.
+
+## M5c — Library screen
+
+The library replaces the plain grid: sidebar (Documents, Recents, Favourites, folder tree, Trash), breadcrumb, search, grid/list (remembered in `xournal-library-view`), New folder, move dialog, star, trash/restore, and a "not in cloud" badge on local-only notebooks. Colours follow `library.css` (light and dark). `-xwLibraryPreview 1` seeds the same notebooks as the web's `?library=preview` onto the UI-test disk. `LibraryPreviewTests` ports the grid/folder/move/breadcrumb/layout checks and adds star, trash, search, and the M5d open-draw-back cover check.
+
+The app was not rebuilt for this screen, and the UI tests were not run: another `xcodebuild test` held the shared lock and a booted simulator. Screenshots were not captured. Existing identifiers (`new-blank`, `new-from-pdf`, `import-xopp`, `open-a-file`, `notebook-<id>`, sign-in) stay on the new screen.
+
+iPad check: the same account shows the same notebooks, folders, stars and covers as xournal.studyszn.com; drag a notebook onto a folder; portrait collapses the sidebar; dark mode looks right.
+
+iPad check: draw on the iPad, open the same notebook on the web; edit on the web, reopen on the iPad; edit both while the iPad is offline, reconnect, and a "(copy)" appears; background the app right after writing; open a large notebook and watch the progress. No sign-in has been run.

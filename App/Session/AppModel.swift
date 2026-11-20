@@ -50,6 +50,9 @@ final class AppModel {
             LocalStore.reset()
         }
         LocalStore.migrateIfNeeded()
+        if PreviewLibrary.isOn {
+            installPreviewLibrary()
+        }
         notebooks = LocalStore.list()
         importer.onPick = { [weak self] url in
             self?.importExternal(url)
