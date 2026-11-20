@@ -191,6 +191,6 @@ final class ElementXmlTests: XCTestCase {
         let savedPage = try XCTUnwrap(again.root.children.compactMap(\.element).first { $0.name == "page" })
         let savedLayer = try XCTUnwrap(savedPage.children.compactMap(\.element).first { $0.name == "layer" })
         let saved = try XCTUnwrap(savedLayer.children.compactMap(\.element).first)
-        return parseElement(saved)
+        return try parseElement(saved)
     }
 }

@@ -8,7 +8,7 @@ final class DocumentEditTests: XCTestCase {
         let meta = try loadMeta()
         let before = try editXML("insert-between-before")
         let after = try editXML("insert-between-after")
-        let document = model(from: try parseXml(before))
+        let document = try model(from: try parseXml(before))
         XCTAssertEqual(serializeXml(document.xml), before)
         let stroke = sampleHistoryStroke()
         applyEdit(document, Edit(
@@ -38,7 +38,7 @@ final class DocumentEditTests: XCTestCase {
         let meta = try loadMeta()
         let before = try editXML("replace-text-before")
         let after = try editXML("replace-text-after")
-        let document = model(from: try parseXml(before))
+        let document = try model(from: try parseXml(before))
         guard case .text(let box) = document.pages[0].layers[0].elements[meta.replaceText.elementIndex] else {
             return XCTFail("expected text")
         }
@@ -80,7 +80,7 @@ final class DocumentEditTests: XCTestCase {
     func testInsertElementsAppendsInOrderAndUndoRemovesBoth() throws {
         let before = try editXML("insert-pair-before")
         let after = try editXML("insert-pair-after")
-        let document = model(from: try parseXml(before))
+        let document = try model(from: try parseXml(before))
         let original = try XCTUnwrap(document.pages[0].layers[0].elements[0].textBox)
         let history = History()
         history.push([try insertElements(document, pageIndex: 0, elements: [
@@ -100,7 +100,7 @@ final class DocumentEditTests: XCTestCase {
         let meta = try loadMeta()
         let before = try editXML("remove-text-before")
         let after = try editXML("remove-text-after")
-        let document = model(from: try parseXml(before))
+        let document = try model(from: try parseXml(before))
         let node = try contentNode(document.pages[0].layers[0], meta.removeText.elementIndex)
         let edit = try replaceElement(
             document,

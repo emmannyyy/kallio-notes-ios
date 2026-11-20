@@ -68,7 +68,7 @@ final class RoundTripTests: XCTestCase {
     }
 
     func testSecondSaveReusesUneditedPages() throws {
-        let document = model(from: try parseXml("""
+        let document = try model(from: try parseXml("""
         <?xml version="1.0" standalone="no"?>
         <xournal creator="test" fileversion="4">
         <page width="10" height="10"><background type="solid" color="#ffffffff" style="plain"/><layer><stroke tool="pen" color="#ff0000ff" width="1">0 0 1 1</stroke></layer></page>

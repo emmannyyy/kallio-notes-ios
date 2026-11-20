@@ -194,7 +194,9 @@ public struct LegacyFrame: Hashable, Sendable {
     }
 }
 
-/// Points at the base64 text nodes. The bytes stay in the tree until `text` is read.
+/// Points at the base64 text nodes. Reading bytes does not copy them into a `String`
+/// and does not mutate the nodes, so this is safe to hand to a background decode.
+/// `text`'s setter on those nodes is main-thread only.
 public final class PayloadRef: @unchecked Sendable {
     /// Direct text children, in order. Empty when the image has no inline payload.
     public let textNodes: [XmlText]
@@ -209,12 +211,41 @@ public final class PayloadRef: @unchecked Sendable {
 
     public var textNode: XmlText? { textNodes.first }
 
-    /// Joined payload, whitespace preserved. This is the first time the bytes are copied.
+    /// Joined payload, whitespace preserved. Does not cache a copy on a source range.
     public var text: String {
         if textNodes.count == 1 { return textNodes[0].text }
         if textNodes.isEmpty { return "" }
         return textNodes.map(\.text).joined()
     }
+
+    /// Base64-decoded payload. A source range is decoded from those bytes
+    /// (whitespace skipped) and is not copied into a `String`.
+    public func decodedData() -> Data? {
+        if textNodes.isEmpty { return Data() }
+        var raw = Data()
+        for node in textNodes {
+            if let chunk = node.withSourceBytes({ Data($0) }) {
+                raw.append(chunk)
+            } else {
+                raw.append(contentsOf: node.text.utf8)
+            }
+        }
+        return decodeBase64Payload(raw)
+    }
+}
+
+/// Base64, skipping ASCII whitespace. Empty input is empty output.
+func decodeBase64Payload(_ data: Data) -> Data? {
+    if data.isEmpty { return Data() }
+    var onlySpace = true
+    for byte in data {
+        if byte != 32 && byte != 9 && byte != 10 && byte != 13 && byte != 12 {
+            onlySpace = false
+            break
+        }
+    }
+    if onlySpace { return Data() }
+    return Data(base64Encoded: data, options: .ignoreUnknownCharacters)
 }
 
 public final class ImageBox: Sendable {

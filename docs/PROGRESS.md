@@ -153,6 +153,17 @@ Not ported, on purpose:
 
 Deviation: an element or attribute name ends on a byte ≤ 32, `/`, or `>`. JavaScript's `\s` also treats a few Unicode spaces (for example U+00A0) as ending a name. None of the fixtures use those. Numbers go through C `strtod_l` with a nil locale; every fixture signature matched the web's `Number` scan.
 
+Review fixes, applied at the start of M2d. `scripts/test.sh`: 118 tests, 0 failures (108 from M2b, 10 new).
+
+- `XmlText.text` no longer caches a source range, and `withSourceBytes` reads the file bytes without mutating the node. `PayloadRef.decodedData()` base64-decodes that range (whitespace skipped) and does not keep the base64 `String`. The writer clones payload nodes and never reads `.text` on a range.
+- A text range records `needsEscape` (CDATA, or `&` or `>` in the bytes). Clean ranges are copied; the rest are decoded and escaped the way the web does (`a &amp; b`, `&gt;`).
+- A bad character reference (`&#xD800;`, a value past U+10FFFF, an over-long number, `&#X41;`, a fullwidth digit) stays in the text. Hex digits are ASCII, and only a lowercase `&#x` is a hex reference.
+- Nesting past 200 elements throws `XML nesting is too deep`, in the parser and in `textContent`.
+- Gunzip reserves the ISIZE trailer (last 4 bytes, little-endian, capped at 64 MB) and rejects bytes after the gzip member.
+- `scanDoubles` calls Darwin `strtod_l` (`import _xlocale_stdlib_h`) with a nil locale.
+- A file whose first non-space byte is not `<` throws `not a Xournal++ file`.
+- New tests: truncated gzip (mid-stream and inside the trailer), trailing garbage, a gzipped document whose payload is 5 MB of random base64 (debug parse 0.062 s, gzip 3,787,604 bytes), and one synthetic file (single quotes, CRLF, `&#x41;` / `&gt;`, multibyte text, a `<preview>`, an old `pressures` stroke, an unknown element).
+
 ## M2b — Write `.xopp`, round trip, edits in the tree
 
 Serializer, element nodes, page-level save cache, gzip, and the rest of the element edits. `scripts/test.sh`: 108 tests, 0 failures (87 from M2a, 21 new). No simulator, no app build. Release check: `scripts/test.sh -c release --filter WritePerfTests`.

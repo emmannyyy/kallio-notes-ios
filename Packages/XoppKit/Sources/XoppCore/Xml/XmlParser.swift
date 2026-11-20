@@ -24,7 +24,11 @@ public func parseXml(_ xml: String) throws -> XmlDocument {
     try parseXml(Data(xml.utf8))
 }
 
-func decodeXmlEntities(_ s: String) throws -> String {
+/// Named entities and numeric character references. A reference that is not a
+/// Unicode scalar (`&#xD800;`, a value past U+10FFFF, an over-long number) stays
+/// in the text. Hex digits are ASCII only, and only a lowercase `&#x` matches,
+/// the same as the web's regular expression.
+func decodeXmlEntities(_ s: String) -> String {
     guard s.contains("&") else { return s }
     var out = String()
     out.reserveCapacity(s.utf8.count)
@@ -40,23 +44,20 @@ func decodeXmlEntities(_ s: String) throws -> String {
         var j = s.index(after: i)
         if j < s.endIndex, s[j] == "#" {
             j = s.index(after: j)
-            let hex = j < s.endIndex && (s[j] == "x" || s[j] == "X")
+            let hex = j < s.endIndex && s[j] == "x"
             if hex { j = s.index(after: j) }
             let digitStart = j
             if hex {
-                while j < s.endIndex, s[j].isHexDigit { j = s.index(after: j) }
+                while j < s.endIndex, isASCIIHex(s[j]) { j = s.index(after: j) }
             } else {
                 while j < s.endIndex, isASCIIDigit(s[j]) { j = s.index(after: j) }
             }
             if j > digitStart, j < s.endIndex, s[j] == ";" {
-                let digits = String(s[digitStart..<j])
-                let cp = hex ? UInt32(digits, radix: 16) : UInt32(digits, radix: 10)
-                guard let cp, let scalar = Unicode.Scalar(cp) else {
-                    throw XoppFormatError("Invalid character reference")
+                if let scalar = xmlScalar(s[digitStart..<j], hex: hex) {
+                    out.append(Character(scalar))
+                    i = s.index(after: j)
+                    continue
                 }
-                out.append(Character(scalar))
-                i = s.index(after: j)
-                continue
             }
         } else {
             let nameStart = j
@@ -78,6 +79,11 @@ func decodeXmlEntities(_ s: String) throws -> String {
     return out
 }
 
+private func xmlScalar(_ digits: Substring, hex: Bool) -> Unicode.Scalar? {
+    guard let cp = UInt32(digits, radix: hex ? 16 : 10) else { return nil }
+    return Unicode.Scalar(cp)
+}
+
 private let xmlEntities: [String: String] = [
     "lt": "<",
     "gt": ">",
@@ -86,9 +92,16 @@ private let xmlEntities: [String: String] = [
     "apos": "'",
 ]
 
+private let maxXmlDepth = 200
+
 private func isASCIIDigit(_ c: Character) -> Bool {
     guard let v = c.asciiValue else { return false }
     return v >= 48 && v <= 57
+}
+
+private func isASCIIHex(_ c: Character) -> Bool {
+    guard let v = c.asciiValue else { return false }
+    return (v >= 48 && v <= 57) || (v >= 65 && v <= 70) || (v >= 97 && v <= 102)
 }
 
 private func isASCIILetter(_ c: Character) -> Bool {
@@ -112,11 +125,11 @@ private struct XmlParser {
             i = end + 2
         }
         skipSpace()
-        let root = try parseElement()
+        let root = try parseElement(depth: 1)
         return XmlDocument(declaration: declaration, root: root)
     }
 
-    mutating func parseNodes() throws -> [XmlNode] {
+    mutating func parseNodes(depth: Int) throws -> [XmlNode] {
         var nodes: [XmlNode] = []
         while i < bytes.count {
             if startsWith(processingInstruction) {
@@ -138,23 +151,26 @@ private struct XmlParser {
                 guard let end = find(cdataClose, from: i + 9) else {
                     throw XoppFormatError("Unclosed CDATA")
                 }
-                nodes.append(.text(XmlText(source: data, start: i + 9, end: end, cdata: true)))
+                nodes.append(.text(XmlText(source: data, start: i + 9, end: end, cdata: true, needsEscape: true)))
                 i = end + 3
                 continue
             }
             if bytes[i] == UInt8(ascii: "<") {
                 if i + 1 < bytes.count, bytes[i + 1] == UInt8(ascii: "/") { break }
-                nodes.append(.element(try parseElement()))
+                nodes.append(.element(try parseElement(depth: depth + 1)))
                 continue
             }
             let start = i
             while i < bytes.count, bytes[i] != UInt8(ascii: "<") { i += 1 }
-            nodes.append(.text(try makeText(start: start, end: i)))
+            nodes.append(.text(makeText(start: start, end: i)))
         }
         return nodes
     }
 
-    mutating func parseElement() throws -> XmlElement {
+    mutating func parseElement(depth: Int) throws -> XmlElement {
+        if depth > maxXmlDepth {
+            throw XoppFormatError("XML nesting is too deep")
+        }
         guard i < bytes.count, bytes[i] == UInt8(ascii: "<") else {
             throw XoppFormatError("Expected element at \(i)")
         }
@@ -190,7 +206,7 @@ private struct XmlParser {
             let valueStart = i
             while i < bytes.count, bytes[i] != quote { i += 1 }
             if i >= bytes.count { throw XoppFormatError("Unclosed attribute \(attrName)") }
-            let value = try decodeXmlEntities(string(from: valueStart, to: i))
+            let value = decodeXmlEntities(string(from: valueStart, to: i))
             i += 1
             attrs.append(XmlAttr(name: attrName, value: value))
         }
@@ -206,7 +222,7 @@ private struct XmlParser {
             throw XoppFormatError("Expected > for <\(name)>")
         }
         i += 1
-        let children = try parseNodes()
+        let children = try parseNodes(depth: depth)
         if !startsWith(closingTag(name)) {
             throw XoppFormatError("Unclosed element <\(name)>")
         }
@@ -219,11 +235,10 @@ private struct XmlParser {
         return XmlElement(name: name, attrs: attrs, children: children)
     }
 
-    func makeText(start: Int, end: Int) throws -> XmlText {
-        if contains(UInt8(ascii: "&"), from: start, to: end) {
-            return XmlText(try decodeXmlEntities(string(from: start, to: end)))
-        }
-        return XmlText(source: data, start: start, end: end, cdata: false)
+    func makeText(start: Int, end: Int) -> XmlText {
+        let escape = contains(UInt8(ascii: "&"), from: start, to: end)
+            || contains(UInt8(ascii: ">"), from: start, to: end)
+        return XmlText(source: data, start: start, end: end, cdata: false, needsEscape: escape)
     }
 
     mutating func skipSpace() {

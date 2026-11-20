@@ -20,31 +20,37 @@ public final class XmlText {
     private var source: Data?
     private var start = 0
     private var end = 0
-    /// CDATA is stored raw. Other ranges have no `&`, so UTF-8 is the decoded text.
+    /// CDATA is raw file text. Entity decoding is skipped.
     private var cdata = false
+    /// CDATA, or a range that contains `&` or `>`. The writer re-escapes these
+    /// and memcpys every other range.
+    var needsEscape = false
 
     public init(_ text: String) {
         self.owned = text
     }
 
-    init(source: Data, start: Int, end: Int, cdata: Bool) {
+    init(source: Data, start: Int, end: Int, cdata: Bool, needsEscape: Bool) {
         self.source = source
         self.start = start
         self.end = end
         self.cdata = cdata
+        self.needsEscape = needsEscape
     }
 
+    /// Decoded characters. A source range is not cached: the getter does not
+    /// mutate, so a background reader and a main-thread save can share the node.
+    /// Only the main thread may set `text`.
     public var text: String {
         get {
             if let owned { return owned }
-            let value = materialized()
-            owned = value
-            source = nil
-            return value
+            return materialized()
         }
         set {
             owned = newValue
             source = nil
+            cdata = false
+            needsEscape = false
         }
     }
 
@@ -53,36 +59,47 @@ public final class XmlText {
 
     var sourceByteCount: Int { holdsSourceRange ? end - start : 0 }
 
+    /// The file bytes of a source range. Nil once the node owns a `String`.
+    /// Does not decode, copy, or store anything back onto this node.
+    func withSourceBytes<R>(_ body: (UnsafeBufferPointer<UInt8>) throws -> R) rethrows -> R? {
+        guard owned == nil, let source else { return nil }
+        return try source.withUnsafeBytes { raw -> R? in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            guard let base = bytes.baseAddress, start >= 0, end <= bytes.count, start <= end else {
+                return nil
+            }
+            return try body(UnsafeBufferPointer(start: base + start, count: end - start))
+        }
+    }
+
     /// A second node that shares the source buffer. Does not decode the bytes.
     func clone() -> XmlText {
         if let owned { return XmlText(owned) }
-        if let source { return XmlText(source: source, start: start, end: end, cdata: cdata) }
+        if let source {
+            return XmlText(source: source, start: start, end: end, cdata: cdata, needsEscape: needsEscape)
+        }
         return XmlText("")
     }
 
-    /// `escapeText`. A plain source range is copied; nothing is stored back onto this node.
+    /// `escapeText`. A clean source range is copied. Nothing is stored back onto this node.
     func appendSerialized(into data: inout Data) {
         if let owned {
             appendEscapedText(owned, into: &data)
             return
         }
         guard let source else { return }
-        let copied: Bool = source.withUnsafeBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            guard let base = bytes.baseAddress, start >= 0, end <= bytes.count, start <= end else { return false }
-            if cdata { return false }
-            for index in start..<end {
-                let byte = bytes[index]
-                if byte == UInt8(ascii: "&") || byte == UInt8(ascii: "<") || byte == UInt8(ascii: ">") {
+        if !needsEscape {
+            let copied: Bool = source.withUnsafeBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                guard let base = bytes.baseAddress, start >= 0, end <= bytes.count, start <= end else {
                     return false
                 }
+                data.append(base + start, count: end - start)
+                return true
             }
-            data.append(base + start, count: end - start)
-            return true
+            if copied { return }
         }
-        if !copied {
-            appendEscapedText(materialized(), into: &data)
-        }
+        appendEscapedText(materialized(), into: &data)
     }
 
     /// Numbers from a not-yet-copied range. Nil once the text has been decoded into a `String`.
@@ -102,7 +119,7 @@ public final class XmlText {
             return String(decoding: bytes[start..<end], as: UTF8.self)
         }
         if cdata || !raw.contains("&") { return raw }
-        return (try? decodeXmlEntities(raw)) ?? raw
+        return decodeXmlEntities(raw)
     }
 }
 

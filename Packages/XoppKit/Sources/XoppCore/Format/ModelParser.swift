@@ -18,15 +18,37 @@ public func parseLineStyle(_ style: String?) -> [Double] {
 /// Read a `.xopp` (gzip or plain XML) into the model. Image bytes stay in the tree.
 public func readXopp(_ data: Data) throws -> XoppDocument {
     let xml = try decodeXopp(data)
+    guard xmlStartsWithTag(xml) else {
+        throw XoppFormatError("not a Xournal++ file")
+    }
     let document = try parseXml(xml)
-    return model(from: document)
+    return try model(from: document)
+}
+
+/// True when the first non-space byte is `<` (a BOM is skipped). PDF, zip and
+/// empty files are not notebooks.
+func xmlStartsWithTag(_ data: Data) -> Bool {
+    data.withUnsafeBytes { raw in
+        let bytes = raw.bindMemory(to: UInt8.self)
+        var index = 0
+        if bytes.count >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF {
+            index = 3
+        }
+        while index < bytes.count, bytes[index] <= 32 { index += 1 }
+        return index < bytes.count && bytes[index] == UInt8(ascii: "<")
+    }
 }
 
 /// Port of `modelFromRoot`. The document's tree is the one the pages point at.
-public func model(from document: XmlDocument) -> XoppDocument {
+public func model(from document: XmlDocument) throws -> XoppDocument {
     let root = document.root
-    let title = childElements(root, name: "title").first.map(textContent) ?? ""
-    let pages = childElements(root, name: "page").map(parsePage)
+    let title: String
+    if let titleElement = childElements(root, name: "title").first {
+        title = try textContent(titleElement)
+    } else {
+        title = ""
+    }
+    let pages = try childElements(root, name: "page").map { try parsePage($0) }
     return XoppDocument(
         creator: root.value(forAttribute: "creator") ?? "",
         fileversion: parseIntLoose(root.value(forAttribute: "fileversion") ?? "4", fallback: 4),
@@ -36,7 +58,7 @@ public func model(from document: XmlDocument) -> XoppDocument {
     )
 }
 
-public func parsePage(_ el: XmlElement) -> Page {
+public func parsePage(_ el: XmlElement) throws -> Page {
     let width = parseDoubleLoose(el.value(forAttribute: "width") ?? "595", fallback: 595)
     let height = parseDoubleLoose(el.value(forAttribute: "height") ?? "842", fallback: 842)
     let background = parseBackground(childElements(el, name: "background").first)
@@ -47,21 +69,21 @@ public func parsePage(_ el: XmlElement) -> Page {
         for node in element.children {
             guard let item = node.element else { continue }
             if item.name == "timestamp" { continue }
-            elements.append(parseElement(item))
+            elements.append(try parseElement(item))
         }
         layers.append(Layer(name: element.value(forAttribute: "name"), elements: elements, node: element, visible: true))
     }
     return Page(width: width, height: height, background: background, layers: layers, node: el)
 }
 
-public func parseElement(_ el: XmlElement) -> Element {
+public func parseElement(_ el: XmlElement) throws -> Element {
     switch el.name {
     case "stroke":
-        return .stroke(parseStroke(el))
+        return .stroke(try parseStroke(el))
     case "text":
-        return .text(parseTextLike(el, kind: .text))
+        return .text(try parseTextLike(el, kind: .text))
     case "link":
-        return .text(parseTextLike(el, kind: .link))
+        return .text(try parseTextLike(el, kind: .link))
     case "image":
         return .image(parseImageLike(el, kind: .image))
     case "teximage":
@@ -71,7 +93,7 @@ public func parseElement(_ el: XmlElement) -> Element {
     }
 }
 
-public func parseStroke(_ el: XmlElement) -> Stroke {
+public func parseStroke(_ el: XmlElement) throws -> Stroke {
     let widthNums = scanDoubles(el.value(forAttribute: "width") ?? "1")
     let width = widthNums.first ?? 1
     let pressures: [Double]
@@ -80,7 +102,7 @@ public func parseStroke(_ el: XmlElement) -> Stroke {
     } else {
         pressures = Array(widthNums.dropFirst())
     }
-    let coords = coordinates(of: el)
+    let coords = try coordinates(of: el)
     var points: [StrokePoint] = []
     points.reserveCapacity(coords.count / 2)
     var index = 0
@@ -114,7 +136,7 @@ public func parseStroke(_ el: XmlElement) -> Stroke {
     )
 }
 
-private func parseTextLike(_ el: XmlElement, kind: TextKind) -> TextBox {
+private func parseTextLike(_ el: XmlElement, kind: TextKind) throws -> TextBox {
     let matrix = parseMatrixAttr(el.value(forAttribute: "matrix"))
         ?? .translation(
             x: parseDoubleLoose(el.value(forAttribute: "x") ?? "0", fallback: 0),
@@ -132,7 +154,7 @@ private func parseTextLike(_ el: XmlElement, kind: TextKind) -> TextBox {
         size: parseDoubleLoose(el.value(forAttribute: "size") ?? "12", fallback: 12),
         color: parseColor(el.value(forAttribute: "color"), fallback: black),
         matrix: matrix,
-        text: textContent(el),
+        text: try textContent(el),
         wrap: wrap,
         align: parseAlign(el.value(forAttribute: "align")),
         justify: el.value(forAttribute: "justify") == "true",
@@ -204,14 +226,14 @@ private func parseBackground(_ el: XmlElement?) -> Background {
     )
 }
 
-private func coordinates(of el: XmlElement) -> [Double] {
+private func coordinates(of el: XmlElement) throws -> [Double] {
     var texts: [XmlText] = []
     for child in el.children {
         switch child {
         case .text(let text):
             texts.append(text)
         case .element:
-            return scanDoubles(textContent(el))
+            return scanDoubles(try textContent(el))
         case .comment:
             break
         }
@@ -220,24 +242,27 @@ private func coordinates(of el: XmlElement) -> [Double] {
         return raw
     }
     if texts.isEmpty { return [] }
-    return scanDoubles(textContent(el))
+    return scanDoubles(try textContent(el))
 }
 
-func textContent(_ el: XmlElement) -> String {
+func textContent(_ el: XmlElement) throws -> String {
     var parts: [String] = []
-    func walk(_ node: XmlElement) {
+    func walk(_ node: XmlElement, _ depth: Int) throws {
+        if depth > 200 {
+            throw XoppFormatError("XML nesting is too deep")
+        }
         for child in node.children {
             switch child {
             case .text(let text):
                 parts.append(text.text)
             case .element(let nested):
-                walk(nested)
+                try walk(nested, depth + 1)
             case .comment:
                 break
             }
         }
     }
-    walk(el)
+    try walk(el, 1)
     if parts.count == 1 { return parts[0] }
     return parts.joined()
 }

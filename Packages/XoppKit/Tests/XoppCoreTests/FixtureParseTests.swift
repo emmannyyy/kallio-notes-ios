@@ -45,8 +45,11 @@ final class FixtureParseTests: XCTestCase {
         let node = try XCTUnwrap(box.payload.textNode)
         XCTAssertTrue(node.holdsSourceRange)
         XCTAssertGreaterThan(node.sourceByteCount, 1000)
+        let decoded = try XCTUnwrap(box.payload.decodedData())
+        XCTAssertEqual(decoded.prefix(8), Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        XCTAssertTrue(node.holdsSourceRange)
         _ = box.payload.text
-        XCTAssertFalse(node.holdsSourceRange)
+        XCTAssertTrue(node.holdsSourceRange)
     }
 
     private func layerCount(_ document: XoppDocument) -> Int {

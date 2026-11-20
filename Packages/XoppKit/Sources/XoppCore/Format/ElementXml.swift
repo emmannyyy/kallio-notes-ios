@@ -119,18 +119,16 @@ public func imageToNode(_ box: ImageBox) -> XmlElement {
             natural: natural
         ))
     }
-    return XmlElement(name: box.kind.rawValue, attrs: attrs, children: [payloadNode(box.payload)])
+    return XmlElement(name: box.kind.rawValue, attrs: attrs, children: payloadNodes(box.payload))
 }
 
-/// One text child, matching `imageToNode`. A single source range is shared, not decoded.
-private func payloadNode(_ payload: PayloadRef) -> XmlNode {
-    if payload.textNodes.count == 1 {
-        return .text(payload.textNodes[0].clone())
-    }
+/// The payload's own text nodes, cloned. Never reads `.text`: a source range stays a range,
+/// and several ranges are written one after another (the same bytes as one joined string).
+private func payloadNodes(_ payload: PayloadRef) -> [XmlNode] {
     if payload.textNodes.isEmpty {
-        return .text(XmlText(""))
+        return [.text(XmlText(""))]
     }
-    return .text(XmlText(payload.text))
+    return payload.textNodes.map { .text($0.clone()) }
 }
 
 public func elementToNode(_ element: Element) -> XmlElement {

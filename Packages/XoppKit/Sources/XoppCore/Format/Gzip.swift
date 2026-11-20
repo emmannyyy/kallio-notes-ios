@@ -39,7 +39,7 @@ private func gunzip(_ data: Data) throws -> Data {
         stream.avail_in = uInt(data.count)
 
         var out = Data()
-        out.reserveCapacity(data.count * 2)
+        out.reserveCapacity(gzipReserve(data))
         let chunk = 64 * 1024
         var buffer = [UInt8](repeating: 0, count: chunk)
         while true {
@@ -54,7 +54,12 @@ private func gunzip(_ data: Data) throws -> Data {
             if produced > 0 {
                 out.append(contentsOf: buffer.prefix(produced))
             }
-            if status == Z_STREAM_END { return out }
+            if status == Z_STREAM_END {
+                if stream.avail_in != 0 {
+                    throw XoppFormatError("Bad gzip: trailing garbage")
+                }
+                return out
+            }
             if status != Z_OK {
                 throw XoppFormatError("Bad gzip: \(gzipStatus(status))")
             }
@@ -113,6 +118,24 @@ public func encodeXopp(_ xml: Data) throws -> Data {
         }
         return out
     }
+}
+
+/// Uncompressed size from the gzip ISIZE trailer (last 4 bytes, little-endian).
+/// Capped so a hostile trailer cannot reserve gigabytes up front.
+private func gzipReserve(_ data: Data) -> Int {
+    let cap = 64 * 1024 * 1024
+    guard data.count >= 4 else { return min(cap, max(64, data.count * 2)) }
+    let isize = data.withUnsafeBytes { raw -> Int in
+        let bytes = raw.bindMemory(to: UInt8.self)
+        let index = bytes.count - 4
+        let value = UInt32(bytes[index])
+            | (UInt32(bytes[index + 1]) << 8)
+            | (UInt32(bytes[index + 2]) << 16)
+            | (UInt32(bytes[index + 3]) << 24)
+        return Int(value)
+    }
+    if isize <= 0 { return min(cap, max(64, data.count * 2)) }
+    return min(cap, isize)
 }
 
 private func gzipStatus(_ code: Int32) -> String {

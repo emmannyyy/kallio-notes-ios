@@ -1,13 +1,6 @@
 import Darwin
 import Foundation
-
-/// `strtod_l` with a nil locale, so a process locale cannot change the decimal point.
-@_silgen_name("strtod_l")
-private func strtod_l(
-    _ nptr: UnsafePointer<CChar>?,
-    _ endptr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
-    _ loc: locale_t?
-) -> Double
+import _xlocale_stdlib_h
 
 /// Scan numbers the way Xournal++'s `from_chars` loop does: a leading number, leftover junk ignored.
 /// Port of `format/numbers.ts`.
@@ -127,6 +120,7 @@ private func asciiDouble(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ en
             base[i] = CChar(bitPattern: bytes[start + i])
         }
         base[n] = 0
+        // Darwin `strtod_l` with a nil locale, so a process locale cannot change the decimal point.
         return strtod_l(base, nil, nil)
     }
 }
