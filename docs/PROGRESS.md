@@ -21,7 +21,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4c Hold-to-snap and shapes | done | Hold 550 ms and the shapes tool. UI: 600 ms rest snaps to 73 points; 300 ms keeps the raw stroke; a rectangle drag is a 5-point closed stroke. |
 | M4d Ruler | done | On-page ruler, body move, knob turn, edge lock. UI: a stroke 5 pt above the edge becomes a 2-point line; one 40 pt away stays freehand. |
 | M4e Select | done | Rectangle and lasso, sprite drag, action bar. `SelectionTests` 3 passed on iPad Pro 11-inch (M5). |
-| M4f Multi-finger commands, clipboard, images | not started | |
+| M4f Multi-finger commands, clipboard, images | done | Classifier tests passed. `TouchCommandUITests` 5 passed on iPad Pro 11-inch (M5). |
 | M4g Text tool | not started | |
 | M4h LaTeX | not started | |
 | M4i Layers and page actions | logic done | Layers and single-page edits. The panel and menus are not built. |
@@ -593,3 +593,13 @@ Rectangle and lasso on the active layer, with corner and edge handles and a rota
 Deviations: the action bar uses the system font on the same grey bar as the toolbar, not the web's SVG icons. Paste nudges by 12 pt, matching the web. Cross-page drop uses `moveSelectionToPage`.
 
 iPad check: lasso a word and drag it; the ink moves with the finger; resize and rotate feel direct; recolour changes ink and text; drag a selection onto the next page.
+
+## M4f — Multi-finger commands, clipboard, images
+
+Two-finger tap undoes and three-finger tap redoes. Three-finger pinch out pastes and pinch in copies (spread ratio above 1.3 or below 0.75). A three-finger swipe past 70 pt, and more than twice the vertical movement, undoes to the left and redoes to the right. Taps inside a second of the pen, or while a palm-sized contact is down, do nothing. The recogniser stays possible until the fingers lift, so pinch-zoom and scrolling still run. Copy writes the elements to an in-app board, a private pasteboard type with their XML, and a PNG. Paste reads an image from the system pasteboard when nothing was copied in the app. Insert image takes Photos, Files, or that paste, and centres it on the page in view.
+
+`TouchCommandTests`: ratio 1.31 pastes, 0.74 copies, dx −71 / dy 10 undoes, dx 71 redoes, dx 71 / dy 40 does nothing. Tap rules cover the 1 s pen quiet and the 40–500 pt spread. `TouchCommandUITests` on iPad Pro 11-inch (M5): two-finger tap undoes; three-finger tap redoes; swipe left undoes; select, pinch in, pinch out adds one element; a bundled PNG is one selected image at the view centre.
+
+Deviation: the canvas is not a text view, so iPadOS's own three-finger editing gestures are not attached. The recogniser is the only listener, which is what keeps them from firing twice.
+
+iPad check: two-finger tap undo and three-finger tap redo never fire while writing with the palm down; three-finger pinch copies and pastes; paste a screenshot from another app; insert a photo and resize it.

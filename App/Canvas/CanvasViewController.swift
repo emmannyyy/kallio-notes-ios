@@ -71,6 +71,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var shapeTool: ShapeToolController!
     var rulerController: RulerController!
     var selection: SelectionController!
+    var touchCommands: MultiTouchCommandRecognizer!
+    var images: ImageInsertController!
+    var zoomBeforeThree: CGFloat?
     var holdShape = true
     var inkGesture: CanvasInkGesture = .draw
     var edgeSide: Int?
@@ -803,6 +806,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "strokeX": firstStrokePoint()?.x ?? -1,
             "strokeY": firstStrokePoint()?.y ?? -1,
             "replayScript": replayScript ?? "",
+            "imageX": images?.lastImageX ?? -1,
+            "imageY": images?.lastImageY ?? -1,
+            "viewX": images?.lastViewX ?? -1,
+            "viewY": images?.lastViewY ?? -1,
         ]
         if let replayError {
             payload["replayError"] = replayError
@@ -1026,6 +1033,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         tilesStale = false
         wetView.clearHeld()
         pipeline?.cancel()
+        ClipboardService.shared.clear()
+        selection?.clear()
         session?.missingPdf = missing
         coordinator?.reset(document: document)
         fittedWidth = -1

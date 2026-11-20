@@ -90,6 +90,10 @@ final class SelectionController {
         }
     }
 
+    func show(_ next: Selection) {
+        setSelection(next)
+    }
+
     func clear() {
         dropSprite()
         selection = nil

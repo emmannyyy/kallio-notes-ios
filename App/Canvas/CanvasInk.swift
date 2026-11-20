@@ -167,6 +167,18 @@ extension CanvasViewController {
         selection = SelectionController()
         selection.attach(self)
         selection.setEnabled(false)
+        selection.onBoardChange = { ClipboardService.shared.store($0) }
+        touchCommands = MultiTouchCommandRecognizer()
+        touchCommands.penIsDown = { [weak self] in self?.penDown == true }
+        touchCommands.lastPenAt = { [weak self] in self?.palm.lastPenAt }
+        touchCommands.onCommand = { [weak self] command in self?.runTouchCommand(command) }
+        touchCommands.onThreeFingers = { [weak self] down in self?.holdZoomForThreeFingers(down) }
+        view.addGestureRecognizer(touchCommands)
+        images = ImageInsertController()
+        images.canvas = self
+        FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
+        FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
+        FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
         toolbar.onSelectMode = { [weak self] lasso in
             self?.selection.mode = lasso ? .lasso : .rect
             self?.toolbar.selectLasso = lasso
@@ -177,7 +189,7 @@ extension CanvasViewController {
         if let index = args.firstIndex(of: "-xwReplay"), args.index(after: index) < args.endIndex {
             let name = args[args.index(after: index)]
             if !name.hasPrefix("-") {
-                if SelectionReplay.isScript(name) {
+                if SelectionReplay.isScript(name) || TouchReplay.isScript(name) {
                     replayScript = name
                 } else {
                     let file = StrokeReplay.load(named: name)
@@ -237,7 +249,11 @@ extension CanvasViewController {
         guard !penDown else { return }
         if let script = replayScript {
             replayDone = false
-            SelectionReplay.run(script, on: self)
+            if TouchReplay.isScript(script) {
+                TouchReplay.run(script, on: self)
+            } else {
+                SelectionReplay.run(script, on: self)
+            }
             replayDone = true
             publishDebug()
             return
@@ -1257,6 +1273,65 @@ extension CanvasViewController {
     @objc func keySelect() { keyTool(.select) }
     @objc func keyText() { keyTool(.text) }
     @objc func keyShapes() { keyTool(.shape) }
+    func runTouchCommand(_ command: TouchCommand) {
+        switch command {
+        case .undo:
+            performUndo()
+        case .redo:
+            performRedo()
+        case .copy:
+            selection?.copy()
+        case .paste:
+            if ClipboardService.shared.elements.isEmpty {
+                images?.pasteFromSystem()
+            } else {
+                selection?.paste()
+            }
+        }
+    }
+
+    func performTouch(_ samples: [MultiTouchCommandRecognizer.Sample]) {
+        for sample in samples {
+            if let command = touchCommands.accept(sample) {
+                runTouchCommand(command)
+            }
+        }
+    }
+
+    func holdZoomForThreeFingers(_ down: Bool) {
+        guard !penDown else { return }
+        if down {
+            zoomBeforeThree = scrollView.zoomScale
+            scrollView.pinchGestureRecognizer?.isEnabled = false
+        } else {
+            scrollView.pinchGestureRecognizer?.isEnabled = true
+            if let zoom = zoomBeforeThree {
+                scrollView.setZoomScale(zoom, animated: false)
+            }
+            zoomBeforeThree = nil
+        }
+    }
+
+    @objc func keyCopy() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        selection?.copy()
+    }
+
+    @objc func keyCut() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        selection?.cut()
+    }
+
+    @objc func keyPaste() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        runTouchCommand(.paste)
+    }
+
+    @objc func keyDeleteSelection() {
+        guard !EditorKeyCommands.typing(view), editorTool == .select else { return }
+        selection?.delete()
+    }
+
     @objc func keyUndo() {
         guard !EditorKeyCommands.typing(view) else { return }
         performUndo()

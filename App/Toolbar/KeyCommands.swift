@@ -41,6 +41,10 @@ enum EditorKeyCommands {
         commands.append(UIKeyCommand(title: "Zoom out", action: #selector(CanvasViewController.keyZoomOut), input: "-", modifierFlags: .command))
         commands.append(UIKeyCommand(title: "Fit width", action: #selector(CanvasViewController.keyFit), input: "0", modifierFlags: .command))
         commands.append(UIKeyCommand(title: "Finish shape", action: #selector(CanvasViewController.keyReturn), input: "\r"))
+        commands.append(UIKeyCommand(title: "Copy", action: #selector(CanvasViewController.keyCopy), input: "c", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Cut", action: #selector(CanvasViewController.keyCut), input: "x", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Paste", action: #selector(CanvasViewController.keyPaste), input: "v", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Delete", action: #selector(CanvasViewController.keyDeleteSelection), input: UIKeyCommand.inputDelete))
         return commands
     }
 

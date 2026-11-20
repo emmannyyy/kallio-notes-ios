@@ -3,6 +3,10 @@ import XoppCore
 
 /// File actions plus the pen menu the existing tests open from `tool-options`.
 enum FileMenu {
+    static var onInsertPhotos: (() -> Void)?
+    static var onInsertFiles: (() -> Void)?
+    static var onPasteImage: (() -> Void)?
+
     struct State {
         var penType: PenType
         var stabilizer: StabilizerLevel
@@ -28,6 +32,9 @@ enum FileMenu {
             UIAction(title: "Print", handler: { _ in onPrint() }),
             UIAction(title: "Documents", handler: { _ in onLibrary() }),
             UIAction(title: "Hide toolbar", handler: { _ in onHide() }),
+            UIAction(title: "Photos", handler: { _ in onInsertPhotos?() }),
+            UIAction(title: "Files", handler: { _ in onInsertFiles?() }),
+            UIAction(title: "Paste image", handler: { _ in onPasteImage?() }),
         ])
         let fountain = UIAction(title: "Fountain pen", state: state.penType == .fountain ? .on : .off) { _ in
             onPenType(.fountain)
