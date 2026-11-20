@@ -170,7 +170,7 @@ public final class WetInkPlanner {
             )
             // Drop our reference first so `extendStroke` mutates the scratch buffer in place
             // instead of copying the whole tail on the first predicted sample.
-            tail.removeAll(keepingCapacity: true)
+            tail = []
             for sample in predicted {
                 _ = extendStroke(scratch, sample)
             }

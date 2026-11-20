@@ -21,8 +21,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private let openingOverlay = UIView()
     private let openingLabel = UILabel()
     private var fittedWidth: CGFloat = -1
+    private var fittedHeight: CGFloat = -1
     private var fittedScale: CGFloat = 0
     private var tileLimit = 0
+    private var lastFrameKey: FrameKey?
+    private var cachedStrokeCounts: [Int]?
+    private var adjustingLayout = false
     private var missingPdfName: String?
     private var bannerText: String?
     private var pickingForExisting = false
@@ -31,7 +35,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         super.viewDidLoad()
         view.backgroundColor = UIColor(white: 0.93, alpha: 1)
         scrollView.frame = view.bounds
-        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(scrollView)
         scrollView.load(document)
         scrollView.onEvent = { [weak self] event in
@@ -66,19 +69,33 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let previousBounds = scrollView.bounds
+        let previousOffset = scrollView.contentOffset
         scrollView.frame = view.bounds
         let scale = scrollView.screenScale
         let widthChanged = abs(scrollView.bounds.width - fittedWidth) > 0.5
+        let heightChanged = abs(scrollView.bounds.height - fittedHeight) > 0.5
         let scaleChanged = abs(scale - fittedScale) > 0.1
-        if boundsAreReady, widthChanged || scaleChanged {
+        if boundsAreReady, !adjustingLayout, !scrollView.isZooming,
+           widthChanged || heightChanged || scaleChanged {
+            adjustingLayout = true
             let first = fittedWidth < 0
-            let page = first ? 0 : scrollView.pageNearestCenter
-            if widthChanged {
-                fittedWidth = scrollView.bounds.width
-                scrollView.fitWidth()
-                if !first { scrollView.reveal(page: page) }
+            let center = first ? nil : scrollView.zoom1Point(bounds: previousBounds, offset: previousOffset)
+            scrollView.performWithoutEvents {
+                if widthChanged || scaleChanged {
+                    fittedWidth = scrollView.bounds.width
+                    scrollView.fitWidth()
+                }
+                if first {
+                    scrollView.pinToTop()
+                } else if let center {
+                    scrollView.restoreViewportCenter(to: center)
+                }
+                scrollView.snapPageOrigins()
             }
+            fittedHeight = scrollView.bounds.height
             fittedScale = scale
+            adjustingLayout = false
             sync(.settled)
         }
         placeChrome()
@@ -88,25 +105,57 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         scrollView.bounds.width > 1 && scrollView.bounds.height > 1
     }
 
+    private struct FrameKey: Equatable {
+        var mounted: [Int]
+        var center: Int
+        var scaleKey: Int
+        var allowTiles: Bool
+        var fast: Bool
+        var ranges: [String]
+        var revisions: [Int]
+        var epoch: Int
+    }
+
     private func sync(_ event: ViewportEvent) {
+        if event == .settled {
+            scrollView.snapPageOrigins()
+        }
         let mounted = scrollView.mountedPageIndexes()
+        let allowTiles = event != .zooming
+        let fast = event == .scroll && scrollView.isMovingFast
+        let center = scrollView.pageNearestCenter
+        let label = "\(center + 1) / \(document.pages.count)"
+        if indicator.text != label { indicator.text = label }
+        let key = FrameKey(
+            mounted: mounted.sorted(),
+            center: center,
+            scaleKey: allowTiles ? PageRasterizer.TileKey.scaleKey(for: scrollView.tilePixelScale) : 0,
+            allowTiles: allowTiles,
+            fast: fast,
+            ranges: allowTiles ? tileRangeKeys(mounted: mounted, fast: fast) : [],
+            revisions: document.pages.map(\.revision),
+            epoch: rasterizer.backdrops.epoch
+        )
+        if key == lastFrameKey { return }
+        lastFrameKey = key
+
         var keep: Set<String> = []
         var wanted = 0
-        let allowTiles = event != .zooming
-        let flinging = event == .scroll && scrollView.isMovingFast
         for pageView in scrollView.pageViews {
             guard mounted.contains(pageView.index) else {
                 pageView.releaseTiles()
+                pageView.setPreview(nil)
                 continue
             }
             keep.formUnion(syncPreview(pageView))
             guard allowTiles else { continue }
-            if flinging, isPDF(pageView.page) { continue }
+            if fast, isPDF(pageView.page) { continue }
             let specs = tileSpecs(for: pageView)
             wanted += specs.count
             pageView.tiles.apply(specs)
             keep.formUnion(syncTiles(pageView, specs: specs))
         }
+        keep.formUnion(prefetchPreviews(around: center, mounted: mounted))
         if allowTiles {
             tileLimit = wanted
             rasterizer.cancel(idsNotIn: keep)
@@ -114,8 +163,34 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         let visible = Set(mounted.filter { scrollView.pageIntersectsViewport($0) })
         rasterizer.backdrops.setPinnedPages(visible)
-        indicator.text = "\(scrollView.pageNearestCenter + 1) / \(document.pages.count)"
         publishDebug()
+    }
+
+    /// Cheap stand-in for the tile set: row and column span of the expanded viewport.
+    private func tileRangeKeys(mounted: Set<Int>, fast: Bool) -> [String] {
+        scrollView.pageViews.compactMap { pageView in
+            guard mounted.contains(pageView.index) else { return nil }
+            if fast, isPDF(pageView.page) { return "\(pageView.index):wait" }
+            return tileRangeKey(pageView)
+        }
+    }
+
+    private func tileRangeKey(_ pageView: PageView) -> String {
+        let scale = scrollView.tilePixelScale
+        guard scale > 0 else { return "\(pageView.index):0" }
+        let local = expandedLocalRect(pageView)
+        guard !local.isNull, local.width > 0, local.height > 0 else { return "\(pageView.index):none" }
+        let indexes = TileGrid.tiles(
+            intersecting: local,
+            scale: scale,
+            margin: 0,
+            pageWidth: pageView.page.width,
+            pageHeight: pageView.page.height
+        )
+        guard !indexes.isEmpty else { return "\(pageView.index):none" }
+        let columns = indexes.map(\.column)
+        let rows = indexes.map(\.row)
+        return "\(pageView.index):\(columns.min()!)-\(columns.max()!),\(rows.min()!)-\(rows.max()!)"
     }
 
     private func isPDF(_ page: Page) -> Bool {
@@ -124,25 +199,46 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func syncPreview(_ pageView: PageView) -> Set<String> {
-        let revision = pageView.page.revision
-        if let image = previews.image(page: pageView.index, revision: revision) {
-            pageView.setPreview(image)
+        let onScreen = scrollView.pageIntersectsViewport(pageView.index)
+        return enqueuePreview(page: pageView.index, priority: onScreen ? 40 : 15, attach: true)
+    }
+
+    /// Pages within three of the viewport, so a fling does not land on a blank page.
+    /// Mounted pages already request a preview at a higher priority.
+    private func prefetchPreviews(around center: Int, mounted: Set<Int>) -> Set<String> {
+        guard !document.pages.isEmpty else { return [] }
+        let lower = max(0, center - 3)
+        let upper = min(document.pages.count - 1, center + 3)
+        guard lower <= upper else { return [] }
+        var keep: Set<String> = []
+        for index in lower...upper where !mounted.contains(index) {
+            keep.formUnion(enqueuePreview(page: index, priority: 5, attach: false))
+        }
+        return keep
+    }
+
+    private func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
+        guard document.pages.indices.contains(page) else { return [] }
+        let revision = document.pages[page].revision
+        if let image = previews.image(page: page, revision: revision) {
+            if attach, scrollView.pageViews.indices.contains(page) {
+                scrollView.pageViews[page].setPreview(image)
+            }
             return []
         }
         let epoch = rasterizer.backdrops.epoch
         let handle = rasterizer.pdfDocument
-        let id = rasterizer.previewID(page: pageView.index, revision: revision, backdrop: epoch)
+        let id = rasterizer.previewID(page: page, revision: revision, backdrop: epoch)
         if rasterizer.hasCurrentJob(id: id) { return [id] }
-        let snapshot = PageSnapshot(page: pageView.page)
+        let snapshot = PageSnapshot(page: document.pages[page])
         let pixelWidth = PagePreviewStore.pixelWidth
         let pixelHeight = max(1, Int((Double(pixelWidth) * snapshot.height / max(snapshot.width, 1)).rounded()))
-        let onScreen = scrollView.pageIntersectsViewport(pageView.index)
         rasterizer.renderPreview(
-            page: pageView.index,
+            page: page,
             snapshot: snapshot,
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight,
-            priority: onScreen ? 40 : 15,
+            priority: priority,
             handle: handle,
             epoch: epoch,
             counters: counters
@@ -150,6 +246,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             guard let self else { return }
             guard page < self.document.pages.count, self.document.pages[page].revision == revision else { return }
             self.previews.store(page: page, revision: revision, image: image)
+            guard self.scrollView.mountedPageIndexes().contains(page) else { return }
+            guard self.scrollView.pageViews.indices.contains(page) else { return }
             self.scrollView.pageViews[page].setPreview(image)
         }
         return [id]
@@ -207,16 +305,35 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         publishDebug()
     }
 
+    /// Viewport grown by one tile, in this page's coordinates. The extra tile crosses the
+    /// page gap, so the next page is already sharp when it scrolls in.
+    private func expandedLocalRect(_ pageView: PageView) -> CGRect {
+        let scale = scrollView.tilePixelScale
+        guard scale > 0 else { return .null }
+        let pageFrame = pageView.frame
+        let tileSide = CGFloat(TileGrid.pageSize(scale: scale))
+        let expanded = scrollView.visibleContentRect()
+            .insetBy(dx: -tileSide, dy: -tileSide)
+            .intersection(pageFrame)
+        guard !expanded.isNull, expanded.width > 0, expanded.height > 0 else { return .null }
+        return expanded.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
+    }
+
     private func tileSpecs(for pageView: PageView) -> [TileLayerController.Spec] {
         let scale = scrollView.tilePixelScale
         guard scale > 0 else { return [] }
-        let place = scrollView.placements[pageView.index]
-        let pageFrame = CGRect(x: place.x, y: place.y, width: place.width, height: place.height)
-        let visible = scrollView.visibleContentRect().intersection(pageFrame)
-        guard !visible.isNull, visible.width > 0, visible.height > 0 else { return [] }
-        let local = visible.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
-        let strict = TileGrid.tiles(
-            intersecting: local,
+        let local = expandedLocalRect(pageView)
+        guard !local.isNull else { return [] }
+        let pageFrame = pageView.frame
+        let strictVisible = scrollView.visibleContentRect().intersection(pageFrame)
+        let strictLocal: CGRect
+        if strictVisible.isNull || strictVisible.width <= 0 || strictVisible.height <= 0 {
+            strictLocal = .null
+        } else {
+            strictLocal = strictVisible.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
+        }
+        let strict = strictLocal.isNull ? [] : TileGrid.tiles(
+            intersecting: strictLocal,
             scale: scale,
             margin: 0,
             pageWidth: pageView.page.width,
@@ -225,7 +342,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let withMargin = TileGrid.tiles(
             intersecting: local,
             scale: scale,
-            margin: 1,
+            margin: 0,
             pageWidth: pageView.page.width,
             pageHeight: pageView.page.height
         )
@@ -238,17 +355,21 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 pageWidth: pageView.page.width,
                 pageHeight: pageView.page.height
             ) else { return nil }
-            let pixelWidth = min(TileGrid.pixelSize, max(1, Int((region.width * scale).rounded())))
-            let pixelHeight = min(TileGrid.pixelSize, max(1, Int((region.height * scale).rounded())))
             return TileLayerController.Spec(
                 index: index,
                 region: region,
-                pixelWidth: pixelWidth,
-                pixelHeight: pixelHeight,
+                pixelWidth: tilePixels(region.width, scale: scale),
+                pixelHeight: tilePixels(region.height, scale: scale),
                 scale: scale,
                 inMargin: !strictSet.contains(index)
             )
         }
+    }
+
+    /// Edge tiles round up so the bitmap covers the fractional last pixel.
+    private func tilePixels(_ points: CGFloat, scale: Double) -> Int {
+        let pixels = Int(ceil(Double(points) * scale - 1e-6))
+        return min(TileGrid.pixelSize, max(1, pixels))
     }
 
     private func evictOverBudget() {
@@ -256,14 +377,18 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         guard total > PageRasterizer.tileBudgetBytes else { return }
         let anchorPage = scrollView.pageNearestCenter
         for pageView in scrollView.pageViews.sorted(by: { abs($0.index - anchorPage) > abs($1.index - anchorPage) }) {
-            let place = scrollView.placements[pageView.index]
-            let pageFrame = CGRect(x: place.x, y: place.y, width: place.width, height: place.height)
+            let pageFrame = pageView.frame
             let visible = scrollView.visibleContentRect().intersection(pageFrame)
-            let local = visible.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
+            let local: CGRect
+            if visible.isNull || visible.width <= 0 || visible.height <= 0 {
+                local = .null
+            } else {
+                local = visible.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
+            }
             let anchor = CGPoint(x: local.midX, y: local.midY)
-            for record in pageView.tiles.marginRecords(outside: local, anchor: anchor) {
+            for record in pageView.tiles.recordsToEvict(outside: local, anchor: anchor) {
                 total -= record.bytes
-                pageView.tiles.remove(record.index)
+                pageView.tiles.remove(record)
                 if total <= PageRasterizer.tileBudgetBytes { return }
             }
         }
@@ -282,6 +407,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         previews.drop(except: onScreen)
         rasterizer.images.removeAll()
         rasterizer.cancelAll()
+        lastFrameKey = nil
         sync(.settled)
     }
 
@@ -301,23 +427,35 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         openingLabel.frame = CGRect(x: 24, y: view.bounds.midY - 24, width: width - 48, height: 48)
     }
 
-    private func publishDebug() {
-        let values = counters.snapshot
-        let tileCount = scrollView.pageViews.reduce(0) { $0 + $1.tiles.count }
+    private func strokeCounts() -> [Int] {
+        if let cachedStrokeCounts { return cachedStrokeCounts }
         let strokes = document.pages.map { page in
             page.layers.reduce(0) { count, layer in
                 count + layer.elements.reduce(0) { $0 + ($1.stroke == nil ? 0 : 1) }
             }
         }
+        cachedStrokeCounts = strokes
+        return strokes
+    }
+
+    private func publishDebug() {
+        guard debug.uiTest else { return }
+        let values = counters.snapshot
+        let tileCount = scrollView.pageViews.reduce(0) { $0 + $1.tiles.count }
+        let scales = scrollView.pageViews.flatMap { $0.tiles.readyImageScales }
         let payload: [String: Any] = [
-            "strokes": strokes,
+            "strokes": strokeCounts(),
             "undoDepth": 0,
             "tool": "pen",
             "zoom": Double(scrollView.zoomScale),
+            "offsetY": Double(scrollView.contentOffset.y),
             "screenScale": Double(scrollView.screenScale),
             "tileScale": scrollView.tilePixelScale,
             "tileCount": tileCount,
             "tileLimit": tileLimit,
+            "imageScaleMin": scales.min() ?? 0,
+            "imageScaleMax": scales.max() ?? 0,
+            "tilesReady": scales.count,
             "fullRepaints": values.fullRepaints,
             "incrementalCommits": values.incrementalCommits,
             "wetFullRedraws": values.wetFullRedraws,
@@ -411,7 +549,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         previews.drop(except: [])
         scrollView.load(document)
         fittedWidth = -1
+        fittedHeight = -1
         fittedScale = 0
+        lastFrameKey = nil
+        cachedStrokeCounts = nil
         indicator.text = "1 / \(document.pages.count)"
         updateMissingBanner()
         hideOpening()
@@ -648,6 +789,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             ]
         )
         guard (try? insertStroke(document, pageIndex: pageIndex, stroke: stroke)) != nil else { return }
+        cachedStrokeCounts = nil
         try? NotebookStore.save(document: document, pdfSource: rasterizer.pdfDocument?.url)
         sync(.settled)
     }

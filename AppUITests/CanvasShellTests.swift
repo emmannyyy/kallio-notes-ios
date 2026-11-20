@@ -31,19 +31,37 @@ final class CanvasShellTests: XCTestCase {
         }
         XCTAssertEqual(indicator.label, "5 / 5")
 
-        scroll.pinch(withScale: 1.8, velocity: 1)
+        let idle = NSPredicate { _, _ in
+            json(debug.label)["settled"] as? Bool == true
+        }
+        expectation(for: idle, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        let zoomBefore = number(json(debug.label), "zoom")
+        scroll.pinch(withScale: 2, velocity: 0.6)
         let settled = NSPredicate { _, _ in
             let report = json(debug.label)
-            return report["settled"] as? Bool == true
+            guard report["settled"] as? Bool == true else { return false }
+            let zoom = number(report, "zoom")
+            let tileScale = number(report, "tileScale")
+            let minScale = number(report, "imageScaleMin")
+            let maxScale = number(report, "imageScaleMax")
+            return zoom > zoomBefore + 0.02
+                && number(report, "tilesReady") > 0
+                && abs(minScale - tileScale) < 0.05
+                && abs(maxScale - tileScale) < 0.05
         }
         expectation(for: settled, evaluatedWith: nil)
-        waitForExpectations(timeout: 5)
+        waitForExpectations(timeout: 15)
 
         let report = json(debug.label)
         let zoom = number(report, "zoom")
         let screen = number(report, "screenScale")
         let tileScale = number(report, "tileScale")
+        XCTAssertGreaterThan(zoom, zoomBefore + 0.02, debug.label)
         XCTAssertEqual(tileScale, zoom * screen, accuracy: 0.01)
+        XCTAssertEqual(number(report, "imageScaleMin"), tileScale, accuracy: 0.05)
+        XCTAssertEqual(number(report, "imageScaleMax"), tileScale, accuracy: 0.05)
+        XCTAssertGreaterThan(number(report, "tilesReady"), 0)
         XCTAssertLessThanOrEqual(Int(number(report, "tileCount")), Int(number(report, "tileLimit")))
         XCTAssertEqual(number(report, "fullRepaints"), repaints)
     }

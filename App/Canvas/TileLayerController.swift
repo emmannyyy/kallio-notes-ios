@@ -22,27 +22,38 @@ final class TileLayerController {
         var backdrop: Int?
         var image: CGImage?
         var bytes: Int
+        var inMargin: Bool
 
-        init(index: TileIndex, layer: CALayer, region: CGRect, scale: Double) {
+        init(index: TileIndex, layer: CALayer, region: CGRect, scale: Double, inMargin: Bool) {
             self.index = index
             self.layer = layer
             self.region = region
             self.scale = scale
             self.bytes = 0
+            self.inMargin = inMargin
         }
     }
 
     private let host: CALayer
+    /// Tiles at the current scale. The same index is a different page rect after a zoom.
     private(set) var records: [TileIndex: Record] = [:]
+    /// The previous scale, frames left where they were, drawn under the new tiles.
+    /// One generation only. Counted in `bytes` so the budget can drop them.
+    private var stale: [Record] = []
 
     init(host: CALayer) {
         self.host = host
     }
 
+    /// Live generation only. Stale tiles are extra coverage, not part of the tile limit.
     var count: Int { records.count }
 
     var bytes: Int {
-        records.values.reduce(0) { $0 + $1.bytes }
+        records.values.reduce(0) { $0 + $1.bytes } + stale.reduce(0) { $0 + $1.bytes }
+    }
+
+    var readyImageScales: [Double] {
+        records.values.compactMap(\.imageScale)
     }
 
     func imageScale(at index: TileIndex) -> Double? {
@@ -56,10 +67,20 @@ final class TileLayerController {
     }
 
     func apply(_ specs: [Spec]) {
-        let wanted = Set(specs.map(\.index))
-        for index in Array(records.keys) where !wanted.contains(index) {
-            records[index]?.layer.removeFromSuperlayer()
-            records.removeValue(forKey: index)
+        let incoming = specs.first?.scale
+        let scaleChanged = incoming.map { scale in
+            records.values.contains { abs($0.scale - scale) > 0.0001 }
+        } ?? false
+        if scaleChanged {
+            dropStale()
+            stale = Array(records.values)
+            records.removeAll(keepingCapacity: true)
+        } else {
+            let wanted = Set(specs.map(\.index))
+            for index in Array(records.keys) where !wanted.contains(index) {
+                records[index]?.layer.removeFromSuperlayer()
+                records.removeValue(forKey: index)
+            }
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -70,8 +91,12 @@ final class TileLayerController {
                 record.layer.contentsScale = spec.scale
                 record.region = spec.region
                 record.scale = spec.scale
-                if record.imageScale != spec.scale {
+                record.inMargin = spec.inMargin
+                if let shown = record.imageScale, abs(shown - spec.scale) > 0.0001 {
                     record.imageScale = nil
+                    record.image = nil
+                    record.bytes = 0
+                    record.layer.contents = nil
                 }
             } else {
                 let layer = CALayer()
@@ -80,7 +105,13 @@ final class TileLayerController {
                 layer.frame = frame
                 layer.contentsScale = spec.scale
                 host.addSublayer(layer)
-                records[spec.index] = Record(index: spec.index, layer: layer, region: spec.region, scale: spec.scale)
+                records[spec.index] = Record(
+                    index: spec.index,
+                    layer: layer,
+                    region: spec.region,
+                    scale: spec.scale,
+                    inMargin: spec.inMargin
+                )
             }
         }
         CATransaction.commit()
@@ -96,22 +127,32 @@ final class TileLayerController {
         record.bytes = image.width * image.height * 4
         record.layer.contents = image
         CATransaction.commit()
+        dropStaleIfCovered()
     }
 
-    /// Tiles whose page rect does not meet `visible`, farthest from `anchor` first.
-    func marginRecords(outside visible: CGRect, anchor: CGPoint) -> [Record] {
-        records.values
-            .filter { !$0.region.intersects(visible) }
-            .sorted { lhs, rhs in
-                let ld = hypot(lhs.region.midX - anchor.x, lhs.region.midY - anchor.y)
-                let rd = hypot(rhs.region.midX - anchor.x, rhs.region.midY - anchor.y)
-                return ld > rd
-            }
+    /// Farthest first: stale tiles outside the viewport, then live margin tiles, then stale
+    /// tiles that still cover the page. `remove(_:)` deletes that record, not the live tile
+    /// that reused its index.
+    func recordsToEvict(outside visible: CGRect, anchor: CGPoint) -> [Record] {
+        func distance(_ record: Record) -> CGFloat {
+            hypot(record.region.midX - anchor.x, record.region.midY - anchor.y)
+        }
+        let staleOutside = stale.filter { !$0.region.intersects(visible) }.sorted { distance($0) > distance($1) }
+        let margin = records.values.filter { !$0.region.intersects(visible) }.sorted { distance($0) > distance($1) }
+        let staleInside = stale.filter { $0.region.intersects(visible) }.sorted { distance($0) > distance($1) }
+        return staleOutside + margin + staleInside
     }
 
-    func remove(_ index: TileIndex) {
-        records[index]?.layer.removeFromSuperlayer()
-        records.removeValue(forKey: index)
+    func remove(_ record: Record) {
+        if let index = stale.firstIndex(where: { $0 === record }) {
+            record.layer.removeFromSuperlayer()
+            stale.remove(at: index)
+            return
+        }
+        if records[record.index] === record {
+            record.layer.removeFromSuperlayer()
+            records.removeValue(forKey: record.index)
+        }
     }
 
     func removeAll() {
@@ -119,6 +160,7 @@ final class TileLayerController {
             record.layer.removeFromSuperlayer()
         }
         records.removeAll()
+        dropStale()
     }
 
     /// Origin and size land on device pixels at `scale` pixels per page point.
@@ -133,6 +175,26 @@ final class TileLayerController {
             width: CGFloat(spec.pixelWidth) / scale,
             height: CGFloat(spec.pixelHeight) / scale
         )
+    }
+
+    /// Once every tile that covers the viewport has a bitmap at this scale, the old
+    /// generation is no longer visible underneath.
+    private func dropStaleIfCovered() {
+        guard !stale.isEmpty else { return }
+        let covering = records.values.filter { !$0.inMargin }
+        guard !covering.isEmpty else { return }
+        let ready = covering.allSatisfy { record in
+            guard let imageScale = record.imageScale else { return false }
+            return abs(imageScale - record.scale) < 0.0001
+        }
+        if ready { dropStale() }
+    }
+
+    private func dropStale() {
+        for record in stale {
+            record.layer.removeFromSuperlayer()
+        }
+        stale.removeAll()
     }
 }
 

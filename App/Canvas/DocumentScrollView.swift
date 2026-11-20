@@ -19,6 +19,9 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
     private(set) var isSettled = true
     var onEvent: ((ViewportEvent) -> Void)?
 
+    private var tracksPinch = false
+    private var pinchStartZoom: CGFloat = 1
+
     private var holdingZoom = false
     private var applyingFit = false
     private var settleItem: DispatchWorkItem?
@@ -80,22 +83,72 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
         minimumZoomScale = CGFloat(minimum)
         maximumZoomScale = CGFloat(ZoomMath.maxZoom)
         let fit = ZoomMath.clampZoom(viewport / pageWidth, minimum: minimum)
+        let outer = applyingFit
         applyingFit = true
         setZoomScale(CGFloat(fit), animated: false)
         contentSize = contentView.frame.size
         updateCentering()
-        applyingFit = false
+        snapPageOrigins()
+        applyingFit = outer
         holdingZoom = false
         isSettled = true
         settleItem?.cancel()
+        attachPinchTracker()
     }
 
-    /// Put `index` near the top after a rotation, without animating.
-    func reveal(page index: Int) {
-        guard placements.indices.contains(index) else { return }
-        let y = placements[index].y * Double(zoomScale) - ZoomMath.pageGap
-        let offset = CGPoint(x: min(contentOffset.x, maxContentOffsetX), y: max(0, CGFloat(y)))
-        setContentOffset(offset, animated: false)
+    /// A new document opens at the top. Fit zoom on a short page would otherwise
+    /// keep the old centre and land on the last page.
+    func pinToTop() {
+        setContentOffset(CGPoint(x: -contentInset.left, y: -contentInset.top), animated: false)
+    }
+
+    /// Suppress scroll callbacks while a layout pass moves the offset.
+    func performWithoutEvents(_ body: () -> Void) {
+        let outer = applyingFit
+        applyingFit = true
+        body()
+        applyingFit = outer
+    }
+
+    /// Zoom-1 content point under the centre of `bounds`.
+    func zoom1Point(bounds: CGRect, offset: CGPoint) -> CGPoint {
+        let scale = max(zoomScale, 0.0001)
+        return CGPoint(
+            x: (offset.x + bounds.width / 2) / scale,
+            y: (offset.y + bounds.height / 2) / scale
+        )
+    }
+
+    /// Put `point` (zoom-1 content) back at the viewport centre, clamped to the scroll range.
+    func restoreViewportCenter(to point: CGPoint) {
+        let scale = zoomScale
+        var x = CGFloat(point.x) * scale - bounds.width / 2
+        var y = CGFloat(point.y) * scale - bounds.height / 2
+        let minX = -contentInset.left
+        let maxX = max(minX, contentSize.width - bounds.width + contentInset.right)
+        let minY = -contentInset.top
+        let maxY = max(minY, contentSize.height - bounds.height + contentInset.bottom)
+        x = min(max(x, minX), maxX)
+        y = min(max(y, minY), maxY)
+        setContentOffset(CGPoint(x: x, y: y), animated: false)
+    }
+
+    /// Page origins land on device pixels at the current tile scale. Sizes stay in page points.
+    func snapPageOrigins() {
+        let s = tilePixelScale
+        guard s > 0, !pageViews.isEmpty else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, pageView) in pageViews.enumerated() {
+            guard placements.indices.contains(index) else { continue }
+            let place = placements[index]
+            let x = (place.x * s).rounded() / s
+            let y = (place.y * s).rounded() / s
+            if abs(pageView.frame.origin.x - x) > 1e-4 || abs(pageView.frame.origin.y - y) > 1e-4 {
+                pageView.frame.origin = CGPoint(x: x, y: y)
+            }
+        }
+        CATransaction.commit()
     }
 
     var pageNearestCenter: Int {
@@ -170,8 +223,32 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        // The scroll view owns the zoomed frame while the pinch is active. Writing
+        // contentSize or contentInset from here snaps the zoom back to the start.
+        guard !isZooming else { return }
         contentSize = contentView.frame.size
         updateCentering()
+    }
+
+    /// The pinch recognizer's scale moves (XCUITest included) but this scroll view
+    /// leaves `zoomScale` where the gesture began. Apply the recognizer scale when
+    /// the scroll view didn't. A pinch it already applied is left alone.
+    @objc private func trackPinch(_ gesture: UIPinchGestureRecognizer) {
+        if gesture.state == .began {
+            pinchStartZoom = zoomScale
+        }
+        guard gesture.state == .changed || gesture.state == .ended else { return }
+        guard abs(gesture.scale - 1) > 0.02, pinchStartZoom > 0 else { return }
+        let zoom = min(maximumZoomScale, max(minimumZoomScale, pinchStartZoom * gesture.scale))
+        guard abs(zoomScale - zoom) > 0.02 else { return }
+        setZoomScale(zoom, animated: false)
+        contentSize = contentView.frame.size
+    }
+
+    private func attachPinchTracker() {
+        guard !tracksPinch, let pinch = pinchGestureRecognizer else { return }
+        tracksPinch = true
+        pinch.addTarget(self, action: #selector(trackPinch(_:)))
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -206,15 +283,12 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
         onEvent?(isZooming || holdingZoom ? .zooming : .scroll)
     }
 
-    private var maxContentOffsetX: CGFloat {
-        max(-contentInset.left, contentSize.width - bounds.width + contentInset.right)
-    }
-
     private func updateCentering() {
         let scaledWidth = contentView.bounds.width * zoomScale
         let extra = max(0, bounds.width - scaledWidth)
-        let inset = extra / 2
-        if abs(contentInset.left - inset) > 0.5 {
+        let unit = 1 / screenScale
+        let inset = ((extra / 2) / unit).rounded() * unit
+        if abs(contentInset.left - inset) > unit * 0.5 {
             contentInset.left = inset
             contentInset.right = inset
         }

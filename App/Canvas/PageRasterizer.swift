@@ -65,14 +65,38 @@ final class PageRasterizer {
     }
 
     /// `isCurrent` is false once a newer job for the same id, or a cancel, has landed.
-    func enqueue(id: String, priority: Int, work: @escaping (_ isCurrent: @escaping () -> Bool) -> Void) {
+    /// `finishOnMain` clears `running` on the main thread and then runs the body, so a
+    /// scroll cannot enqueue a second copy of a tile whose bitmap is still in flight.
+    func enqueue(
+        id: String,
+        priority: Int,
+        work: @escaping (
+            _ isCurrent: @escaping () -> Bool,
+            _ finishOnMain: @escaping (@escaping () -> Void) -> Void
+        ) -> Void
+    ) {
         lock.lock()
         sequence += 1
         let token = sequence
         tokens[id] = token
         let jobToken = token
         let job = Job(id: id, token: token, priority: priority, sequence: sequence) { [weak self] in
-            work { self?.isCurrent(id: id, token: jobToken) ?? false }
+            var scheduled = false
+            work(
+                { self?.isCurrent(id: id, token: jobToken) ?? false },
+                { body in
+                    scheduled = true
+                    DispatchQueue.main.async {
+                        self?.releaseRunning(id: id, token: jobToken)
+                        body()
+                    }
+                }
+            )
+            if !scheduled {
+                DispatchQueue.main.async {
+                    self?.releaseRunning(id: id, token: jobToken)
+                }
+            }
         }
         pending.append(job)
         pending.sort { lhs, rhs in
@@ -125,7 +149,7 @@ final class PageRasterizer {
         counters: PerfCounters,
         deliver: @escaping (TileKey, CGImage) -> Void
     ) {
-        enqueue(id: key.id, priority: priority) { isCurrent in
+        enqueue(id: key.id, priority: priority) { isCurrent, finishOnMain in
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
             let paint = self.pdfPaint(
@@ -149,7 +173,7 @@ final class PageRasterizer {
             )
             guard isCurrent(), let image = bitmap.makeImage() else { return }
             counters.addTileRender()
-            DispatchQueue.main.async {
+            finishOnMain {
                 guard isCurrent() else { return }
                 deliver(key, image)
             }
@@ -171,7 +195,7 @@ final class PageRasterizer {
         let revision = snapshot.revision
         let scale = snapshot.width > 0 ? Double(pixelWidth) / snapshot.width : 1
         let region = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
-        enqueue(id: id, priority: priority) { isCurrent in
+        enqueue(id: id, priority: priority) { isCurrent, finishOnMain in
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
             let paint = self.pdfPaint(
@@ -194,7 +218,7 @@ final class PageRasterizer {
                 pdf: paint
             )
             guard isCurrent(), let image = bitmap.makeImage() else { return }
-            DispatchQueue.main.async {
+            finishOnMain {
                 guard isCurrent() else { return }
                 deliver(page, revision, image)
             }
@@ -282,12 +306,17 @@ final class PageRasterizer {
             if let job, current {
                 autoreleasepool { job.work() }
             }
-            if let job {
-                self.lock.lock()
-                if self.running[job.id] == job.token { self.running[job.id] = nil }
-                self.lock.unlock()
+            // `running` stays set until the main-thread delivery. Clearing it here let the
+            // next scroll enqueue a duplicate, and the bitmap already in flight was dropped.
+            if job != nil {
                 self.pump()
             }
         }
+    }
+
+    private func releaseRunning(id: String, token: Int) {
+        lock.lock()
+        if running[id] == token { running[id] = nil }
+        lock.unlock()
     }
 }

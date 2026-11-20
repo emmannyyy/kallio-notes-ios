@@ -4,18 +4,18 @@ One milestone per session. Update this file at the end of each milestone: what l
 
 | Milestone | Status | Notes |
 | --- | --- | --- |
-| M0 Scaffolding | blocked | Package tests and app build passed. UI smoke test not run: `df -g` shows 2 GB free. |
+| M0 Scaffolding | done | Package tests and app build passed. `SmokeTests` passes on iPad Pro 11-inch (M5). |
 | M1a Core types and stroke builder | done | `scripts/test.sh`: 43 tests, 0 failures after the review fixes. Goldens in `Fixtures/goldens/m1a.json`. |
 | M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 68 tests, 0 failures after the review fixes. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
-| M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. App build succeeded. UI test compiled, not run (2 GB free, headless Chrome running). |
+| M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. `CanvasShellTests` passes. Review fixes: stale tile generation, page origins on device pixels, raster tokens already pruned. |
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
 | M2c Document session and local library | not started | |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
-| M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free, Playwright running). Review fixes at the start of M5a: 169 tests. |
-| M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free). |
+| M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
+| M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
 | M4a Eraser, squiggle, Pencil double-tap | not started | |
 | M4b Toolbar, presets, prefs, keyboard | not started | |
 | M4c Hold-to-snap and shapes | not started | |
@@ -37,11 +37,11 @@ One milestone per session. Update this file at the end of each milestone: what l
 
 ## M0 — Scaffolding
 
-Empty iPad app, XoppKit package (four libraries, four test targets), machine-safe scripts, 12 public fixtures copied. Not committed: the smoke UI test has not passed.
+Empty iPad app, XoppKit package (four libraries, four test targets), machine-safe scripts, 12 public fixtures copied. `SmokeTests` passed on 20 Nov 2026 (`scripts/uitest.sh`, iPad Pro 11-inch (M5)).
 
 - `scripts/test.sh`: 4 tests, 0 failures (XoppCore, XoppRender, XoppLatex, XoppSync). Ran twice on macOS.
 - `scripts/build-app.sh`: succeeded. Simulator binary at `Debug-iphonesimulator/Xournal.app` (arm64 + x86_64). Boots nothing.
-- `scripts/uitest.sh`: not run. `df -g /System/Volumes/Data` shows 2 GB available (about 2.56 GiB). Section 7 forbids booting a simulator under 3 GB.
+- `scripts/uitest.sh`: `SmokeTests` passed on 20 Nov 2026.
 - iPad check: none
 
 Gaps: SwiftMath is not linked yet (M4h adds it with the LaTeX renderer). `supabase-swift` is not linked yet (M5b adds it). `scripts/gen-goldens.sh` writes stroke and stabiliser vectors; `expected.xml` is still M2b. No development team, so the project uses an ad-hoc simulator identity (`CODE_SIGN_IDENTITY = -`).
@@ -115,7 +115,7 @@ Open:
 
 ## M1c — Canvas shell
 
-Scrolling, zooming, tiled pages. The document is five A4 lined pages with three generated strokes each (`milestoneLinedDocument`). `scripts/test.sh`: 75 tests, 0 failures (68 from M1b after the review fixes, 7 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` for `generic/platform=iOS Simulator` compiled `CanvasShellTests` and the updated smoke test. Neither was run.
+Scrolling, zooming, tiled pages. The document is five A4 lined pages with three generated strokes each (`milestoneLinedDocument`). `scripts/test.sh`: 75 tests, 0 failures (68 from M1b after the review fixes, 7 new). `scripts/build-app.sh` succeeded. `CanvasShellTests` and `SmokeTests` passed on 20 Nov 2026.
 
 - `ZoomMath` ports `minimumZoom` / `clampZoom` (max 8, about three page-widths, clamped 0.2…1) and the zoom-1 page stack (16 pt gap, centred). The page indicator is the page whose centre is nearest the viewport centre.
 - `PageRenderer` draws plain/lined paper and strokes into a y-down bitmap. A tile drops a stroke unless its point box, grown by half `maxWidth` (× 1.42 for square caps) plus 1 px, meets the tile. The generated page rendered twice is identical. `TileGrid` caps columns and rows at the page and clips the edge tile.
@@ -131,10 +131,21 @@ Deviations:
 - `fullRepaints` stays 0. This shell paints previews and tiles, not a full-page bitmap onto the visible canvas, so scrolling inside mounted pages does not bump it.
 - `project.yml` no longer sets `TEST_HOST` on the UI test bundle. Xcode 26 sets `USES_XCTRUNNER` and rejects the pair, so `build-for-testing` would not compile the tests.
 
-Not run:
+Review fixes, applied with the first simulator run (20 Nov 2026). `scripts/test.sh` stayed at 206 tests, 0 failures. `CanvasShellTests` passes.
 
-- `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 2 GB available, and a headless Chrome is running. The guard wants 3 GB and no browser. The UI test was not started.
-- No iPad check.
+- A pinch keeps the previous scale as one stale tile generation and drops it once the tiles on screen have the new scale. Page origins snap to device pixels at settle and at fit width. The centring inset snaps to one screen pixel.
+- Raster `tokens` were already removed on cancel (M3a). `running` now clears on the main-thread delivery, so a finished tile is not enqueued twice and discarded.
+- Scroll frames that show the same pages, tile range and scale do not rebuild snapshots. Previews are requested ± 3 pages. Unmounted pages drop their preview image. The visible rect grows by one tile before it is clipped to the page. Edge tile pixels use `ceil`.
+- `xw-debug` (UI-test launches only) publishes `imageScaleMin`, `imageScaleMax` and `tilesReady`. The UI test requires the pinch to change the zoom and the ready tiles to match that scale.
+
+Simulator bugs found on that run:
+
+- XCUITest's pinch updates the recognizer scale and then the scroll view puts `zoomScale` back. A second target on the pinch recognizer applies the scale when the scroll view did not. `scrollViewDidZoom` no longer writes `contentSize` or the centring inset while a pinch is active, which was what snapped the zoom back.
+- Opening a document re-entered layout and restored a centre point below a short PDF, so "New from PDF" opened on the last page. The re-entrant layout is ignored, and a newly loaded document is pinned to the top.
+
+`PdfBackgroundTests` does not require the indicator to read "1 / 3". The bundled PDF pages are 100, 140 and 160 pt. At fit width on a portrait 11-inch iPad the viewport is taller than the first page, so the page nearest the centre is page 2 when the offset is at the top. The test checks page count 3, fit zoom within 1 %, and `offsetY` at the top. That matches plan section 2.5 (nearest centre), which cannot show page 1 there without a negative offset.
+
+No iPad check.
 
 ## M2a — Read `.xopp`
 
@@ -272,15 +283,12 @@ Deviations:
 - The on-disk notebook is one `current/` folder. The library, autosave timer, and Files import are still M2c.
 - Relaunch reads that folder. It does not yet open an arbitrary `.xopp` the user picked.
 
-Not run:
+`PdfBackgroundTests` passed on 20 Nov 2026. No iPad check.
 
-- `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 1 GB available, and Playwright's headless Chrome is running. The guard wants 3 GB and no browser. `PdfBackgroundTests` was not started.
-- No iPad check.
-
-M3a review fixes, applied at the start of M5a. `scripts/test.sh`: 169 tests, 0 failures (162 from M3b, 7 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` compiled `PdfBackgroundTests`. It was not run: `df -g /System/Volumes/Data` shows 1 GB available.
+M3a review fixes, applied at the start of M5a. `scripts/test.sh`: 169 tests, 0 failures (162 from M3b, 7 new). `scripts/build-app.sh` succeeded. `PdfBackgroundTests` passed on 20 Nov 2026. On a portrait 11-inch iPad the fit-width viewport is taller than the first short page, so the indicator at the top is page 2. The test checks fit zoom and a top offset, not the literal label "1 / 3".
 
 - PDF pages scale up. `getDrawingTransform` is taken at the page's own point size and the destination scale is applied afterwards. Corners land on the bitmap at scales 1, 2, 2.7 and 4, rotations 0/90/180/270, and a crop box offset at scale 3.
-- Loading a document resets zoom to 1 and the content offset before the new frame is set. The UI test asserts fit zoom (viewport / 220 pt) within 1 % and page 1 after "New from PDF".
+- Loading a document resets zoom to 1 and the content offset before the new frame is set. The UI test asserts fit zoom (viewport / 220 pt) within 1 % and a top offset after "New from PDF".
 - Tile and preview ids include the backdrop generation. Attaching a PDF drops the white tiles and previews, and a late job whose generation no longer matches does not store its bitmap. The handle is passed into the raster job from the main thread.
 - One backdrop bitmap per page. A smaller scale reuses a larger full-page image. Only pages that intersect the viewport are pinned, and the 96 MB budget drops the oldest unpinned page. Five scales of one pinned page stay one entry. Six 32 MB pages with two pinned stay at 96 MB with both pinned pages present.
 - The scanned-page test builds 20 distinct JPEGs (2480×3508, quality 0.6), renders at `capBitmapScale(2.75, …)`, and samples `phys_footprint` every 2 ms. Peak growth **82.9 MB** (limit 150). Residual after the loop **2.3 MB** (limit 40). `reopenCount` **20**.
@@ -303,7 +311,7 @@ The browser half of `saveSnapshot.test.ts` (waiting on pdf.js page sizing) is no
 
 ## M3b — PDF export, print, covers
 
-A flattened PDF and a page thumbnail. `scripts/test.sh`: 162 tests, 0 failures (156 after the M2d review fixes, 6 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` for `generic/platform=iOS Simulator` compiled `ExportPdfTests`. It was not run.
+A flattened PDF and a page thumbnail. `scripts/test.sh`: 162 tests, 0 failures (156 after the M2d review fixes, 6 new). `scripts/build-app.sh` succeeded. `ExportPdfTests` passed on 20 Nov 2026.
 
 - `PdfExporter` writes a `CGContext` PDF. Each page flips to y-down, draws the source PDF page as vectors (or the paper, or the pixmap), then the visible layers through `StrokePainter`, `TextPainter` and `ImagePainter`. Hidden layers are absent from the snapshot. Text is `CTLineDraw`, so PDFKit reads it back. Highlighter ink is multiply.
 - A plain page exported and rasterised at 72 dpi matches `PageRenderer` at **0.000%** (limit 1%). "Hello ticks" under a yellow highlighter is still the string `Hello`, and the file contains `Multiply`.
@@ -311,7 +319,4 @@ A flattened PDF and a page thumbnail. `scripts/test.sh`: 162 tests, 0 failures (
 - `Thumbnailer` writes a PNG at a requested width. A 200×100 page at width 40 is 40×20.
 - The editor has Export PDF and Print. Both show "Preparing PDF…" and build the file off the main thread. Export presents the share sheet from the PDF bytes in memory. Print uses `UIPrintInteractionController`.
 
-Not run:
-
-- `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 1 GB available. The guard wants 3 GB. No browser was running. `ExportPdfTests` was not started.
-- No iPad check.
+`ExportPdfTests` passed on 20 Nov 2026. No iPad check.

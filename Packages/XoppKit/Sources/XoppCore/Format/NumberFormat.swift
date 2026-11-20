@@ -2,6 +2,8 @@ import Darwin
 import Foundation
 
 /// Swift's Darwin overlay does not import `vsnprintf_l`. `nil` locale is the C locale.
+/// `CVaListPointer` is passed in registers on arm64 and x86_64, which is what this
+/// `@_silgen_name` declaration relies on. It is not a portable variadic C call.
 @_silgen_name("vsnprintf_l")
 private func vsnprintf_l(
     _ str: UnsafeMutablePointer<CChar>?,
