@@ -3,6 +3,7 @@
 # M1a writes stroke-builder and stabiliser vectors.
 # M2a writes per-fixture parse counts and model signatures.
 # M2b writes expected.xml per fixture and the edit-case documents.
+# M4 writes eraser, recogniser, transform, and structure-edit vectors.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,3 +27,4 @@ mkdir -p "$out"
 "$tsx" "$root/scripts/goldens/m1a.ts" "$out/m1a.json"
 "$tsx" "$root/scripts/goldens/m2a.ts" "$out/m2a.json"
 "$tsx" "$root/scripts/goldens/m2b.ts" "$out"
+"$tsx" "$root/scripts/goldens/m4.ts" "$out"

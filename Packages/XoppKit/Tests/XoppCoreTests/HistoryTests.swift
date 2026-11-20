@@ -1,8 +1,7 @@
 import XCTest
 @testable import XoppCore
 
-/// Stroke cases from `edit/history.test.ts`.
-/// The two `eraseAt` cases stay unported until the eraser exists.
+/// Stroke cases from `edit/history.test.ts`. The eraser cases are in `EraseTests`.
 final class HistoryTests: XCTestCase {
     func testAppendsAStrokeAfterExistingElementsAndUndoesIt() throws {
         let (document, text) = documentWithText()

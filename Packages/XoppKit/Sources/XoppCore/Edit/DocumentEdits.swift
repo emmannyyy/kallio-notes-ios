@@ -1,7 +1,7 @@
 import Foundation
 
 /// Port of the rest of `edit/document.ts`: content indexes that skip `<timestamp>`,
-/// `insertElements`, and `replaceElement`. `eraseAt` waits for the eraser.
+/// `insertElements`, and `replaceElement`. `eraseAt` is in `EraseEdits.swift`.
 
 func contentChildIndex(_ layer: Layer, _ index: Int) -> Int {
     var k = 0

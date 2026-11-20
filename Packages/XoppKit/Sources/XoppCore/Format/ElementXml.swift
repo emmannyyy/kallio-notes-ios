@@ -29,11 +29,16 @@ public func textToNode(_ box: TextBox) -> XmlElement {
     if box.kind == .link { return linkToNode(box) }
     var attrs: [XmlAttr] = [XmlAttr(name: "font", value: box.font)]
     if isHomogeneousScaling(box.matrix) {
+        // Plain scale + move stays the web's `x`/`y` form, byte for byte.
         attrs.append(XmlAttr(name: "size", value: formatXoppNumber(box.matrix.xx * box.size)))
         attrs.append(XmlAttr(name: "x", value: formatXoppNumber(box.matrix.x)))
         attrs.append(XmlAttr(name: "y", value: formatXoppNumber(box.matrix.y)))
     } else {
+        // Rotated or non-uniform: `matrix` for 1.3, plus legacy `x`/`y` so Xournal++ 1.2
+        // does not abort (docs/DECISIONS.md). `size` stays the unscaled font size.
         attrs.append(XmlAttr(name: "size", value: formatXoppNumber(box.size)))
+        attrs.append(XmlAttr(name: "x", value: formatXoppNumber(box.matrix.x)))
+        attrs.append(XmlAttr(name: "y", value: formatXoppNumber(box.matrix.y)))
         attrs.append(XmlAttr(name: "matrix", value: formatMatrix(box.matrix)))
     }
     attrs.append(XmlAttr(name: "color", value: formatXoppColor(box.color, alpha: 0xff)))
@@ -119,7 +124,14 @@ public func imageToNode(_ box: ImageBox) -> XmlElement {
             natural: natural
         ))
     }
-    return XmlElement(name: box.kind.rawValue, attrs: attrs, children: payloadNodes(box.payload))
+    var children = payloadNodes(box.payload)
+    if let path = box.attachment {
+        children.append(.element(XmlElement(
+            name: "attachment",
+            attrs: [XmlAttr(name: "path", value: path)]
+        )))
+    }
+    return XmlElement(name: box.kind.rawValue, attrs: attrs, children: children)
 }
 
 /// The payload's own text nodes, cloned. Never reads `.text`: a source range stays a range,

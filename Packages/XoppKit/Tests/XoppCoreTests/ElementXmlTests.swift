@@ -53,8 +53,10 @@ final class ElementXmlTests: XCTestCase {
         ))
         XCTAssertEqual(
             node.attrs.map(\.name),
-            ["font", "size", "matrix", "color", "wrap", "align", "justify", "ts", "fn"]
+            ["font", "size", "x", "y", "matrix", "color", "wrap", "align", "justify", "ts", "fn"]
         )
+        XCTAssertEqual(node.value(forAttribute: "x"), "5")
+        XCTAssertEqual(node.value(forAttribute: "y"), "6")
         XCTAssertEqual(node.value(forAttribute: "matrix"), "0 1 -1 0 5 6")
         let back = try roundTrip(node)
         guard case .text(let box) = back else { return XCTFail("expected text") }

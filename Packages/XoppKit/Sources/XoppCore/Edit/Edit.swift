@@ -114,7 +114,7 @@ private func spliceContent(_ layer: Layer, index: Int, removeCount: Int, inserte
     layer.elements.replaceSubrange(index..<(index + removeCount), with: inserted.map(\.model))
 }
 
-private func nextContent(_ children: [XmlNode], from: Int) -> Int {
+func nextContent(_ children: [XmlNode], from: Int) -> Int {
     var i = from
     while i < children.count && !isContentNode(children[i]) { i += 1 }
     return i

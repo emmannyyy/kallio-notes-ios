@@ -125,6 +125,14 @@ func xmlMismatch(_ actual: Data, _ expected: Data) -> String {
     return "at byte \(index) (\(actual.count) vs \(expected.count)): [\(slice(actual))] != [\(slice(expected))]"
 }
 
+func loadModel(_ xml: String) throws -> XoppDocument {
+    try model(from: parseXml(xml))
+}
+
+func xmlText(_ document: XoppDocument) -> String {
+    String(decoding: serializeXml(document.xml), as: UTF8.self)
+}
+
 func assertPoints(
     _ actual: [StrokePoint],
     _ expected: [GoldenPoint],

@@ -1,7 +1,7 @@
 import XCTest
 @testable import XoppCore
 
-/// Port of `ink/stabilizer.test.ts`. The scratch-out case that calls `isSquiggle` waits for M4a.
+/// Port of `ink/stabilizer.test.ts`, including the scratch-out that calls `isSquiggle`.
 final class StabilizerTests: XCTestCase {
     private let blue = Rgba(r: 0, g: 0, b: 255)
 
@@ -153,6 +153,22 @@ final class StabilizerTests: XCTestCase {
             }
         }
         XCTAssertEqual(draft.points[draft.points.count - 1].x, samples[samples.count - 1].x)
+    }
+
+    func testStrongStabiliserRoundsAScratchOut() throws {
+        let rawSamples = (0..<60).map { i -> Sample in
+            let forward = (i / 4) % 2 == 0
+            let along = forward ? i % 4 : 4 - (i % 4)
+            return Sample(x: 100 + Double(along) * 3, y: 100 + Double(i) * 0.15, pressure: nil)
+        }
+        let raw = rawSamples.map { SquigglePoint(x: $0.x, y: $0.y) }
+        let stab = try XCTUnwrap(makeStabilizer(.strong, pointerType: "mouse", first: rawSamples[0]))
+        let draft = beginStroke(.pen, color: blue, width: 1, sample: rawSamples[0])
+        for sample in rawSamples.dropFirst() {
+            _ = extendStroke(draft, try XCTUnwrap(stab.push(sample)))
+        }
+        XCTAssertTrue(isSquiggle(raw))
+        XCTAssertFalse(isSquiggle(draft.points.map { SquigglePoint(x: $0.x, y: $0.y) }))
     }
 
     func testCatchUpIgnoresANonFiniteRelease() {
