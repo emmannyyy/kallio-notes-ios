@@ -8,17 +8,27 @@ enum LocalStoreError: Error, Equatable {
     case unreadable
     case locked
     case badId
+    case refused(String)
 }
 
-/// `Application Support/Notebooks/<id>/{doc.xopp, background.pdf, meta.json, thumb.png}`.
+/// `Application Support/Notebooks/<space>/<id>/`. UI tests use `Application Support/UITest/Notebooks`.
 /// A notebook left in `Application Support/Xournal/current/` is moved in on launch.
 enum LocalStore {
     static let lastOpenedKey = "xournal-last-notebook"
+    static let uiTestLastOpenedKey = "xournal-last-notebook-uitest"
 
-    static let root: URL = {
+    static var isUITest: Bool {
+        ProcessInfo.processInfo.arguments.contains("-xwUITest")
+    }
+
+    private static var applicationSupport: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Notebooks", isDirectory: true)
-    }()
+    }
+
+    /// The owner's library. Reset never deletes this.
+    static let realRoot: URL = LibraryRoots.notebooksRoot(applicationSupport: applicationSupport, uiTest: false)
+
+    static let root: URL = LibraryRoots.notebooksRoot(applicationSupport: applicationSupport, uiTest: isUITest)
 
     static let directory = LocalDirectory(root: root)
 
@@ -27,15 +37,22 @@ enum LocalStore {
         return base.appendingPathComponent("Xournal/current", isDirectory: true)
     }
 
+    static var openedKey: String { isUITest ? uiTestLastOpenedKey : lastOpenedKey }
+
     static var lastOpenedId: String? {
-        get { UserDefaults.standard.string(forKey: lastOpenedKey) }
+        get { UserDefaults.standard.string(forKey: openedKey) }
         set {
             if let newValue {
-                UserDefaults.standard.set(newValue, forKey: lastOpenedKey)
+                UserDefaults.standard.set(newValue, forKey: openedKey)
             } else {
-                UserDefaults.standard.removeObject(forKey: lastOpenedKey)
+                UserDefaults.standard.removeObject(forKey: openedKey)
             }
         }
+    }
+
+    /// Signed-in notebooks live under their user id. Nil keeps the Local space.
+    static func useAccount(_ ownerId: String?) {
+        directory.useSpace(ownerId)
     }
 
     static func list() -> [LocalNotebookMeta] {
@@ -46,22 +63,24 @@ enum LocalStore {
         lastOpenedId = id
     }
 
-    /// Deletes the library and the legacy `current/` folder. UI tests pass `-xwResetLibrary`.
+    /// Deletes the UI-test library only. A no-op unless that root is the one in use.
     static func reset() {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: root.path) {
-            try? fm.removeItem(at: root)
-        }
-        if fm.fileExists(atPath: legacyURL.path) {
-            try? fm.removeItem(at: legacyURL)
-        }
+        #if DEBUG
+        guard LibraryRoots.resetIfTestRoot(activeRoot: root, realRoot: realRoot) else { return }
         lastOpenedId = nil
+        #endif
     }
 
     @discardableResult
     static func migrateIfNeeded() -> String? {
+        if isUITest { return nil }
+        directory.migrateFlatNotebooks()
+        directory.migrateIdCase()
+        var id = LocalLayout.newNotebookId()
         let taken = Set(list().map(\.id))
-        let id = LocalLayout.migrationId(taken: taken)
+        if taken.contains(id) {
+            id = LocalLayout.migrationId(taken: taken, preferred: id)
+        }
         guard let meta = try? directory.migrateLegacy(at: legacyURL, now: LocalLayout.timestamp(), id: id) else {
             return nil
         }
@@ -91,17 +110,17 @@ enum LocalStore {
 
     /// Copies `source` to `incoming.pdf` and checks it opens. Does not touch `background.pdf`.
     static func stagePDF(_ source: URL, notebook id: String) throws -> (url: URL, pageCount: Int) {
-        guard let folder = LocalLayout.notebookDirectory(root: root, id: id),
-              let staged = directory.fileURL(id: id, name: LocalNotebookName.incoming) else {
+        guard let staged = directory.fileURL(id: id, name: LocalNotebookName.incoming) else {
             throw LocalStoreError.badId
         }
+        let folder = staged.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: staged.path) {
-            try FileManager.default.removeItem(at: staged)
-        }
         if source.standardizedFileURL == staged.standardizedFileURL {
             let count = try validatePDF(staged)
             return (staged, count)
+        }
+        if FileManager.default.fileExists(atPath: staged.path) {
+            try FileManager.default.removeItem(at: staged)
         }
         try FileManager.default.copyItem(at: source, to: staged)
         do {
@@ -136,8 +155,8 @@ enum LocalStore {
     }
 
     static func removeNotebook(_ id: String) {
-        guard let folder = LocalLayout.notebookDirectory(root: root, id: id) else { return }
-        try? FileManager.default.removeItem(at: folder)
+        directory.removeNotebook(id)
+        if lastOpenedId == id { lastOpenedId = nil }
     }
 
     struct OpenedPDF {
@@ -154,7 +173,7 @@ enum LocalStore {
         displayName: String,
         onPage: ((Int, Int) -> Void)? = nil
     ) throws -> OpenedPDF {
-        let id = UUID().uuidString
+        let id = LocalLayout.newNotebookId()
         do {
             _ = try stagePDF(source, notebook: id)
             let stored = try commitStagedPDF(id)
@@ -182,6 +201,33 @@ enum LocalStore {
             removeNotebook(id)
             throw error
         }
+    }
+
+    static func prepareToRead(
+        _ url: URL,
+        extraBytes: Int = 0,
+        tooLarge: String = "That notebook is too large to open on this iPad."
+    ) throws {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .volumeAvailableCapacityForImportantUsageKey]
+        let values = try url.resourceValues(forKeys: keys)
+        let size = values.fileSize ?? 0
+        if let message = ImportGuard.message(
+            byteCount: size,
+            availableBytes: values.volumeAvailableCapacityForImportantUsage,
+            extraBytes: extraBytes,
+            tooLarge: tooLarge
+        ) {
+            throw LocalStoreError.refused(message)
+        }
+    }
+
+    /// Removes an "Open in" Inbox copy or a file we staged under tmp, after a successful import.
+    static func deleteImportedCopy(_ url: URL) {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let inbox = docs.appendingPathComponent("Inbox", isDirectory: true).path
+        let temporary = FileManager.default.temporaryDirectory.path
+        guard ImportCleanup.isDisposable(path: url.path, inbox: inbox, temporary: temporary) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private static func validatePDF(_ url: URL) throws -> Int {

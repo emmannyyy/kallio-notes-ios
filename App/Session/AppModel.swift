@@ -16,18 +16,34 @@ final class AppModel {
         case legacy
     }
 
+    enum AlertKind {
+        case message
+        case saveFailed
+    }
+
+    private enum PendingLeave {
+        case close
+        case newBlank
+        case newPDF
+        case importFile
+        case open(String)
+    }
+
     var route: Route = .library
     var notebooks: [LocalNotebookMeta] = []
     var session: DocumentSession?
     var openingText: String?
     var alertTitle = "Couldn’t open the notebook"
     var alertMessage: String?
+    var alertKind: AlertKind = .message
     private var restoredPDF: PdfDocumentHandle?
     private var restoredBanner: String?
     private var openToken = 0
+    private var pendingLeave: PendingLeave?
     private let importer = ImportController()
 
     private init() {
+        ShareController.cleanup()
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-xwResetLibrary") {
             LocalStore.reset()
@@ -65,11 +81,211 @@ final class AppModel {
     }
 
     func newBlank() {
-        session?.saveAndWait()
+        Task { @MainActor in
+            await self.makeBlank()
+        }
+    }
+
+    func newFromPDF() {
+        if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
+           let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
+            Task { @MainActor in
+                await self.importPDF(url, displayName: url.lastPathComponent)
+            }
+            return
+        }
+        guard let controller = topController() else { return }
+        importer.presentPDF(from: controller)
+    }
+
+    func importFile() {
+        if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
+           let url = Bundle.main.url(forResource: "doc", withExtension: "xopp") {
+            Task { @MainActor in
+                await self.importXopp(url)
+            }
+            return
+        }
+        guard let controller = topController() else { return }
+        importer.presentNotebooks(from: controller)
+    }
+
+    func importExternal(_ url: URL) {
+        guard url.isFileURL else { return }
+        Task { @MainActor in
+            if url.pathExtension.lowercased() == "pdf" {
+                await self.importPDF(url, displayName: url.lastPathComponent)
+            } else {
+                await self.importXopp(url)
+            }
+        }
+    }
+
+    func open(_ id: String) {
+        Task { @MainActor in
+            await self.openNotebook(id)
+        }
+    }
+
+    func closeEditor() {
+        Task { @MainActor in
+            await self.leaveEditor()
+        }
+    }
+
+    func retryFailedSave() {
+        let retry = pendingLeave
+        alertMessage = nil
+        alertKind = .message
+        Task { @MainActor in
+            switch retry {
+            case .close:
+                await self.leaveEditor()
+            case .newBlank:
+                await self.makeBlank()
+            case .newPDF:
+                self.newFromPDF()
+            case .importFile:
+                self.importFile()
+            case .open(let id):
+                await self.openNotebook(id)
+            case nil:
+                let ok = await self.session?.saveAndWait() ?? true
+                if !ok { self.noteSaveFailed() }
+            }
+        }
+    }
+
+    /// The share button failed to write. Do not hand out the live file.
+    func noteSaveFailed() {
+        pendingLeave = nil
+        alertKind = .saveFailed
+        alertTitle = "Couldn’t save this notebook"
+        let detail = session?.lastError ?? "The notebook could not be saved."
+        alertMessage = detail + " Free up space on this iPad, then try again."
+    }
+
+    func shareRecoveryCopy() {
+        guard let session else { return }
+        alertMessage = nil
+        alertKind = .message
+        let xml = session.document.saver.xml(session.document)
+        let title = session.title
+        let pdfURL = LocalStore.pdfURL(id: session.notebookId)
+        let pdfName = Self.pdfReference(session.document)?.filename
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let data = try encodeXopp(xml)
+                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                let xopp = folder.appendingPathComponent(ShareFileName.xopp(title))
+                try data.write(to: xopp)
+                var urls = [xopp]
+                if let pdfURL, FileManager.default.fileExists(atPath: pdfURL.path) {
+                    let dest = folder.appendingPathComponent(ShareFileName.pdf(pdfName))
+                    if dest.standardizedFileURL != pdfURL.standardizedFileURL {
+                        try FileManager.default.copyItem(at: pdfURL, to: dest)
+                    }
+                    urls.append(dest)
+                }
+                DispatchQueue.main.async {
+                    guard let self, let controller = self.topController() else { return }
+                    ShareController.present(urls: urls, from: controller, source: controller.view, folder: folder)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.fail(error, title: "Couldn’t share a copy")
+                }
+            }
+        }
+    }
+
+    func discardFailedEdits() {
+        alertMessage = nil
+        alertKind = .message
+        pendingLeave = nil
+        session?.stopWriting()
+        session = nil
+        restoredPDF = nil
+        restoredBanner = nil
+        route = .library
+        openingText = nil
+        notebooks = LocalStore.list()
+    }
+
+    func deleteNotebook(_ id: String) {
+        guard session?.notebookId != id else { return }
+        LocalStore.removeNotebook(id)
+        notebooks = LocalStore.list()
+    }
+
+    func shareStored(_ id: String) {
+        guard let doc = LocalStore.documentURL(id: id) else { return }
+        let title = notebooks.first { $0.id == id }?.title ?? "Notebook"
+        let pdf = LocalStore.pdfURL(id: id)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                let urls = try ShareStaging.stage(
+                    title: title,
+                    document: doc,
+                    pdfSource: pdf,
+                    pdfFileName: pdf?.lastPathComponent,
+                    in: folder
+                )
+                DispatchQueue.main.async {
+                    guard let self, let controller = self.topController() else { return }
+                    ShareController.present(urls: urls, from: controller, source: controller.view, folder: folder)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.fail(error, title: "Couldn’t share the notebook")
+                }
+            }
+        }
+    }
+
+    func saveForBackground() {
+        guard let session else { return }
+        let application = UIApplication.shared
+        var task: UIBackgroundTaskIdentifier = .invalid
+        task = application.beginBackgroundTask(withName: "Save notebook") {
+            if task != .invalid {
+                application.endBackgroundTask(task)
+                task = .invalid
+            }
+        }
+        session.saveForBackground {
+            if task != .invalid {
+                application.endBackgroundTask(task)
+                task = .invalid
+            }
+        }
+    }
+
+    func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                loadDroppedFileURL(provider)
+            } else if provider.hasItemConformingToTypeIdentifier("com.studyszn.xopp") {
+                accepted = true
+                loadDroppedRepresentation(provider, type: "com.studyszn.xopp")
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+                accepted = true
+                loadDroppedRepresentation(provider, type: UTType.pdf.identifier)
+            }
+        }
+        return accepted
+    }
+
+    @MainActor
+    private func makeBlank() async {
+        guard await requireSave(.newBlank) else { return }
         let document = blankLinedDocument()
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
-        let id = UUID().uuidString
+        let id = LocalLayout.newNotebookId()
         let title = "Untitled"
         let token = beginOpening("Opening…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -96,7 +312,9 @@ final class AppModel {
                         saved: true
                     )
                     LocalStore.rememberOpen(id)
-                    self.present(session, fromLibrary: true)
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -108,91 +326,23 @@ final class AppModel {
         }
     }
 
-    func newFromPDF() {
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
-           let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
-            importPDF(url, displayName: url.lastPathComponent)
-            return
-        }
-        guard let controller = topController() else { return }
-        importer.presentPDF(from: controller)
-    }
-
-    func importFile() {
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
-           let url = Bundle.main.url(forResource: "doc", withExtension: "xopp") {
-            importXopp(url)
-            return
-        }
-        guard let controller = topController() else { return }
-        importer.presentNotebooks(from: controller)
-    }
-
-    func importExternal(_ url: URL) {
-        guard url.isFileURL else { return }
-        if url.pathExtension.lowercased() == "pdf" {
-            importPDF(url, displayName: url.lastPathComponent)
-        } else {
-            importXopp(url)
-        }
-    }
-
-    func open(_ id: String) {
-        session?.saveAndWait()
+    @MainActor
+    private func openNotebook(_ id: String) async {
+        guard await requireSave(.open(id)) else { return }
         route = .editor(fromLibrary: true)
         openExisting(id, fromLibrary: true)
     }
 
-    func closeEditor() {
-        openingText = "Saving…"
-        session?.saveAndWait()
+    @MainActor
+    private func leaveEditor() async {
+        guard await requireSave(.close) else { return }
+        session?.scheduleCover(force: true)
         session = nil
         restoredPDF = nil
         restoredBanner = nil
         route = .library
         openingText = nil
         notebooks = LocalStore.list()
-    }
-
-    func saveForBackground() {
-        guard let session else { return }
-        let application = UIApplication.shared
-        var task: UIBackgroundTaskIdentifier = .invalid
-        task = application.beginBackgroundTask(withName: "Save notebook") {
-            if task != .invalid {
-                application.endBackgroundTask(task)
-                task = .invalid
-            }
-        }
-        session.saveForBackground {
-            if task != .invalid {
-                application.endBackgroundTask(task)
-                task = .invalid
-            }
-        }
-    }
-
-    func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
-        let type = UTType.fileURL.identifier
-        var accepted = false
-        for provider in providers where provider.hasItemConformingToTypeIdentifier(type) {
-            accepted = true
-            provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
-                let url: URL?
-                if let item = item as? URL {
-                    url = item
-                } else if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else {
-                    url = nil
-                }
-                guard let url else { return }
-                DispatchQueue.main.async { [weak self] in
-                    self?.importExternal(url)
-                }
-            }
-        }
-        return accepted
     }
 
     private func openExisting(_ id: String, fromLibrary: Bool) {
@@ -229,7 +379,9 @@ final class AppModel {
                         missingPdf: missing,
                         saved: true
                     )
-                    self.present(session, fromLibrary: fromLibrary, pdf: handle, banner: banner)
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: fromLibrary, pdf: handle, banner: banner)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -243,17 +395,19 @@ final class AppModel {
         }
     }
 
-    private func importXopp(_ url: URL) {
-        session?.saveAndWait()
+    @MainActor
+    private func importXopp(_ url: URL) async {
+        guard await requireSave(.importFile) else { return }
         let token = beginOpening("Opening…")
         let scoped = url.startAccessingSecurityScopedResource()
+        let id = LocalLayout.newNotebookId()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
+                try LocalStore.prepareToRead(url)
                 let data = try Data(contentsOf: url)
                 let document = try read(data: data)
                 _ = document.saver.xml(document)
-                let id = UUID().uuidString
                 let title = titleFromFilename(url.lastPathComponent)
                 let reference = Self.pdfReference(document)
                 var missing = reference?.name
@@ -262,6 +416,8 @@ final class AppModel {
                    let beside = PdfLookup.fileURL(beside: url, filename: reference.filename, domain: reference.domain) {
                     sidecar = beside
                     missing = nil
+                    let extra = (try? beside.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                    try LocalStore.prepareToRead(url, extraBytes: extra)
                 }
                 let now = LocalLayout.timestamp()
                 let meta = LocalNotebookMeta(
@@ -290,6 +446,7 @@ final class AppModel {
                         handle = nil
                     }
                 }
+                LocalStore.deleteImportedCopy(url)
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     let session = DocumentSession(
@@ -301,9 +458,12 @@ final class AppModel {
                         saved: true
                     )
                     LocalStore.rememberOpen(id)
-                    self.present(session, fromLibrary: true, pdf: handle, banner: banner)
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true, pdf: handle, banner: banner)
+                    }
                 }
             } catch {
+                LocalStore.removeNotebook(id)
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     self.openingText = nil
@@ -313,19 +473,25 @@ final class AppModel {
         }
     }
 
-    private func importPDF(_ url: URL, displayName: String) {
-        session?.saveAndWait()
+    @MainActor
+    private func importPDF(_ url: URL, displayName: String) async {
+        guard await requireSave(.newPDF) else { return }
         let token = beginOpening("Opening the PDF…")
         let scoped = url.startAccessingSecurityScopedResource()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
+                try LocalStore.prepareToRead(
+                    url,
+                    tooLarge: "That PDF is too large to open on this iPad."
+                )
                 let opened = try LocalStore.createFromPDF(source: url, displayName: displayName) { index, count in
                     DispatchQueue.main.async {
                         guard let self, self.openToken == token else { return }
                         self.openingText = "Preparing page \(index) of \(count)…"
                     }
                 }
+                LocalStore.deleteImportedCopy(url)
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     let session = DocumentSession(
@@ -335,7 +501,9 @@ final class AppModel {
                         title: opened.title,
                         saved: true
                     )
-                    self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -347,12 +515,22 @@ final class AppModel {
         }
     }
 
+    @MainActor
     private func present(
         _ session: DocumentSession,
         fromLibrary: Bool,
         pdf: PdfDocumentHandle? = nil,
         banner: String? = nil
-    ) {
+    ) async {
+        if let old = self.session, old !== session {
+            let ok = await old.saveAndWait()
+            guard ok else {
+                openingText = nil
+                showSaveFailed(.close)
+                return
+            }
+            old.scheduleCover(force: true)
+        }
         restoredPDF = pdf
         restoredBanner = banner
         self.session = session
@@ -361,9 +539,34 @@ final class AppModel {
            meta.pageCount != session.document.pages.count || meta.missingPdf != session.missingPdf {
             session.refreshListing()
         }
+        if LocalStore.thumbnailURL(id: session.notebookId) == nil {
+            session.scheduleCover(force: true)
+        }
         route = .editor(fromLibrary: fromLibrary)
         openingText = nil
         notebooks = LocalStore.list()
+    }
+
+    @MainActor
+    private func requireSave(_ retry: PendingLeave) async -> Bool {
+        guard let session else { return true }
+        openingText = "Saving…"
+        let ok = await session.saveAndWait()
+        if !ok {
+            openingText = nil
+            showSaveFailed(retry)
+            return false
+        }
+        openingText = nil
+        return true
+    }
+
+    private func showSaveFailed(_ retry: PendingLeave) {
+        pendingLeave = retry
+        alertKind = .saveFailed
+        alertTitle = "Couldn’t save this notebook"
+        let detail = session?.lastError ?? "The notebook could not be saved."
+        alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
     private func beginOpening(_ text: String) -> Int {
@@ -373,17 +576,80 @@ final class AppModel {
     }
 
     private func fail(_ error: Error, title: String) {
+        alertKind = .message
         alertTitle = title
         if let format = error as? XoppFormatError {
             alertMessage = format.message
         } else if let pdf = error as? PdfOpenError, pdf == .locked {
             alertMessage = "This PDF is password protected."
-        } else if let local = error as? LocalStoreError, local == .locked {
-            alertMessage = "This PDF is password protected."
+        } else if let local = error as? LocalStoreError {
+            switch local {
+            case .locked:
+                alertMessage = "This PDF is password protected."
+            case .refused(let message):
+                alertMessage = message
+            default:
+                alertMessage = title.contains("PDF") ? "That PDF could not be opened." : "That file could not be opened."
+            }
         } else if title.contains("PDF") {
             alertMessage = "That PDF could not be opened."
         } else {
             alertMessage = "That file could not be opened."
+        }
+    }
+
+    private func loadDroppedFileURL(_ provider: NSItemProvider) {
+        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
+            let url: URL?
+            if let item = item as? URL {
+                url = item
+            } else if let data = item as? Data {
+                url = URL(dataRepresentation: data, relativeTo: nil)
+            } else {
+                url = nil
+            }
+            guard let url else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            let coordinator = NSFileCoordinator()
+            var coordinationError: NSError?
+            coordinator.coordinate(readingItemAt: url, options: [.withoutChanges], error: &coordinationError) { readURL in
+                let dest = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(LocalLayout.newNotebookId() + "-" + readURL.lastPathComponent)
+                do {
+                    if FileManager.default.fileExists(atPath: dest.path) {
+                        try FileManager.default.removeItem(at: dest)
+                    }
+                    try FileManager.default.copyItem(at: readURL, to: dest)
+                    DispatchQueue.main.async {
+                        if scoped { url.stopAccessingSecurityScopedResource() }
+                        self?.importExternal(dest)
+                    }
+                } catch {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                }
+            }
+            if coordinationError != nil, scoped {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+    }
+
+    private func loadDroppedRepresentation(_ provider: NSItemProvider, type: String) {
+        provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, _ in
+            guard let url else { return }
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent(LocalLayout.newNotebookId() + "-" + url.lastPathComponent)
+            do {
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: url, to: dest)
+            } catch {
+                return
+            }
+            DispatchQueue.main.async {
+                self?.importExternal(dest)
+            }
         }
     }
 

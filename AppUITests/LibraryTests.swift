@@ -43,6 +43,72 @@ final class LibraryTests: XCTestCase {
         }, debug.label)
     }
 
+    func testShareUsesTheNotebookTitle() {
+        let app = launchLibrary()
+        app.buttons["new-blank"].tap()
+        let debug = debugLabel(app)
+        app.buttons["share-xopp"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["shareName"] as? String == "Untitled.xopp"
+        }, debug.label)
+    }
+
+    func testSaveFailureKeepsTheNotebookAndOffersRetry() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1", "-xwFailSaves", "1",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        app.buttons["new-blank"].tap()
+        let debug = debugLabel(app)
+        XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
+        app.buttons["debug-draw"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            strokes(report) == [1] && (report["saveError"] as? String)?.isEmpty == false
+        }, debug.label)
+        XCTAssertTrue(app.staticTexts["save-failed"].waitForExistence(timeout: 5))
+
+        app.buttons["back-to-library"].tap()
+        let alert = app.alerts["Couldn’t save this notebook"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["page-indicator"].exists)
+        alert.buttons["Try again"].tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["page-indicator"].exists)
+        alert.buttons["Discard changes"].tap()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 15))
+    }
+
+    func testInEditorNewFromPdfKeepsTheStrokeAndShowsThePdf() {
+        let app = launchLibrary()
+        app.buttons["new-blank"].tap()
+        let debug = debugLabel(app)
+        XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
+        app.buttons["debug-draw"].tap()
+        XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] }, debug.label)
+        let oldId = json(debug.label)["notebookId"] as? String ?? ""
+        XCTAssertFalse(oldId.isEmpty, debug.label)
+
+        app.buttons["new-from-pdf"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 25) { report in
+            let id = report["notebookId"] as? String ?? ""
+            return id != oldId
+                && number(report, "pageCount") == 3
+                && report["pdfAttached"] as? Bool == true
+                && report["pageNotWhite"] as? Bool == true
+        }, debug.label)
+
+        app.buttons["back-to-library"].tap()
+        let card = app.buttons["notebook-\(oldId)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.tap()
+        let reopened = debugLabel(app)
+        XCTAssertTrue(waitUntil(reopened, timeout: 20) { report in
+            strokes(report) == [1] && (report["notebookId"] as? String) == oldId
+        }, reopened.label)
+    }
+
     func testAutosaveSurvivesTerminate() {
         let app = XCUIApplication()
         app.launchArguments = [

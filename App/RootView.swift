@@ -43,18 +43,27 @@ struct RootView: View {
             }
         }
         .alert(model.alertTitle, isPresented: alertIsPresented) {
-            Button("OK", role: .cancel) {}
+            if model.alertKind == .saveFailed {
+                Button("Try again") { model.retryFailedSave() }
+                    .accessibilityIdentifier("save-try-again")
+                Button("Share a copy") { model.shareRecoveryCopy() }
+                    .accessibilityIdentifier("save-share-copy")
+                Button("Discard changes", role: .destructive) { model.discardFailedEdits() }
+                    .accessibilityIdentifier("save-discard")
+            } else {
+                Button("OK", role: .cancel) {}
+            }
         } message: {
             Text(model.alertMessage ?? "")
         }
         .onOpenURL { url in
             model.importExternal(url)
         }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+        .onDrop(of: [.fileURL, .pdf], isTargeted: nil) { providers in
             model.receiveDrop(providers)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
+            if phase == .inactive || phase == .background {
                 model.saveForBackground()
             }
         }

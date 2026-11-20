@@ -12,7 +12,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1e Pen feel and latency numbers | done | `scripts/test.sh`: 222 tests, 0 failures after the review fixes. Full UI suite passed on iPad Pro 11-inch (M5), including the glide, strong-tail, and estimated-force replays. |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
-| M2c Document session and local library | done | `scripts/test.sh`: 222 tests, 0 failures. Local autosave is 2 s after the last edit. A 20-page snapshot on the main thread was 0.379 ms. `LibraryTests` passed on the new cadence. |
+| M2c Document session and local library | done | `scripts/test.sh`: 229 tests, 0 failures after the review fixes. App build succeeded. UI suite not run: the data volume had 1 GB free. |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
@@ -300,6 +300,19 @@ Deviations:
 - The smoke test now taps New blank, then checks the page indicator, because a normal launch shows the library.
 
 iPad check: AirDrop a `.xopp` from the Mac and open it in Xournal; edit; share it back; open that file in desktop Xournal++ and confirm the new strokes; kill the app mid-edit and reopen. Nothing should be missing except edits newer than the last local autosave (2 s after the last stroke, or sooner if the app was backgrounded or the notebook was closed).
+
+### M2c review fixes
+
+`scripts/test.sh`: 229 tests, 0 failures (222 before, 7 new in `LocalLayoutTests`). `scripts/build-app.sh` succeeded. The UI suite was not run: `df -g /System/Volumes/Data` showed 1 GB free, under the 3 GB line, so the simulator was not booted.
+
+- A failed save sets `lastError`, maps a full disk to "This iPad is out of storage.", and shows "Not saved – storage is full". Leaving, opening, or creating a notebook waits with `async`/`await` (no nested run loop). If that wait fails or times out, the open notebook stays and the alert offers Try again, Share a copy, and Discard changes. `-xwFailSaves` makes the write fail with `ENOSPC`.
+- UI tests use `Application Support/UITest/Notebooks`. `-xwResetLibrary` deletes that folder only, and only in a debug build. The real `Notebooks` folder is not a reset target (`testResetDoesNotTouchTheRealNotebooksRoot`). `-xwUITest` does not migrate `Xournal/current/`.
+- In-editor New from PDF goes through `AppModel`, which saves the open notebook first and passes the PDF handle into the new canvas before the pages load.
+- `list()` keeps a folder that has `doc.xopp` when `meta.json` is missing or unreadable, and writes a rebuilt meta. Legacy migration writes meta before moving `doc.xopp` and can be run again.
+- Share copies into `tmp/Share` under a sanitised title, never the live `doc.xopp`. A PDF-backed notebook shares that PDF under the name the file refers to. Export PDF is unchanged. The copy is removed when the sheet finishes and at launch.
+- Covers render off the save queue, at most once a minute unless the editor is closing, at 240 pt times the screen scale. A new notebook with no `thumb.png` gets one when it opens.
+- Import refuses a file over 250 MB, and a file that does not fit in the free space, with a message. A failed import removes the half-written notebook. An Inbox or tmp source is deleted after a successful import. Drops are read with `NSFileCoordinator`, and `.xopp` / PDF representations are copied inside the handler.
+- New ids are lower-case UUIDs. An existing upper-case UUID folder is renamed, including on a case-insensitive volume. Notebooks live in `Notebooks/local/<id>/` until an account is signed in; `useAccount` switches the subtree. `meta.json` is schema 1, and every field after `id` decodes if present. `onLanded` is called with the bytes that were written. The save queue lives on `LocalDirectory`.
 
 ## M2d — Draw text, images, formulas, paper
 

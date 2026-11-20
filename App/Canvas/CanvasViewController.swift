@@ -2,6 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 import XoppCore
 import XoppRender
+import XoppSync
 
 /// The editor canvas. Builds page snapshots on the main thread and hands only those to the raster queue.
 final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
@@ -77,6 +78,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var bannerText: String?
     private var pickingForExisting = false
     private var autosaveSession: DocumentSession?
+    private var lastShareName = ""
+    private var sampledPdfURL: URL?
+    private var sampledPdfColor = false
 
     init(session: DocumentSession? = nil) {
         self.session = session
@@ -95,6 +99,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         scrollView.frame = view.bounds
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
+        if session != nil, let handle = AppModel.shared.takePDF() {
+            rasterizer.pdfDocument = handle
+        }
         scrollView.load(document)
         rasterizer.onBecameIdle = { [weak self] in
             self?.publishDebug()
@@ -127,9 +134,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         configureChrome()
         if session != nil {
             missingPdfName = session?.missingPdf
-            if let handle = AppModel.shared.takePDF() {
-                rasterizer.pdfDocument = handle
-            }
             if let banner = AppModel.shared.takeBanner() {
                 bannerText = banner
             }
@@ -674,6 +678,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "pageCount": document.pages.count,
             "dirty": session?.dirty ?? false,
             "fileMatchesModel": session?.fileMatchesModel ?? false,
+            "saveError": session?.lastError ?? "",
+            "shareName": lastShareName,
+            "pageNotWhite": pageHasColor(),
+            "pdfAttached": rasterizer.pdfDocument != nil,
             "generation": document.generation,
             "savedGeneration": session?.savedGeneration ?? -1,
             "notebookId": session?.notebookId ?? "",
@@ -846,6 +854,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         guard let session, autosaveSession !== session else { return }
         autosaveSession = session
         session.onChange = { [weak self] in
+            self?.updateSaveBanner()
             self?.publishDebug()
         }
         session.startAutosave { [weak self] in
@@ -855,10 +864,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     /// The legacy canvas (UI tests that open straight onto a page) saves into the library
     /// the first time something asks for a file.
-    private func ensureSession() {
+    private func ensureSession() async {
         if session != nil { return }
         let created = DocumentSession(
-            notebookId: UUID().uuidString,
+            notebookId: LocalLayout.newNotebookId(),
             document: document,
             history: coordinator?.history ?? History(),
             title: "Notebook",
@@ -869,10 +878,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         AppModel.shared.adopt(created)
         LocalStore.rememberOpen(created.notebookId)
         startAutosaveIfNeeded()
-        created.saveAndWait()
+        _ = await created.saveAndWait()
     }
 
     @objc private func newFromPdf() {
+        if session != nil, case .editor = AppModel.shared.route {
+            AppModel.shared.newFromPDF()
+            return
+        }
         if debug.uiTest, let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
             openCopiedPDF(from: url, displayName: url.lastPathComponent)
             return
@@ -933,22 +946,33 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func installOpenedPDF(_ opened: LocalStore.OpenedPDF) {
-        let created = DocumentSession(
-            notebookId: opened.id,
-            document: opened.document,
-            history: coordinator?.history ?? History(),
-            title: opened.title,
-            saved: true
-        )
-        session = created
-        AppModel.shared.adopt(created)
-        install(opened.document, pdf: opened.handle, missing: nil, banner: nil)
-        startAutosaveIfNeeded()
+        Task { @MainActor in
+            if let session {
+                _ = await session.saveAndWait()
+            }
+            let created = DocumentSession(
+                notebookId: opened.id,
+                document: opened.document,
+                history: self.coordinator?.history ?? History(),
+                title: opened.title,
+                saved: true
+            )
+            self.session = created
+            AppModel.shared.adopt(created)
+            self.install(opened.document, pdf: opened.handle, missing: nil, banner: nil)
+            self.startAutosaveIfNeeded()
+        }
     }
 
     private func attachPDF(_ url: URL) {
         showOpening("Opening the PDF…")
-        ensureSession()
+        Task { @MainActor in
+            await self.ensureSession()
+            self.attachPDFNow(url)
+        }
+    }
+
+    private func attachPDFNow(_ url: URL) {
         guard let id = session?.notebookId else {
             hideOpening()
             return
@@ -1040,7 +1064,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             info.jobName = "Notebook"
             controller.printInfo = info
             controller.printingItem = data
-            controller.present(animated: true)
+            controller.present(animated: true) { _, _, _ in
+                UIPrintInteractionController.shared.printingItem = nil
+            }
         }
     }
 
@@ -1087,22 +1113,171 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         )
         guard (try? insertStroke(document, pageIndex: pageIndex, stroke: stroke)) != nil else { return }
         cachedStrokeCounts = nil
-        ensureSession()
-        session?.noteEdit()
-        session?.saveAndWait()
-        publishDebug()
-        sync(.settled)
+        Task { @MainActor in
+            await self.ensureSession()
+            self.session?.noteEdit()
+            _ = await self.session?.saveAndWait()
+            self.publishDebug()
+            self.sync(.settled)
+        }
     }
 
     @objc private func shareNotebook() {
-        ensureSession()
-        session?.noteEdit()
-        session?.saveAndWait()
-        session?.verifyRoundTrip { [weak self] _ in
-            guard let self, let id = self.session?.notebookId, let url = LocalStore.documentURL(id: id) else { return }
-            self.publishDebug()
-            ShareController.present(url: url, from: self, source: self.shareButton)
+        Task { @MainActor in
+            await self.shareNotebookNow()
         }
+    }
+
+    private func shareNotebookNow() async {
+        await ensureSession()
+        guard let session else { return }
+        let saved = await session.saveAndWait()
+        guard saved, session.lastError == nil else {
+            AppModel.shared.noteSaveFailed()
+            publishDebug()
+            return
+        }
+        guard let source = LocalStore.documentURL(id: session.notebookId) else { return }
+        let title = session.title
+        let pdf = LocalStore.pdfURL(id: session.notebookId)
+        let pdfName = pdfShareName(document)
+        let verify = debug.uiTest
+        showOpening("Saving…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                let urls = try ShareStaging.stage(
+                    title: title,
+                    document: source,
+                    pdfSource: pdf,
+                    pdfFileName: pdfName,
+                    in: folder
+                )
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.hideOpening()
+                    self.lastShareName = urls.first?.lastPathComponent ?? ""
+                    let present = {
+                        self.publishDebug()
+                        ShareController.present(urls: urls, from: self, source: self.shareButton, folder: folder)
+                    }
+                    if verify {
+                        session.verifyRoundTrip { _ in present() }
+                    } else {
+                        present()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.hideOpening()
+                }
+            }
+        }
+    }
+
+    private func pdfShareName(_ document: XoppDocument) -> String? {
+        for page in document.pages {
+            if case .pdf(_, let filename, _) = page.background {
+                return filename
+            }
+        }
+        return nil
+    }
+
+    private func updateSaveBanner() {
+        if session?.lastError != nil {
+            missingLabel.text = "Not saved – storage is full"
+            missingLabel.accessibilityIdentifier = "save-failed"
+            missingLabel.isHidden = false
+            return
+        }
+        missingLabel.accessibilityIdentifier = "missing-pdf"
+        updateMissingBanner()
+    }
+
+    private func pageHasColor() -> Bool {
+        for pageView in scrollView.pageViews {
+            for record in pageView.tiles.records.values {
+                if let image = record.image, imageHasColor(image) {
+                    return true
+                }
+            }
+        }
+        return attachedPdfHasColor()
+    }
+
+    /// The PDF the canvas is actually holding, drawn once at page size. A missing handle stays false.
+    private func attachedPdfHasColor() -> Bool {
+        guard let url = rasterizer.pdfDocument?.url else { return false }
+        if url == sampledPdfURL { return sampledPdfColor }
+        guard let document = CGPDFDocument(url as CFURL),
+              let page = document.page(at: 1) else { return false }
+        let box = page.getBoxRect(.cropBox)
+        let width = max(1, Int(ceil(box.width)))
+        let height = max(1, Int(ceil(box.height)))
+        guard width <= 800, height <= 800,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            sampledPdfURL = url
+            sampledPdfColor = false
+            return false
+        }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.drawPDFPage(page)
+        guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        let step = 2
+        var colored = false
+        var y = 0
+        while y < height && !colored {
+            var x = 0
+            while x < width {
+                let index = (y * width + x) * 4
+                if bytes[index] < 250 || bytes[index + 1] < 250 || bytes[index + 2] < 250 {
+                    colored = true
+                    break
+                }
+                x += step
+            }
+            y += step
+        }
+        sampledPdfURL = url
+        sampledPdfColor = colored
+        return colored
+    }
+
+    private func imageHasColor(_ image: CGImage) -> Bool {
+        guard let data = image.dataProvider?.data else { return false }
+        let length = CFDataGetLength(data)
+        guard let bytes = CFDataGetBytePtr(data), length > 8 else { return false }
+        let width = image.width
+        let height = image.height
+        let rowBytes = image.bytesPerRow
+        guard width > 1, height > 1, rowBytes >= width * 4 else { return false }
+        let step = 4
+        var y = 0
+        while y < height {
+            var x = 0
+            while x < width {
+                let index = y * rowBytes + x * 4
+                if index + 2 < length {
+                    if bytes[index] < 250 || bytes[index + 1] < 250 || bytes[index + 2] < 250 {
+                        return true
+                    }
+                }
+                x += step
+            }
+            y += step
+        }
+        return false
     }
 
     func markFrameDirty() {

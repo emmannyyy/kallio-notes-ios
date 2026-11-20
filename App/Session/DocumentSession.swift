@@ -5,7 +5,7 @@ import XoppRender
 import XoppSync
 
 /// One open notebook: the model, its history, and whether the file on disk matches it.
-/// Serialising runs on the main thread. Gzip and the file write run on `queue`.
+/// Serialising runs on the main thread. Gzip and the file write run on the store's writer queue.
 final class DocumentSession {
     let notebookId: String
     var document: XoppDocument
@@ -20,15 +20,23 @@ final class DocumentSession {
     private(set) var isSaving = false
     private(set) var lastError: String?
     var onChange: (() -> Void)?
+    /// Fired on the main thread after the atomic replace, with the bytes that were written.
+    var onLanded: ((Data, Int) -> Void)?
 
     private let sequencer = SaveSequencer()
     private var scheduler: AutosaveScheduler?
-    private let queue = DispatchQueue(label: "xournal.local-save")
     private var running = false
     private var pending = false
     private var newestReserved = 0
     private var waiters: [() -> Void] = []
     private let store = LocalStore.directory
+    private var failureCount = 0
+    private var retryWork: DispatchWorkItem?
+    private let coverQueue = DispatchQueue(label: "xournal.cover", qos: .utility)
+    private let coverCache = ImageCache()
+    private var coveredRevision: Int?
+    private var lastCoverAt: Date?
+    private var coverPending = false
 
     init(
         notebookId: String,
@@ -62,6 +70,15 @@ final class DocumentSession {
     func markUnreadable() {
         loadFailed = true
         scheduler?.cancel()
+        retryWork?.cancel()
+    }
+
+    /// Drop unsaved edits. A retry must not write them after the user discards.
+    func stopWriting() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        loadFailed = true
+        scheduler?.cancel()
+        retryWork?.cancel()
     }
 
     func startAutosave(busy: @escaping () -> Bool) {
@@ -85,7 +102,7 @@ final class DocumentSession {
 
     func saveForBackground(end: @escaping () -> Void) {
         scheduler?.flush()
-        guard dirty || running || pending else {
+        guard document.generation != savedGeneration || running || pending else {
             end()
             return
         }
@@ -94,17 +111,22 @@ final class DocumentSession {
         }
     }
 
-    /// Snapshot, gzip, and write, then return. The main run loop keeps spinning so the
-    /// background queue can hop back without deadlocking.
-    func saveAndWait() {
+    /// Waits until the newest snapshot is on disk, the save fails, or 30 s passes.
+    /// Does not spin the main run loop, so a second tap cannot re-enter the caller.
+    func saveAndWait() async -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
-        lastError = nil
-        save()
-        spinUntilIdle()
-        if dirty && !loadFailed {
-            lastError = nil
-            save()
-            spinUntilIdle()
+        return await withCheckedContinuation { continuation in
+            let gate = ResumeGate()
+            let finish: (Bool) -> Void = { ok in
+                guard gate.claim() else { return }
+                continuation.resume(returning: ok)
+            }
+            save {
+                finish(self.loadFailed || self.document.generation == self.savedGeneration)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                finish(false)
+            }
         }
     }
 
@@ -118,6 +140,39 @@ final class DocumentSession {
             hasBackground: store.hasBackground(id: notebookId),
             missingPdf: missingPdf
         )
+    }
+
+    /// Page 1 as a cover. Off the save path: at most once a minute, and again when leaving.
+    func scheduleCover(force: Bool) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard let page = document.pages.first else { return }
+        if page.revision == coveredRevision { return }
+        if coverPending && !force { return }
+        if !force, let lastCoverAt, Date().timeIntervalSince(lastCoverAt) < 60 { return }
+        let snapshot = PageSnapshot(page: page)
+        let revision = page.revision
+        let width = Self.coverPixelWidth()
+        let id = notebookId
+        let writing = store
+        let cache = coverCache
+        coverPending = true
+        coverQueue.async { [weak self] in
+            let png = Thumbnailer.png(
+                snapshot: snapshot,
+                width: width,
+                cache: cache,
+                assets: PdfAssetBag()
+            )
+            if let png {
+                try? writing.writeThumbnail(id: id, data: png)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.coveredRevision = revision
+                self.lastCoverAt = Date()
+                self.coverPending = false
+            }
+        }
     }
 
     func save(completion: (() -> Void)? = nil) {
@@ -143,28 +198,26 @@ final class DocumentSession {
         let title = self.title
         let missing = missingPdf
         let id = notebookId
-        let snapshot = document.pages.first.map { PageSnapshot(page: $0) }
         running = true
         isSaving = true
-        queue.async { [weak self] in
-            guard let self else { return }
+        let writing = store
+        writing.writer.async {
             do {
                 let data = try encodeXopp(xml)
-                DispatchQueue.main.async {
-                    self.finishGzip(
+                DispatchQueue.main.async { [weak self] in
+                    self?.finishGzip(
                         data: data,
                         ticket: ticket,
                         generation: generation,
                         pageCount: pageCount,
                         title: title,
                         missing: missing,
-                        id: id,
-                        snapshot: snapshot
+                        id: id
                     )
                 }
             } catch {
-                DispatchQueue.main.async {
-                    self.fail(error)
+                DispatchQueue.main.async { [weak self] in
+                    self?.fail(error)
                 }
             }
         }
@@ -174,7 +227,7 @@ final class DocumentSession {
     func verifyRoundTrip(completion: @escaping (Bool) -> Void) {
         let live = modelSignature(document)
         let id = notebookId
-        queue.async { [store] in
+        store.writer.async { [store] in
             let match: Bool
             if let data = try? store.readDocument(id: id),
                let opened = try? read(data: data) {
@@ -197,8 +250,7 @@ final class DocumentSession {
         pageCount: Int,
         title: String,
         missing: String?,
-        id: String,
-        snapshot: PageSnapshot?
+        id: String
     ) {
         guard SaveCommit.mayWrite(
             sequence: ticket.sequence,
@@ -206,53 +258,43 @@ final class DocumentSession {
             newest: newestReserved,
             bytes: data
         ) else {
+            if data.isEmpty {
+                fail(SaveFailure(message: "The save was empty."))
+                return
+            }
             running = false
-            if data.isEmpty { lastError = "The save was empty." }
             kickNext()
             return
         }
         let writing = store
-        queue.async {
+        writing.writer.async { [weak self] in
             do {
+                if ProcessInfo.processInfo.arguments.contains("-xwFailSaves") {
+                    throw POSIXError(.ENOSPC)
+                }
                 try writing.writeDocument(id: id, data: data)
-                let hasBackground = writing.hasBackground(id: id)
-                try writing.updateListing(
+                try? writing.updateListing(
                     id: id,
                     title: title,
                     pageCount: pageCount,
                     updatedAt: LocalLayout.timestamp(),
-                    hasBackground: hasBackground,
+                    hasBackground: writing.hasBackground(id: id),
                     missingPdf: missing
                 )
-                if let snapshot,
-                   let png = Thumbnailer.png(
-                    snapshot: snapshot,
-                    width: 160,
-                    cache: ImageCache(),
-                    assets: PdfAssetBag()
-                ) {
-                    try? writing.writeThumbnail(id: id, data: png)
-                }
-                DispatchQueue.main.async { [weak self] in
-                    self?.didWrite(ticket: ticket, generation: generation)
+                DispatchQueue.main.async {
+                    self?.didWrite(data: data, ticket: ticket, generation: generation)
                 }
             } catch {
-                DispatchQueue.main.async { [weak self] in
+                DispatchQueue.main.async {
                     self?.fail(error)
                 }
             }
         }
     }
 
-    private func spinUntilIdle() {
-        let deadline = Date().addingTimeInterval(30)
-        while (running || pending) && Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
-        }
-    }
-
-    private func didWrite(ticket: SaveTicket, generation: Int) {
-        let landed = sequencer.land(ticket)
+    private func didWrite(data: Data, ticket: SaveTicket, generation: Int) {
+        let filed = SaveHandoff.filed(ticket, bytes: data)
+        let landed = sequencer.land(filed)
         if landed, SaveCommit.clearsDirty(writtenGeneration: generation, currentGeneration: document.generation) {
             savedGeneration = generation
             dirty = false
@@ -260,22 +302,33 @@ final class DocumentSession {
             dirty = document.generation != savedGeneration
         }
         lastError = nil
+        failureCount = 0
+        retryWork?.cancel()
         running = false
+        onLanded?(filed.bytes, generation)
         onChange?()
+        scheduleCover(force: false)
         kickNext()
     }
 
     private func fail(_ error: Error) {
         running = false
         dirty = document.generation != savedGeneration
-        lastError = (error as? LocalizedError)?.errorDescription ?? "The notebook could not be saved."
+        lastError = Self.message(for: error)
         onChange?()
-        // Keep the document dirty. The next edit or the autosave timer tries again.
-        // Do not immediately loop: a disk error would spin.
         pending = false
         isSaving = false
         flushWaiters()
-        scheduler?.poke()
+        guard !loadFailed else { return }
+        failureCount += 1
+        let seconds = backoffDelay(attempt: failureCount - 1) / 1000
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.lastError != nil, !self.loadFailed else { return }
+            self.scheduler?.poke()
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     private func kickNext() {
@@ -296,6 +349,26 @@ final class DocumentSession {
         waiting.forEach { $0() }
     }
 
+    static func message(for error: Error) -> String {
+        if let save = error as? SaveFailure { return save.message }
+        if let posix = error as? POSIXError, posix.code == .ENOSPC {
+            return "This iPad is out of storage."
+        }
+        let ns = error as NSError
+        if ns.domain == NSPOSIXErrorDomain && ns.code == Int(POSIXErrorCode.ENOSPC.rawValue) {
+            return "This iPad is out of storage."
+        }
+        if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError {
+            return "This iPad is out of storage."
+        }
+        return (error as? LocalizedError)?.errorDescription ?? "The notebook could not be saved."
+    }
+
+    static func coverPixelWidth() -> Int {
+        let scale = UIScreen.main.scale
+        return max(1, Int((240.0 * scale).rounded()))
+    }
+
     static func autosaveMilliseconds() -> (idle: Double, max: Double) {
         let args = ProcessInfo.processInfo.arguments
         if let index = args.firstIndex(of: "-xwAutosaveMs"),
@@ -306,5 +379,19 @@ final class DocumentSession {
         }
         // Local disk. The 25 s / 2 min pair stays on `AutosaveScheduler` for the cloud upload.
         return (SaveCadence.localIdleMs, SaveCadence.localIdleMs)
+    }
+}
+
+private struct SaveFailure: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+private final class ResumeGate {
+    private var done = false
+    func claim() -> Bool {
+        if done { return false }
+        done = true
+        return true
     }
 }

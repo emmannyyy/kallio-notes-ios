@@ -8,9 +8,169 @@ public enum LocalNotebookName {
     public static let thumbnail = "thumb.png"
     /// Temp file in the notebook directory. `replaceItemAt` renames it over `doc.xopp`.
     public static let writing = "doc.xopp.writing"
+    /// Queued cloud save. Lives in the notebook folder so deleting the folder deletes the queue entry.
+    public static let pending = "pending.json"
+}
+
+/// Unsigned notebooks live here. A signed-in account uses its user id as the folder name.
+public enum LibrarySpace {
+    public static let local = "local"
+}
+
+/// `Application Support/Notebooks` is the real library. UI tests use
+/// `Application Support/UITest/Notebooks` and may reset only that folder.
+public enum LibraryRoots {
+    public static let realFolderName = "Notebooks"
+    public static let uiTestFolderName = "UITest"
+
+    public static func notebooksRoot(applicationSupport: URL, uiTest: Bool) -> URL {
+        if uiTest {
+            return applicationSupport
+                .appendingPathComponent(uiTestFolderName, isDirectory: true)
+                .appendingPathComponent(realFolderName, isDirectory: true)
+        }
+        return applicationSupport.appendingPathComponent(realFolderName, isDirectory: true)
+    }
+
+    /// `-xwResetLibrary` may delete only the UI-test library. The real `Notebooks` folder is never a target.
+    public static func resetTarget(activeRoot: URL, realRoot: URL) -> URL? {
+        let active = activeRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let real = realRoot.standardizedFileURL.resolvingSymlinksInPath()
+        guard active.path != real.path else { return nil }
+        guard active.lastPathComponent == realFolderName,
+              active.deletingLastPathComponent().lastPathComponent == uiTestFolderName else {
+            return nil
+        }
+        return active
+    }
+
+    /// Deletes the active root when it is the UI-test library. Returns false when the call is a no-op.
+    @discardableResult
+    public static func resetIfTestRoot(activeRoot: URL, realRoot: URL) -> Bool {
+        guard let target = resetTarget(activeRoot: activeRoot, realRoot: realRoot) else { return false }
+        if FileManager.default.fileExists(atPath: target.path) {
+            try? FileManager.default.removeItem(at: target)
+        }
+        return true
+    }
+}
+
+public enum ImportGuard {
+    public static let maxCompressedBytes = 250 * 1024 * 1024
+
+    /// Nil when the file may be read. `availableBytes` nil means the volume did not report free space.
+    public static func message(
+        byteCount: Int,
+        availableBytes: Int64?,
+        extraBytes: Int = 0,
+        tooLarge: String = "That notebook is too large to open on this iPad."
+    ) -> String? {
+        if byteCount > maxCompressedBytes {
+            return tooLarge
+        }
+        let needed = Int64(byteCount) + Int64(max(0, extraBytes))
+        if let availableBytes, needed > availableBytes {
+            return "This iPad does not have enough free space to open that file."
+        }
+        return nil
+    }
+}
+
+public enum ImportCleanup {
+    /// "Open in" copies land in Documents/Inbox. Picker copies and our own staging land in tmp.
+    public static func isDisposable(path: String, inbox: String, temporary: String) -> Bool {
+        let file = URL(fileURLWithPath: path).standardizedFileURL.path
+        let inboxPath = Self.prefix(inbox)
+        let tmpPath = Self.prefix(temporary)
+        return file.hasPrefix(inboxPath) || file.hasPrefix(tmpPath)
+    }
+
+    private static func prefix(_ path: String) -> String {
+        let standard = URL(fileURLWithPath: path).standardizedFileURL.path
+        if standard.hasSuffix("/") { return standard }
+        return standard + "/"
+    }
+}
+
+public enum ShareFileName {
+    public static func sanitized(_ title: String) -> String {
+        var out = ""
+        out.reserveCapacity(title.count)
+        for scalar in title.unicodeScalars {
+            if scalar.value < 32 || scalar == "/" || scalar == ":" || scalar == "\\" {
+                out.append("-")
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        let trimmed = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "Notebook" }
+        if trimmed.count <= 80 { return trimmed }
+        return String(trimmed.prefix(80))
+    }
+
+    public static func xopp(_ title: String) -> String {
+        sanitized(title) + ".xopp"
+    }
+
+    /// Basename the notebook's first PDF page refers to, or `background.pdf`.
+    public static func pdf(_ filename: String?) -> String {
+        let raw = filename?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base = raw.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? raw
+        let safe = sanitized(base.isEmpty ? "background.pdf" : base)
+        if safe.lowercased().hasSuffix(".pdf") { return safe }
+        return safe + ".pdf"
+    }
+}
+
+/// A copy of the notebook under `tmp/Share`, never the live store file.
+public enum ShareStaging {
+    public static func folder(tmp: URL) throws -> URL {
+        let folder = tmp
+            .appendingPathComponent("Share", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    public static func stage(
+        title: String,
+        document: URL,
+        pdfSource: URL?,
+        pdfFileName: String?,
+        in folder: URL
+    ) throws -> [URL] {
+        let xopp = folder.appendingPathComponent(ShareFileName.xopp(title))
+        if FileManager.default.fileExists(atPath: xopp.path) {
+            try FileManager.default.removeItem(at: xopp)
+        }
+        try FileManager.default.copyItem(at: document, to: xopp)
+        var urls = [xopp]
+        if let pdfSource, FileManager.default.fileExists(atPath: pdfSource.path) {
+            let dest = folder.appendingPathComponent(ShareFileName.pdf(pdfFileName))
+            if dest.standardizedFileURL != pdfSource.standardizedFileURL {
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    try FileManager.default.removeItem(at: dest)
+                }
+                try FileManager.default.copyItem(at: pdfSource, to: dest)
+            }
+            urls.append(dest)
+        }
+        return urls
+    }
+
+    public static func removeShareTree(tmp: URL) {
+        let folder = tmp.appendingPathComponent("Share", isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
 }
 
 public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
+    public static let currentSchema = 1
+
+    public var schemaVersion: Int
     public var id: String
     public var title: String
     public var pageCount: Int
@@ -18,6 +178,18 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
     public var updatedAt: String
     public var hasBackground: Bool
     public var missingPdf: String?
+    /// User id. Nil means the notebook lives in the Local space.
+    public var owner: String?
+    public var cloudId: String?
+    public var baseVersion: Int?
+    /// True from the first local write after the last upload. Must be on disk: `generation` restarts at launch.
+    public var unsent: Bool?
+    public var folderId: String?
+    public var starred: Bool?
+    public var trashedAt: String?
+    public var lastOpenedAt: String?
+    public var byteSize: Int?
+    public var coverUpdatedAt: String?
 
     public init(
         id: String,
@@ -26,8 +198,20 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         createdAt: String,
         updatedAt: String,
         hasBackground: Bool,
-        missingPdf: String?
+        missingPdf: String?,
+        schemaVersion: Int = LocalNotebookMeta.currentSchema,
+        owner: String? = nil,
+        cloudId: String? = nil,
+        baseVersion: Int? = nil,
+        unsent: Bool? = nil,
+        folderId: String? = nil,
+        starred: Bool? = nil,
+        trashedAt: String? = nil,
+        lastOpenedAt: String? = nil,
+        byteSize: Int? = nil,
+        coverUpdatedAt: String? = nil
     ) {
+        self.schemaVersion = schemaVersion
         self.id = id
         self.title = title
         self.pageCount = pageCount
@@ -35,6 +219,66 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         self.updatedAt = updatedAt
         self.hasBackground = hasBackground
         self.missingPdf = missingPdf
+        self.owner = owner
+        self.cloudId = cloudId
+        self.baseVersion = baseVersion
+        self.unsent = unsent
+        self.folderId = folderId
+        self.starred = starred
+        self.trashedAt = trashedAt
+        self.lastOpenedAt = lastOpenedAt
+        self.byteSize = byteSize
+        self.coverUpdatedAt = coverUpdatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, title, pageCount, createdAt, updatedAt, hasBackground, missingPdf
+        case owner, cloudId, baseVersion, unsent, folderId, starred, trashedAt, lastOpenedAt, byteSize, coverUpdatedAt
+    }
+
+    /// Everything after `id` is optional, so a later field never makes an older library disappear.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchema
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Notebook"
+        pageCount = try container.decodeIfPresent(Int.self, forKey: .pageCount) ?? 0
+        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        updatedAt = try container.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        hasBackground = try container.decodeIfPresent(Bool.self, forKey: .hasBackground) ?? false
+        missingPdf = try container.decodeIfPresent(String.self, forKey: .missingPdf)
+        owner = try container.decodeIfPresent(String.self, forKey: .owner)
+        cloudId = try container.decodeIfPresent(String.self, forKey: .cloudId)
+        baseVersion = try container.decodeIfPresent(Int.self, forKey: .baseVersion)
+        unsent = try container.decodeIfPresent(Bool.self, forKey: .unsent)
+        folderId = try container.decodeIfPresent(String.self, forKey: .folderId)
+        starred = try container.decodeIfPresent(Bool.self, forKey: .starred)
+        trashedAt = try container.decodeIfPresent(String.self, forKey: .trashedAt)
+        lastOpenedAt = try container.decodeIfPresent(String.self, forKey: .lastOpenedAt)
+        byteSize = try container.decodeIfPresent(Int.self, forKey: .byteSize)
+        coverUpdatedAt = try container.decodeIfPresent(String.self, forKey: .coverUpdatedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(pageCount, forKey: .pageCount)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(hasBackground, forKey: .hasBackground)
+        try container.encodeIfPresent(missingPdf, forKey: .missingPdf)
+        try container.encodeIfPresent(owner, forKey: .owner)
+        try container.encodeIfPresent(cloudId, forKey: .cloudId)
+        try container.encodeIfPresent(baseVersion, forKey: .baseVersion)
+        try container.encodeIfPresent(unsent, forKey: .unsent)
+        try container.encodeIfPresent(folderId, forKey: .folderId)
+        try container.encodeIfPresent(starred, forKey: .starred)
+        try container.encodeIfPresent(trashedAt, forKey: .trashedAt)
+        try container.encodeIfPresent(lastOpenedAt, forKey: .lastOpenedAt)
+        try container.encodeIfPresent(byteSize, forKey: .byteSize)
+        try container.encodeIfPresent(coverUpdatedAt, forKey: .coverUpdatedAt)
     }
 }
 
@@ -45,7 +289,7 @@ public enum LocalLayoutError: Error, Equatable {
     case exists
 }
 
-/// Path and metadata rules for `Application Support/Notebooks/<id>/`.
+/// Path and metadata rules for `Application Support/Notebooks/<space>/<id>/`.
 /// No file access except `LocalDirectory`, which tests drive with a temp root.
 public enum LocalLayout {
     /// One path component. `.`, `..`, slashes and control characters are refused
@@ -63,6 +307,11 @@ public enum LocalLayout {
         if name.isEmpty || name == "." || name == ".." { return false }
         if name.contains("/") || name.contains("\\") { return false }
         return true
+    }
+
+    /// Lower case, so the same notebook is one folder on a case-sensitive volume and in Postgres.
+    public static func newNotebookId() -> String {
+        UUID().uuidString.lowercased()
     }
 
     public static func notebookDirectory(root: URL, id: String) -> URL? {
@@ -88,6 +337,24 @@ public enum LocalLayout {
 
     public static func timestamp(_ date: Date = Date()) -> String {
         timestampFormatter.string(from: date)
+    }
+
+    /// Whole-second `Z` and Postgres microseconds with `+00:00`.
+    public static func parseTimestamp(_ string: String) -> Date? {
+        if let date = timestampFormatter.date(from: string) { return date }
+        if let date = fractionalFormatter.date(from: string) { return date }
+        if let date = postgresFormatter.date(from: string) { return date }
+        return nil
+    }
+
+    /// True when `lhs` is strictly newer. Unparseable values fall back to the string.
+    public static func isNewer(_ lhs: String, than rhs: String) -> Bool {
+        switch (parseTimestamp(lhs), parseTimestamp(rhs)) {
+        case let (left?, right?):
+            return left > right
+        default:
+            return lhs > rhs
+        }
     }
 
     public static func encodeMeta(_ meta: LocalNotebookMeta) throws -> Data {
@@ -117,29 +384,59 @@ public enum SaveCommit {
     }
 }
 
+/// Puts the written bytes on the ticket. A capture starts empty; uploading that empty value would replace the file.
+public enum SaveHandoff {
+    public static func filed(_ ticket: SaveTicket, bytes: Data) -> SaveTicket {
+        var copy = ticket
+        copy.bytes = bytes
+        return copy
+    }
+}
+
 /// Notebook folders under one root. Reads are plain `Data` loads, never mapped.
+/// Layout: `<root>/<space>/<id>/`. `space` is `local` or an account id.
 public final class LocalDirectory: @unchecked Sendable {
     public let root: URL
+    public var spaceId: String
+    /// One writer for this library. Open sessions and a later download share it.
+    public let writer = DispatchQueue(label: "xournal.local-save")
 
-    public init(root: URL) {
+    public init(root: URL, spaceId: String = LibrarySpace.local) {
         self.root = root
+        self.spaceId = LocalLayout.isSafeId(spaceId) ? spaceId : LibrarySpace.local
+    }
+
+    public func useSpace(_ ownerId: String?) {
+        if let ownerId, LocalLayout.isSafeId(ownerId) {
+            spaceId = ownerId
+        } else {
+            spaceId = LibrarySpace.local
+        }
     }
 
     public func list() throws -> [LocalNotebookMeta] {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: root.path) else { return [] }
-        let urls = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        guard let space = spaceDirectory() else { return [] }
+        guard fm.fileExists(atPath: space.path) else { return [] }
+        let urls = try fm.contentsOfDirectory(at: space, includingPropertiesForKeys: nil)
         var metas: [LocalNotebookMeta] = []
         for url in urls {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { continue }
             let id = url.lastPathComponent
             guard LocalLayout.isSafeId(id) else { continue }
-            guard let meta = try? readMeta(id: id), meta.id == id else { continue }
-            metas.append(meta)
+            let document = url.appendingPathComponent(LocalNotebookName.document)
+            guard fm.fileExists(atPath: document.path) else { continue }
+            if let meta = try? readMeta(id: id), meta.id == id {
+                metas.append(meta)
+                continue
+            }
+            let rebuilt = rebuiltMeta(id: id, document: document)
+            try? writeMeta(rebuilt)
+            metas.append(rebuilt)
         }
         metas.sort { lhs, rhs in
-            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+            if lhs.updatedAt != rhs.updatedAt { return LocalLayout.isNewer(lhs.updatedAt, than: rhs.updatedAt) }
             return lhs.id < rhs.id
         }
         return metas
@@ -163,19 +460,19 @@ public final class LocalDirectory: @unchecked Sendable {
     /// Plain read. `.mappedIfSafe` is refused: a mapped buffer aliases the file,
     /// and a later overwrite would mutate a document that is still open.
     public func readDocument(id: String) throws -> Data {
-        guard let url = LocalLayout.file(LocalNotebookName.document, root: root, id: id) else {
+        guard let url = fileURL(id: id, name: LocalNotebookName.document) else {
             throw LocalLayoutError.badId
         }
         return try Data(contentsOf: url)
     }
 
-    /// Writes `data` to a temp file in the notebook directory, then `replaceItemAt`.
+    /// Writes `data` to a temp file in the notebook directory, fsyncs it, then `replaceItemAt`.
     /// Empty bytes are refused, so a failed gzip cannot replace a good notebook.
     public func writeDocument(id: String, data: Data) throws {
         guard !data.isEmpty else { throw LocalLayoutError.empty }
         guard let directory = notebookDirectory(id),
-              let dest = LocalLayout.file(LocalNotebookName.document, root: root, id: id),
-              let temp = LocalLayout.file(LocalNotebookName.writing, root: root, id: id) else {
+              let dest = fileURL(id: id, name: LocalNotebookName.document),
+              let temp = fileURL(id: id, name: LocalNotebookName.writing) else {
             throw LocalLayoutError.badId
         }
         let fm = FileManager.default
@@ -183,7 +480,19 @@ public final class LocalDirectory: @unchecked Sendable {
         if fm.fileExists(atPath: temp.path) {
             try fm.removeItem(at: temp)
         }
-        try data.write(to: temp)
+        fm.createFile(atPath: temp.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: temp)
+        do {
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            try handle.close()
+        } catch {
+            try? handle.close()
+            if fm.fileExists(atPath: temp.path) {
+                try? fm.removeItem(at: temp)
+            }
+            throw error
+        }
         do {
             if fm.fileExists(atPath: dest.path) {
                 _ = try fm.replaceItemAt(dest, withItemAt: temp)
@@ -199,7 +508,7 @@ public final class LocalDirectory: @unchecked Sendable {
     }
 
     public func readMeta(id: String) throws -> LocalNotebookMeta {
-        guard let url = LocalLayout.file(LocalNotebookName.meta, root: root, id: id) else {
+        guard let url = fileURL(id: id, name: LocalNotebookName.meta) else {
             throw LocalLayoutError.badId
         }
         let data = try Data(contentsOf: url)
@@ -208,7 +517,7 @@ public final class LocalDirectory: @unchecked Sendable {
 
     public func writeMeta(_ meta: LocalNotebookMeta) throws {
         guard let directory = notebookDirectory(meta.id),
-              let url = LocalLayout.file(LocalNotebookName.meta, root: root, id: meta.id) else {
+              let url = fileURL(id: meta.id, name: LocalNotebookName.meta) else {
             throw LocalLayoutError.badId
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -247,39 +556,96 @@ public final class LocalDirectory: @unchecked Sendable {
     }
 
     public func hasBackground(id: String) -> Bool {
-        guard let url = LocalLayout.file(LocalNotebookName.background, root: root, id: id) else { return false }
+        guard let url = fileURL(id: id, name: LocalNotebookName.background) else { return false }
         return FileManager.default.fileExists(atPath: url.path)
     }
 
     public func writeThumbnail(id: String, data: Data) throws {
         guard !data.isEmpty else { throw LocalLayoutError.empty }
-        guard let url = LocalLayout.file(LocalNotebookName.thumbnail, root: root, id: id) else {
+        guard let url = fileURL(id: id, name: LocalNotebookName.thumbnail) else {
             throw LocalLayoutError.badId
         }
         try data.write(to: url, options: .atomic)
     }
 
     public func fileURL(id: String, name: String) -> URL? {
-        LocalLayout.file(name, root: root, id: id)
+        guard let space = spaceDirectory() else { return nil }
+        return LocalLayout.file(name, root: space, id: id)
     }
 
-    /// Moves `Xournal/current` into the library. The old folder is removed after the move.
-    /// A notebook that fails to parse is still moved; opening it reports the error and does not save over it.
+    public func removeNotebook(_ id: String) {
+        guard let folder = notebookDirectory(id) else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Moves notebooks that were stored as `<root>/<id>/` into `<root>/local/<id>/`.
+    public func migrateFlatNotebooks() {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: root.path) else { return }
+        guard let children = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for url in children {
+            let id = url.lastPathComponent
+            guard LocalLayout.isSafeId(id), id != spaceId else { continue }
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let doc = url.appendingPathComponent(LocalNotebookName.document)
+            guard fm.fileExists(atPath: doc.path) else { continue }
+            guard let dest = notebookDirectory(id) else { continue }
+            if fm.fileExists(atPath: dest.path) { continue }
+            if let parent = notebookDirectory(id)?.deletingLastPathComponent() {
+                try? fm.createDirectory(at: parent, withIntermediateDirectories: true)
+            }
+            try? fm.moveItem(at: url, to: dest)
+        }
+    }
+
+    /// Renames `UUID` folders to lower case and rewrites `meta.id` to match.
+    public func migrateIdCase() {
+        let fm = FileManager.default
+        guard let space = spaceDirectory(), fm.fileExists(atPath: space.path) else { return }
+        guard let children = try? fm.contentsOfDirectory(
+            at: space.resolvingSymlinksInPath(),
+            includingPropertiesForKeys: nil
+        ) else { return }
+        for url in children {
+            let name = url.lastPathComponent
+            let lower = name.lowercased()
+            guard name != lower, UUID(uuidString: name) != nil, LocalLayout.isSafeId(lower) else { continue }
+            let dest = url.deletingLastPathComponent().appendingPathComponent(lower, isDirectory: true)
+            let same = url.resolvingSymlinksInPath().path.compare(
+                dest.resolvingSymlinksInPath().path,
+                options: [.caseInsensitive]
+            ) == .orderedSame
+            if fm.fileExists(atPath: dest.path), !same { continue }
+            let temp = url.deletingLastPathComponent().appendingPathComponent(lower + "-renaming", isDirectory: true)
+            if fm.fileExists(atPath: temp.path) { continue }
+            guard (try? fm.moveItem(at: url, to: temp)) != nil else { continue }
+            do {
+                try fm.moveItem(at: temp, to: dest)
+            } catch {
+                try? fm.moveItem(at: temp, to: url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true))
+                continue
+            }
+            if var meta = try? readMeta(id: lower) {
+                meta.id = lower
+                try? writeMeta(meta)
+            }
+        }
+    }
+
+    /// Moves `Xournal/current` into the library. Meta is written before `doc.xopp` moves,
+    /// so a crash in between is finished on the next launch.
     @discardableResult
     public func migrateLegacy(at legacy: URL, now: String, id: String) throws -> LocalNotebookMeta? {
         let fm = FileManager.default
         let doc = legacy.appendingPathComponent(LocalNotebookName.document)
         guard fm.fileExists(atPath: doc.path) else { return nil }
         guard let directory = notebookDirectory(id) else { throw LocalLayoutError.badId }
-        if fm.fileExists(atPath: directory.path) { throw LocalLayoutError.exists }
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        try fm.moveItem(at: doc, to: directory.appendingPathComponent(LocalNotebookName.document))
+        let destDoc = directory.appendingPathComponent(LocalNotebookName.document)
+        if fm.fileExists(atPath: destDoc.path) { throw LocalLayoutError.exists }
         let legacyPDF = legacy.appendingPathComponent(LocalNotebookName.background)
-        var hasPDF = false
-        if fm.fileExists(atPath: legacyPDF.path) {
-            try fm.moveItem(at: legacyPDF, to: directory.appendingPathComponent(LocalNotebookName.background))
-            hasPDF = true
-        }
+        let destPDF = directory.appendingPathComponent(LocalNotebookName.background)
+        let hasPDF = fm.fileExists(atPath: legacyPDF.path) || fm.fileExists(atPath: destPDF.path)
         let meta = LocalNotebookMeta(
             id: id,
             title: "Notebook",
@@ -290,17 +656,61 @@ public final class LocalDirectory: @unchecked Sendable {
             missingPdf: nil
         )
         try writeMeta(meta)
+        if !fm.fileExists(atPath: destDoc.path) {
+            try fm.moveItem(at: doc, to: destDoc)
+        }
+        if fm.fileExists(atPath: legacyPDF.path) {
+            if fm.fileExists(atPath: destPDF.path) {
+                try? fm.removeItem(at: legacyPDF)
+            } else {
+                try fm.moveItem(at: legacyPDF, to: destPDF)
+            }
+        }
         try? fm.removeItem(at: legacy)
         return meta
     }
 
+    private func rebuiltMeta(id: String, document: URL) -> LocalNotebookMeta {
+        let modified = (try? document.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let stamp = LocalLayout.timestamp(modified ?? Date())
+        return LocalNotebookMeta(
+            id: id,
+            title: "Notebook",
+            pageCount: 0,
+            createdAt: stamp,
+            updatedAt: stamp,
+            hasBackground: hasBackground(id: id),
+            missingPdf: nil
+        )
+    }
+
+    private func spaceDirectory() -> URL? {
+        guard LocalLayout.isSafeId(spaceId) else { return nil }
+        return root.appendingPathComponent(spaceId, isDirectory: true)
+    }
+
     private func notebookDirectory(_ id: String) -> URL? {
-        LocalLayout.notebookDirectory(root: root, id: id)
+        guard let space = spaceDirectory() else { return nil }
+        return LocalLayout.notebookDirectory(root: space, id: id)
     }
 }
 
 private let timestampFormatter: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
+    return formatter
+}()
+
+private let fractionalFormatter: ISO8601DateFormatter = {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter
+}()
+
+private let postgresFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX"
     return formatter
 }()

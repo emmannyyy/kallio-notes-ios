@@ -39,6 +39,10 @@ struct LocalLibraryScreen: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("notebook-\(notebook.id)")
+                        .contextMenu {
+                            Button("Share file") { model.shareStored(notebook.id) }
+                            Button("Delete", role: .destructive) { model.deleteNotebook(notebook.id) }
+                        }
                     }
                 }
             }

@@ -120,4 +120,193 @@ final class LocalLayoutTests: XCTestCase {
         XCTAssertTrue(ids.contains("migrated-current"))
         XCTAssertTrue(ids.contains(meta.id))
     }
+
+    func testOldMetaStillDecodesAndAMissingMetaIsRebuilt() throws {
+        let onlyId = #"{"id":"kept"}"#.data(using: .utf8)!
+        let decoded = try LocalLayout.decodeMeta(onlyId)
+        XCTAssertEqual(decoded.id, "kept")
+        XCTAssertEqual(decoded.schemaVersion, 1)
+        XCTAssertEqual(decoded.title, "Notebook")
+        XCTAssertEqual(decoded.pageCount, 0)
+        XCTAssertNil(decoded.owner)
+        XCTAssertNil(decoded.unsent)
+
+        let withOwner = LocalNotebookMeta(
+            id: "n", title: "T", pageCount: 1,
+            createdAt: "2026-11-20T00:00:00Z", updatedAt: "2026-11-20T00:00:00Z",
+            hasBackground: false, missingPdf: nil,
+            owner: "user-1", unsent: true, byteSize: 12
+        )
+        let again = try LocalLayout.decodeMeta(try LocalLayout.encodeMeta(withOwner))
+        XCTAssertEqual(again.owner, "user-1")
+        XCTAssertEqual(again.unsent, true)
+        XCTAssertEqual(again.byteSize, 12)
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("local-missing-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = LocalDirectory(root: root)
+        let id = "no-meta"
+        let folder = try XCTUnwrap(store.fileURL(id: id, name: LocalNotebookName.document)).deletingLastPathComponent()
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let doc = folder.appendingPathComponent(LocalNotebookName.document)
+        try Data("xopp".utf8).write(to: doc)
+        try Data("%PDF".utf8).write(to: folder.appendingPathComponent(LocalNotebookName.background))
+        try Data("nope".utf8).write(to: folder.appendingPathComponent(LocalNotebookName.meta))
+        let listed = try store.list()
+        XCTAssertEqual(listed.map(\.id), [id])
+        XCTAssertEqual(listed[0].title, "Notebook")
+        XCTAssertEqual(listed[0].hasBackground, true)
+        XCTAssertEqual(try store.readDocument(id: id), Data("xopp".utf8))
+        let repaired = try store.readMeta(id: id)
+        XCTAssertEqual(repaired.id, id)
+    }
+
+    func testLegacyMigrationIsIdempotentWhenMetaWasWrittenFirst() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("local-mig-\(UUID().uuidString)", isDirectory: true)
+        let legacy = fm.temporaryDirectory.appendingPathComponent("legacy-partial-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: legacy)
+        }
+        let store = LocalDirectory(root: root)
+        let id = LocalLayout.newNotebookId()
+        XCTAssertEqual(id, id.lowercased())
+        let meta = LocalNotebookMeta(
+            id: id, title: "Notebook", pageCount: 0,
+            createdAt: "2026-11-20T00:00:00Z", updatedAt: "2026-11-20T00:00:00Z",
+            hasBackground: false, missingPdf: nil
+        )
+        try store.writeMeta(meta)
+        try fm.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data("body".utf8).write(to: legacy.appendingPathComponent(LocalNotebookName.document))
+        let moved = try XCTUnwrap(store.migrateLegacy(at: legacy, now: "2026-11-20T04:00:00Z", id: id))
+        XCTAssertEqual(moved.id, id)
+        XCTAssertEqual(try store.readDocument(id: id), Data("body".utf8))
+        XCTAssertNil(try store.migrateLegacy(at: legacy, now: "2026-11-20T04:00:00Z", id: id))
+        XCTAssertEqual(try store.list().map(\.id), [id])
+    }
+
+    func testAccountsSeeOnlyTheirOwnSubtree() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("local-space-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = LocalDirectory(root: root)
+        let local = LocalNotebookMeta(
+            id: "local-note", title: "Mine", pageCount: 1,
+            createdAt: "t", updatedAt: "t", hasBackground: false, missingPdf: nil
+        )
+        try store.makeNotebook(local, xopp: Data("a".utf8))
+        store.useSpace("account-1")
+        XCTAssertEqual(try store.list().map(\.id), [])
+        let theirs = LocalNotebookMeta(
+            id: "cloud-note", title: "Theirs", pageCount: 1,
+            createdAt: "t", updatedAt: "t", hasBackground: false, missingPdf: nil, owner: "account-1"
+        )
+        try store.makeNotebook(theirs, xopp: Data("b".utf8))
+        XCTAssertEqual(try store.list().map(\.id), ["cloud-note"])
+        store.useSpace(nil)
+        XCTAssertEqual(try store.list().map(\.id), ["local-note"])
+        XCTAssertEqual(try store.readDocument(id: "local-note"), Data("a".utf8))
+    }
+
+    func testUppercaseUUIDFolderIsRenamedAndFlatNotebooksMoveIntoLocal() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("local-case-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = LocalDirectory(root: root)
+        let upper = UUID().uuidString
+        XCTAssertNotEqual(upper, upper.lowercased())
+        let flat = root.appendingPathComponent(upper, isDirectory: true)
+        try fm.createDirectory(at: flat, withIntermediateDirectories: true)
+        try Data("flat".utf8).write(to: flat.appendingPathComponent(LocalNotebookName.document))
+        store.migrateFlatNotebooks()
+        XCTAssertFalse(fm.fileExists(atPath: flat.path))
+        XCTAssertEqual(try store.readDocument(id: upper), Data("flat".utf8))
+        store.migrateIdCase()
+        XCTAssertEqual(try store.readDocument(id: upper.lowercased()), Data("flat".utf8))
+        XCTAssertEqual(try store.list().map(\.id), [upper.lowercased()])
+        let meta = try store.readMeta(id: upper.lowercased())
+        XCTAssertEqual(meta.id, upper.lowercased())
+    }
+
+    func testResetDoesNotTouchTheRealNotebooksRoot() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("roots-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        let real = LibraryRoots.notebooksRoot(applicationSupport: base, uiTest: false)
+        let test = LibraryRoots.notebooksRoot(applicationSupport: base, uiTest: true)
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        try fm.createDirectory(at: test, withIntermediateDirectories: true)
+        let keep = real.appendingPathComponent("keep.txt")
+        try Data("real".utf8).write(to: keep)
+        try Data("temp".utf8).write(to: test.appendingPathComponent("temp.txt"))
+
+        XCTAssertFalse(LibraryRoots.resetIfTestRoot(activeRoot: real, realRoot: real))
+        XCTAssertEqual(try Data(contentsOf: keep), Data("real".utf8))
+        XCTAssertTrue(fm.fileExists(atPath: test.path))
+
+        XCTAssertTrue(LibraryRoots.resetIfTestRoot(activeRoot: test, realRoot: real))
+        XCTAssertFalse(fm.fileExists(atPath: test.path))
+        XCTAssertEqual(try Data(contentsOf: keep), Data("real".utf8))
+        XCTAssertNil(LibraryRoots.resetTarget(activeRoot: real, realRoot: real))
+    }
+
+    func testShareNameImportGuardAndTimestamps() {
+        XCTAssertEqual(ShareFileName.xopp("Week 3: demand/supply"), "Week 3- demand-supply.xopp")
+        XCTAssertEqual(ShareFileName.sanitized("  "), "Notebook")
+        XCTAssertEqual(ShareFileName.sanitized(String(repeating: "a", count: 90)).count, 80)
+        XCTAssertEqual(ShareFileName.pdf("slides/paper.pdf"), "paper.pdf")
+        XCTAssertEqual(ShareFileName.pdf(nil), "background.pdf")
+        XCTAssertEqual(
+            ImportGuard.message(byteCount: ImportGuard.maxCompressedBytes + 1, availableBytes: nil),
+            "That notebook is too large to open on this iPad."
+        )
+        XCTAssertEqual(
+            ImportGuard.message(byteCount: 100, availableBytes: 50, extraBytes: 60),
+            "This iPad does not have enough free space to open that file."
+        )
+        XCTAssertNil(ImportGuard.message(byteCount: 100, availableBytes: 500, extraBytes: 60))
+        XCTAssertTrue(ImportCleanup.isDisposable(
+            path: "/tmp/Inbox/a.xopp",
+            inbox: "/tmp/Inbox",
+            temporary: "/var/folders/t"
+        ))
+        XCTAssertFalse(ImportCleanup.isDisposable(
+            path: "/Users/me/Notebooks/a.xopp",
+            inbox: "/tmp/Inbox",
+            temporary: "/var/folders/t"
+        ))
+        XCTAssertTrue(LocalLayout.isNewer("2026-11-20T00:00:00.500000+00:00", than: "2026-11-20T00:00:00Z"))
+        XCTAssertFalse(LocalLayout.isNewer("2026-11-20T00:00:00Z", than: "2026-11-20T00:00:00.500000+00:00"))
+        let ticket = SaveHandoff.filed(SaveTicket(sequence: 1, generation: 4, bytes: Data()), bytes: Data("gz".utf8))
+        XCTAssertEqual(ticket.bytes, Data("gz".utf8))
+        XCTAssertEqual(ticket.generation, 4)
+    }
+
+    func testShareStagingCopiesAwayFromTheStoreFile() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("share-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let doc = root.appendingPathComponent("doc.xopp")
+        let pdf = root.appendingPathComponent("background.pdf")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("xopp".utf8).write(to: doc)
+        try Data("%PDF".utf8).write(to: pdf)
+        let folder = try ShareStaging.folder(tmp: root)
+        let urls = try ShareStaging.stage(
+            title: "Marked: script",
+            document: doc,
+            pdfSource: pdf,
+            pdfFileName: "dir/paper.pdf",
+            in: folder
+        )
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["Marked- script.xopp", "paper.pdf"])
+        XCTAssertNotEqual(urls[0].standardizedFileURL, doc.standardizedFileURL)
+        XCTAssertEqual(try Data(contentsOf: urls[0]), Data("xopp".utf8))
+        XCTAssertEqual(try Data(contentsOf: urls[1]), Data("%PDF".utf8))
+        ShareStaging.removeShareTree(tmp: root)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Share").path))
+    }
 }
