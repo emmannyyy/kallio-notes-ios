@@ -74,6 +74,7 @@ final class DocumentSession {
         )
     }
 
+    /// An edit, including the one a pen-up commits. Local saves debounce 2 s from this call.
     func noteEdit() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !loadFailed else { return }
@@ -303,6 +304,7 @@ final class DocumentSession {
            ms >= 100 {
             return (ms, ms)
         }
-        return (AutosaveScheduler.idleMs, AutosaveScheduler.maxMs)
+        // Local disk. The 25 s / 2 min pair stays on `AutosaveScheduler` for the cloud upload.
+        return (SaveCadence.localIdleMs, SaveCadence.localIdleMs)
     }
 }

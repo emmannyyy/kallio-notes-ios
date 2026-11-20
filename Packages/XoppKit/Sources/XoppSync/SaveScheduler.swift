@@ -5,9 +5,19 @@ public final class HeldTimer {
     var work: DispatchWorkItem?
 }
 
+/// Local disk and the future cloud upload share one clock with different bounds.
+public enum SaveCadence {
+    /// Local `.xopp`. Two seconds after the last edit, which is pen-up for a stroke.
+    public static let localIdleMs = 2_000.0
+    /// Cloud upload (M5d). 25 s after the last edit, and at most 2 minutes from the first.
+    public static let cloudIdleMs = 25_000.0
+    public static let cloudMaxMs = 120_000.0
+}
+
 public final class AutosaveScheduler {
-    public static let idleMs = 25_000.0
-    public static let maxMs = 120_000.0
+    /// Cloud policy. Local saves pass `SaveCadence.localIdleMs` for both bounds.
+    public static let idleMs = SaveCadence.cloudIdleMs
+    public static let maxMs = SaveCadence.cloudMaxMs
 
     private let idle: Double
     private let cap: Double

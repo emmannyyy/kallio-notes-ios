@@ -9,10 +9,10 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 68 tests, 0 failures after the review fixes. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
 | M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. `CanvasShellTests` passes. Review fixes: stale tile generation, page origins on device pixels, raster tokens already pruned. |
 | M1d Wet ink and input pipeline | done | `scripts/test.sh`: 206 tests, 0 failures. `InkTests` passed on iPad Pro 11-inch (M5). Long-stroke wet draw p50 0.140 ms (simulator). |
-| M1e Pen feel and latency numbers | done | `scripts/test.sh`: 215 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5). Device compile succeeds; signing waits on the Apple developer agreement. |
+| M1e Pen feel and latency numbers | done | `scripts/test.sh`: 222 tests, 0 failures after the review fixes. Full UI suite passed on iPad Pro 11-inch (M5), including the glide, strong-tail, and estimated-force replays. |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
-| M2c Document session and local library | done | `scripts/test.sh`: 219 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5), including `LibraryTests`. |
+| M2c Document session and local library | done | `scripts/test.sh`: 222 tests, 0 failures. Local autosave is 2 s after the last edit. A 20-page snapshot on the main thread was 0.379 ms. `LibraryTests` passed on the new cadence. |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
@@ -197,6 +197,33 @@ Deviations:
 
 iPad check, in this order: draw at the top of page 1, then after scrolling to page 3; pinch with the tracker off; flick, then pen down while the page glides; underline across the page, undo, write at once; Time Profiler on a 20-second scribble and on small handwriting; highlighter over dark ink, wet and committed; camera test against GoodNotes and xournal-web, three apps, numbers into `docs/LATENCY.md`. On the same session: light, medium, and heavy pressure with the fountain pen; ball pen even; Light stabiliser; palm down then write; a finger scroll right after hovering the pen.
 
+### M1e review fixes (before the first iPad session)
+
+`scripts/test.sh`: 222 tests, 0 failures. `scripts/build-app.sh` succeeded. On 20 Nov 2026 the full UI suite passed on iPad Pro 11-inch (M5): `SmokeTests`, `CanvasShellTests`, `InkTests` (including estimated-force, strong-tail, and glide), `ExportPdfTests`, `PdfBackgroundTests`, `LibraryTests`. The first estimate-force run failed only its counter threshold (the saved widths were already the corrected forces, and points had run off the page). The replay step was shortened so every sample stays on the page, and that test passed on the rerun (9.5 s).
+
+- Estimated force is matched by `estimationUpdateIndex`. A correction rewrites the stored points even after they are baked, and the wet range is marked stale. Slots are freed when the force update is final, and a full map overwrites the oldest slot. A sample that stored no point does not rewrite the next sample's point. A zero-force sample that is still an estimate keeps its position (`fountainMin`, then the real force). The HUD and `xw-debug` count remembered, received, and applied.
+- Finger draws follows the saved `penSeen`: off once a Pencil has been seen, unless the user turned it on. The first Pencil stroke turns it off after pen-up when the user has not chosen. A Pencil takes the stroke away from a finger. Finger strokes go through `rejectTouch`. A finger stays at `.possible` until it moves 8 pt or 150 ms, so a second finger can still pinch.
+- Predicted samples are drawn raw after `stab.raw`. `Stabilizer.copy()` is gone. The strong-tail replay reported `wetTailReversals` 0.
+- `palmTouches` and `PalmTouchWatch` are gone. Pan and pinch stay disabled for the stroke, which is what drops a palm that was already down.
+- `stopMotion` reports settled when it stops a glide, and pen-down syncs before the anchor is frozen. A stroke that finds no tiles does not clear the overlay until a settled sync paints them. The glide UI test flicked a PDF, replayed during the motion, and saw strokes +1 with a changed tile hash and `settled` true.
+
+Still open, on purpose:
+
+- The last coalesced samples are stored with `recordEstimate: false`, and the map is cleared at pen-up, so the last few points can keep an estimated width. The last point is `NO_PRESSURE` anyway.
+- The latency HUD is hidden until Opts → Latency HUD. It arms one commit block per turn. Commit p50/p95 can include an in-flight animation (see `docs/LATENCY.md`).
+- Hover already limited `allowedTouchTypes` to the Pencil. `updateCentering()` no longer runs during a pinch.
+
+### Owner iPad session
+
+1. Opts → Latency HUD. Interval about 8.3 ms, coalesced about 2, display p95 under 1.5 ms. Estimates received close to remembered. `pinchTrackerApplies` 0.
+2. Draw on page 1, then page 3. Flick a PDF and put the pen down while it glides: the stroke stays.
+3. Rest the palm, write, lift the pen with the palm still down, then slide the palm: the page must not move. One finger scrolls after 300 ms.
+4. Fountain pen: light, hard, dots, fast starts. Compare a saved stroke with xournal-web on the same iPad.
+5. Stabiliser Strong: the wet line must not hook back at the nib.
+6. Pinch below fit width (focal point), pinch into the bounce, hover ring. If the ring never shows, the hover recogniser's pencil-only filter is the first thing to remove.
+7. Kill the app just after a stroke. Reopen: lose at most the last 2 s, not 25 s.
+8. If strokes start short, log the first five forces. If a palm still draws, log `majorRadius`.
+
 ## M2a — Read `.xopp`
 
 Byte parser, gzip, number scan, and the model reader. `scripts/test.sh`: 87 tests, 0 failures (75 from M1c, 12 new). No simulator, no app build. Release check of the one perf test: `scripts/test.sh -c release --filter ParsePerfTests` passed.
@@ -260,7 +287,7 @@ Open, edit, autosave, and share notebooks on the device. `scripts/test.sh`: 219 
 
 - Notebooks live in `Application Support/Notebooks/<id>/{doc.xopp, background.pdf, meta.json, thumb.png}`. A leftover `Xournal/current/` notebook is moved in on launch. Reads are plain `Data` loads. Writes go to a temp file in the same folder, then `FileManager.replaceItemAt`.
 - `DocumentSession` keeps the model, the history, and the generation that is on disk. `saver.xml` runs on the main thread. Gzip and the write run on one queue. A save that is no longer the newest is dropped. Dirty clears only when the generation is still the one that was written. A file that failed to parse is never opened into a session, so nothing autosaves over it.
-- Autosave is the web clock already in `XoppSync`: 25 s after the last edit, and at most 2 minutes. Leaving the notebook saves immediately. Backgrounding starts a `beginBackgroundTask` and saves immediately. UI tests pass `-xwAutosaveMs 600`.
+- Local autosave waits 2 s after the last edit (pen-up starts that wait) and also saves when the app backgrounds or the notebook closes. `SaveCadence` keeps the web's 25 s / 2 min pair for the cloud upload (M5d). `AutosaveScheduler` is still that clock; the session passes the local bounds. UI tests can still pass `-xwAutosaveMs`. The terminate test uses the real 2 s cadence.
 - The home screen is a grid: New blank, New from PDF, Import, thumbnails, tap to open, Library to go back. "Open in" and drops copy the file in. A missing PDF background still shows "Pick its PDF". Opening shows "Opening…". `-xwUITest` without `-xwLibrary` still opens the canvas directly, so the earlier tests do not go through the grid. `-xwOpenLast` reopens the last notebook.
 - M0 had already declared `com.studyszn.xopp`. The public `strokes` fixture is bundled as `doc.xopp` for the import test.
 
@@ -268,11 +295,11 @@ Open, edit, autosave, and share notebooks on the device. `scripts/test.sh`: 219 
 
 Deviations:
 
-- Plan section 4.4 says 2 s. The clock is the 25 s / 2 min pair from M5a. Backgrounding and leaving still save at once, so a kill from the app switcher is not limited to that idle wait.
+- A 20-page notebook, one new stroke, page cache warm: the main-thread XML snapshot was **0.379 ms** (1 page written, 19 cache hits). Gzip and the file replace stay on the save queue.
 - Covers are the first page without the PDF backdrop painted in. The strokes are there; a PDF page's thumbnail is the paper until the backdrop is passed in.
 - The smoke test now taps New blank, then checks the page indicator, because a normal launch shows the library.
 
-iPad check: AirDrop a `.xopp` from the Mac and open it in Xournal; edit; share it back; open that file in desktop Xournal++ and confirm the new strokes; kill the app mid-edit and reopen. Nothing should be missing except edits newer than the last autosave (25 s after the last stroke, or sooner if the app was backgrounded or the notebook was closed).
+iPad check: AirDrop a `.xopp` from the Mac and open it in Xournal; edit; share it back; open that file in desktop Xournal++ and confirm the new strokes; kill the app mid-edit and reopen. Nothing should be missing except edits newer than the last local autosave (2 s after the last stroke, or sooner if the app was backgrounded or the notebook was closed).
 
 ## M2d — Draw text, images, formulas, paper
 

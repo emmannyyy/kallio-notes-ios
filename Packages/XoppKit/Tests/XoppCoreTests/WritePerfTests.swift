@@ -69,6 +69,48 @@ final class WritePerfTests: XCTestCase {
         XCTAssertLessThan(elapsed, limit, String(format: "wrote in %.3f s", firstSeconds))
     }
 
+    /// The main-thread piece of a local autosave: page-cache snapshot only. Gzip stays off this thread.
+    func testTwentyPageSnapshotStaysOffThePenPath() throws {
+        let document = milestoneLinedDocument(pageCount: 20)
+        document.saver.verifiesCache = false
+        for page in 0..<20 {
+            for row in 0..<8 {
+                let points = (0..<30).map { i in
+                    StrokePoint(x: 24 + Double(i) * 6, y: 48 + Double(row) * 22, z: -1)
+                }
+                _ = try insertStroke(document, pageIndex: page, stroke: Stroke(
+                    tool: "pen",
+                    color: Rgba(r: 0, g: 0, b: 0),
+                    width: 1.4,
+                    points: points
+                ))
+            }
+        }
+        _ = document.saver.xml(document)
+        _ = try insertStroke(document, pageIndex: 7, stroke: Stroke(
+            tool: "pen",
+            color: Rgba(r: 200, g: 0, b: 0),
+            width: 1.4,
+            points: [
+                StrokePoint(x: 40, y: 40, z: -1),
+                StrokePoint(x: 80, y: 60, z: -1),
+            ]
+        ))
+        let clock = ContinuousClock()
+        let started = clock.now
+        _ = document.saver.xml(document)
+        let milliseconds = durationSeconds(clock.now - started) * 1000
+        print(String(
+            format: "local save main-thread xml %.3f ms (writes %d, cache hits %d)",
+            milliseconds,
+            document.saver.lastPageWrites,
+            document.saver.lastPageCacheHits
+        ))
+        XCTAssertEqual(document.saver.lastPageWrites, 1)
+        XCTAssertEqual(document.saver.lastPageCacheHits, 19)
+        XCTAssertLessThan(milliseconds, 4, String(format: "main-thread snapshot %.3f ms", milliseconds))
+    }
+
     private func durationSeconds(_ duration: Duration) -> Double {
         let parts = duration.components
         return Double(parts.seconds) + Double(parts.attoseconds) / 1e18

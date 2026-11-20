@@ -46,14 +46,17 @@ final class LibraryTests: XCTestCase {
     func testAutosaveSurvivesTerminate() {
         let app = XCUIApplication()
         app.launchArguments = [
-            "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1", "-xwAutosaveMs", "600",
+            "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1",
         ]
         app.launch()
         XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
         app.buttons["new-blank"].tap()
         let debug = debugLabel(app)
         drawOneStroke(app, debug: debug)
-        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+        let fresh = json(debug.label)
+        XCTAssertEqual(strokes(fresh), [1], debug.label)
+        XCTAssertEqual(fresh["dirty"] as? Bool, true, debug.label)
+        XCTAssertTrue(waitUntil(debug, timeout: 8) { report in
             strokes(report) == [1] && report["dirty"] as? Bool == false
         }, debug.label)
 

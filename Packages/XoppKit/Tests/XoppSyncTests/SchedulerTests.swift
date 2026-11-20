@@ -64,6 +64,33 @@ final class SchedulerTests: XCTestCase {
         XCTAssertEqual(saves.count, 1)
     }
 
+    func testLocalDiskDebounceIsTwoSeconds() {
+        let clock = ManualClock()
+        var saves: [Double] = []
+        let scheduler = clock.scheduler(
+            idleMs: SaveCadence.localIdleMs,
+            maxMs: SaveCadence.localIdleMs,
+            busy: { false },
+            save: { saves.append(clock.now) }
+        )
+        scheduler.poke()
+        clock.advance(1_999)
+        XCTAssertEqual(saves, [])
+        clock.advance(1)
+        XCTAssertEqual(saves, [2_000])
+        scheduler.poke()
+        clock.advance(2_000)
+        XCTAssertEqual(saves, [2_000, 4_000])
+    }
+
+    func testCloudCadenceStaysTheWebClock() {
+        XCTAssertEqual(AutosaveScheduler.idleMs, 25_000)
+        XCTAssertEqual(AutosaveScheduler.maxMs, 120_000)
+        XCTAssertEqual(SaveCadence.cloudIdleMs, AutosaveScheduler.idleMs)
+        XCTAssertEqual(SaveCadence.cloudMaxMs, AutosaveScheduler.maxMs)
+        XCTAssertEqual(SaveCadence.localIdleMs, 2_000)
+    }
+
     func testBackoff() {
         XCTAssertEqual(
             [0, 1, 2, 3, 4, 5, 6, 30].map { backoffDelay(attempt: $0) },
@@ -83,10 +110,15 @@ private final class ManualClock {
     private var timers: [Timer] = []
     private var nextId = 0
 
-    func scheduler(busy: @escaping () -> Bool, save: @escaping () -> Void) -> AutosaveScheduler {
+    func scheduler(
+        idleMs: Double = 25_000,
+        maxMs: Double = 120_000,
+        busy: @escaping () -> Bool,
+        save: @escaping () -> Void
+    ) -> AutosaveScheduler {
         AutosaveScheduler(
-            idleMs: 25_000,
-            maxMs: 120_000,
+            idleMs: idleMs,
+            maxMs: maxMs,
             save: save,
             busy: busy,
             busyRetryMs: 500,
