@@ -441,6 +441,7 @@ extension CanvasViewController {
         }
         markFrameDirty()
         sync(.settled)
+        refreshStructureChrome()
         publishDebug()
     }
 
@@ -455,6 +456,7 @@ extension CanvasViewController {
             flushPageIndexCaches()
             markFrameDirty()
             sync(.settled)
+            refreshStructureChrome()
             publishDebug()
             return
         }
@@ -474,6 +476,7 @@ extension CanvasViewController {
         }
         markFrameDirty()
         sync(.settled)
+        refreshStructureChrome()
         publishDebug()
     }
 

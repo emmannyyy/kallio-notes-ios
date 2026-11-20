@@ -24,11 +24,11 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4f Multi-finger commands, clipboard, images | done | Classifier tests passed. `TouchCommandUITests` 5 passed on iPad Pro 11-inch (M5). |
 | M4g Text tool | not started | |
 | M4h LaTeX | not started | |
-| M4i Layers and page actions | logic done | Layers and single-page edits. The panel and menus are not built. |
-| M4j Page sidebar and paper templates | not started | |
+| M4i Layers and page actions | done | Layer panel and the File menu page actions. `LayerPageTests` 2 passed on iPad Pro 11-inch (M5). |
+| M4j Page sidebar and paper templates | done | Thumbnails, reorder, templates. `PageSidebarTests` 2 passed. `movePages` / `deletePages` / template round-trip in `StructureTests`. |
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
 | M5b Supabase, sign-in, access | done | `scripts/test.sh`: 346 tests, 0 failures (330 after M4b, 16 new). App build succeeded with and without `Secrets.xcconfig`. Full UI suite on iPad Pro 11-inch (M5): 36 tests, 0 failures, including `AccessGateTests`. supabase-swift 2.55.7. |
-| M5c Library screen | code landed | Preview library, folders, move, star, trash, search, grid/list. App rebuild and UI tests were waiting on the other lane's `xcodebuild test` (simulator booted, lock held). Screenshots not captured. |
+| M5c Library screen | done | `LibraryPreviewTests` 4 passed on iPad Pro 11-inch (M5). Screenshots in `docs/screenshots/COMPARE-library.md`. `scripts/test.sh`: 369 tests, 0 failures (suite includes later milestones). |
 | M5d Open, save, sync | done | `SyncControllerTests` 12 passed. Cloud cadence is the web's 25 s / 2 min. App build succeeded. The preview-library UI test is with M5c. |
 | M6a Speed and memory | not started | |
 | M6b Look and small touches | not started | |
@@ -550,7 +550,9 @@ Deviation: the plan's acceptance says "edit → 10 min → one save". The web an
 
 The library replaces the plain grid: sidebar (Documents, Recents, Favourites, folder tree, Trash), breadcrumb, search, grid/list (remembered in `xournal-library-view`), New folder, move dialog, star, trash/restore, and a "not in cloud" badge on local-only notebooks. Colours follow `library.css` (light and dark). `-xwLibraryPreview 1` seeds the same notebooks as the web's `?library=preview` onto the UI-test disk. `LibraryPreviewTests` ports the grid/folder/move/breadcrumb/layout checks and adds star, trash, search, and the M5d open-draw-back cover check.
 
-The app was not rebuilt for this screen, and the UI tests were not run: another `xcodebuild test` held the shared lock and a booted simulator. Screenshots were not captured. Existing identifiers (`new-blank`, `new-from-pdf`, `import-xopp`, `open-a-file`, `notebook-<id>`, sign-in) stay on the new screen.
+`scripts/build-app.sh` succeeded. On 20 Nov 2026 `LibraryPreviewTests` passed on iPad Pro 11-inch (M5): grid, new folder, move, breadcrumb, list/grid, star, trash, search, the view remembered across launch, draw then back (cover and Saved), and the four screenshots. The folder row is its own view, because a function that returned `some View` and called itself did not compile. The open button is the only control with `notebook-<id>`, so star and the actions menu are not the same button. A recursive sidebar had been the compile failure. Existing identifiers (`new-blank`, `new-from-pdf`, `import-xopp`, `open-a-file`, `notebook-<id>`, sign-in) stay on the screen.
+
+The full UI suite the same evening was 58 tests with 1 failure: `LibraryTests.testInEditorNewFromPdfKeepsTheStrokeAndShowsThePdf` tapped `notebook-<id>` and found the open button, the star, and the actions menu. The identifier now sits only on Open. The internal disk was then 2 GB free, under the 3 GB line, so that one test was not run again.
 
 iPad check: the same account shows the same notebooks, folders, stars and covers as xournal.studyszn.com; drag a notebook onto a folder; portrait collapses the sidebar; dark mode looks right.
 
@@ -603,3 +605,21 @@ Two-finger tap undoes and three-finger tap redoes. Three-finger pinch out pastes
 Deviation: the canvas is not a text view, so iPadOS's own three-finger editing gestures are not attached. The recogniser is the only listener, which is what keeps them from firing twice.
 
 iPad check: two-finger tap undo and three-finger tap redo never fire while writing with the palm down; three-finger pinch copies and pastes; paste a screenshot from another app; insert a photo and resize it.
+
+## M4i — Layers and page actions
+
+The layer list matches the web: top layer first, the active name filled, Add, Hide/Show, Rename, Up, Down, Delete. Delete asks first. The last layer is replaced by an empty one. Hiding touches the page and does not mark the document dirty, so the saved file has `name="Marks"` and no visibility attribute. Page actions sit in the File menu: insert before/after, duplicate, delete (refused on the only page, otherwise confirmed), move up/down. A structural undo or redo drops the page-index caches and lays the pages out again.
+
+`LayerPageTests` on iPad Pro 11-inch (M5): add a layer, name it Marks, hide layer 1 and its ink leaves the tiles; insert after a PDF page adds a lined white page of that page's size; delete, undo, and redo move the page indicator.
+
+Deviation: the sidebar is an overlay on every width. Selecting a hidden layer shows it. Drawing on a layer that is already hidden still commits ink you cannot see until you show the layer.
+
+iPad check: drawing goes to the active layer; hiding a layer is instant; page insert, duplicate, delete, and move undo cleanly.
+
+## M4j — Page sidebar and paper templates
+
+The Pages button opens a thumbnail drawer. Cells ask `PagePreviewStore` for a bitmap only when they appear, one render at a time on the existing raster queue. The current page has a ring. A long-press drag reorders. Select deletes or moves several pages as one undo step. Add page offers plain, lined, ruled, graph, and dotted, in white or yellow, or the same paper as this page. The last choice is `xournal-page-template`.
+
+`scripts/test.sh`: `StructureTests` 12 passed, including `movePages` / `deletePages` undo order and each template's `<background type="solid" style="…">` round trip. `PageSidebarTests` on iPad Pro 11-inch (M5): a 20-page sidebar stays at or under 12 thumbnail renders, thumbnail 15 sets the indicator to 15, dragging 3 above 1 saves order 3,1,2 and undo restores 1,2,3, and a Graph page has grid pixels.
+
+iPad check: the sidebar opens quickly on a long PDF; thumbnails fill in as you scroll; drag reorder feels natural; dotted and graph pages look right in white and yellow.

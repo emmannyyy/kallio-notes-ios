@@ -74,6 +74,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var touchCommands: MultiTouchCommandRecognizer!
     var images: ImageInsertController!
     var zoomBeforeThree: CGFloat?
+    let layerPanel = LayerPanel()
+    let pageSidebar = PageSidebar()
+    var previewRenders = 0
+    var onPreviewStored: ((Int, CGImage) -> Void)?
     var holdShape = true
     var inkGesture: CanvasInkGesture = .draw
     var edgeSide: Int?
@@ -223,6 +227,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             adjustingLayout = false
             sync(.settled)
         }
+        layoutStructureChrome()
         placeChrome()
     }
 
@@ -354,7 +359,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return keep
     }
 
-    private func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
+    func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
         guard document.pages.indices.contains(page) else { return [] }
         let revision = document.pages[page].revision
         let structure = document.structureGeneration
@@ -383,9 +388,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             counters: counters
         ) { [weak self] page, revision, image in
             guard let self else { return }
+            self.previewRenders += 1
             guard self.document.structureGeneration == structure else { return }
             guard page < self.document.pages.count, self.document.pages[page].revision == revision else { return }
             self.previews.store(page: page, revision: revision, structure: structure, image: image)
+            self.onPreviewStored?(page, image)
             guard self.scrollView.mountedPageIndexes().contains(page) else { return }
             guard self.scrollView.pageViews.indices.contains(page) else { return }
             self.scrollView.pageViews[page].setPreview(image)
@@ -765,6 +772,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "settled": scrollView.isSettled,
             "page": scrollView.pageNearestCenter + 1,
             "pageCount": document.pages.count,
+            "visibleStrokes": visibleStrokeCounts(),
+            "layerDump": layerDump(scrollView.pageNearestCenter),
+            "pageBackgrounds": pageBackgrounds(),
+            "pageMarks": pageMarks(),
+            "writtenMarks": writtenMarks(),
+            "previewRenders": previewRenders,
+            "rulingPixels": ProcessInfo.processInfo.arguments.contains("-xwSampleRuling") ? rulingPixelCount() : -1,
             "dirty": session?.dirty ?? false,
             "fileMatchesModel": session?.fileMatchesModel ?? false,
             "saveError": session?.lastError ?? "",
@@ -1495,8 +1509,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     static func openingDocument() -> XoppDocument {
-        if ProcessInfo.processInfo.arguments.contains("-xwBlank") {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwBlank") {
             return blankLinedDocument()
+        }
+        if args.contains("-xwMarkedPages"), let marked = markedPagesDocument() {
+            return marked
+        }
+        if let count = launchInt(args, "-xwPages") {
+            return milestoneLinedDocument(pageCount: count)
         }
         return milestoneLinedDocument()
     }

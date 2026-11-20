@@ -1,0 +1,393 @@
+import UIKit
+import XoppCore
+import XoppRender
+
+extension CanvasViewController {
+    func layoutStructureChrome() {
+        if layerPanel.superview == nil {
+            view.addSubview(layerPanel)
+            view.addSubview(pageSidebar)
+        }
+        if FileMenu.pageHandler == nil {
+            wireStructureChrome()
+        }
+        let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
+        let height = max(0, view.bounds.height - top - view.safeAreaInsets.bottom)
+        layerPanel.frame = CGRect(x: view.bounds.width - 388, y: top + 8, width: 376, height: min(360, height - 16))
+        pageSidebar.frame = CGRect(x: 0, y: top, width: 196, height: height)
+        view.bringSubviewToFront(layerPanel)
+        view.bringSubviewToFront(pageSidebar)
+        view.bringSubviewToFront(toolbar)
+    }
+
+    func wireStructureChrome() {
+        FileMenu.pageHandler = { [weak self] command in self?.runPageCommand(command) }
+        FileMenu.canDeletePage = { [weak self] in (self?.document.pages.count ?? 0) > 1 }
+        FileMenu.canMoveUp = { [weak self] in (self?.currentPageIndex ?? 0) > 0 }
+        FileMenu.canMoveDown = { [weak self] in
+            guard let self else { return false }
+            return self.currentPageIndex < self.document.pages.count - 1
+        }
+        if let button = toolbar.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "toolbar-pages" }),
+           button.allTargets.isEmpty {
+            button.addTarget(self, action: #selector(togglePageSidebar), for: .touchUpInside)
+        }
+        layerPanel.onAdd = { [weak self] in self?.addLayerAbove() }
+        layerPanel.onSelect = { [weak self] index in self?.selectLayer(index) }
+        layerPanel.onRename = { [weak self] index, name in self?.applyRename(index, name) }
+        layerPanel.onToggle = { [weak self] index in self?.toggleLayer(index) }
+        layerPanel.onMove = { [weak self] from, to in self?.applyMoveLayer(from, to) }
+        layerPanel.onAskDelete = { [weak self] index in self?.askDeleteLayer(index) }
+        pageSidebar.imageForPage = { [weak self] page in self?.thumbnail(page) }
+        pageSidebar.onNeedImage = { [weak self] page in self?.requestThumbnail(page) }
+        pageSidebar.onJump = { [weak self] page in self?.jumpToPage(page) }
+        pageSidebar.onToggle = { [weak self] page in self?.togglePageSelection(page) }
+        pageSidebar.onMove = { [weak self] from, to in self?.reorderPages(from: from, to: to) }
+        pageSidebar.onMoveMany = { [weak self] indexes, to in self?.reorderPages(indexes, to: to) }
+        pageSidebar.onAdd = { [weak self] in self?.presentTemplatePicker(after: self?.currentPageIndex ?? 0) }
+        pageSidebar.onDeleteSelection = { [weak self] in self?.deleteSelectedPages() }
+        pageSidebar.onPageAction = { [weak self] page, command in self?.runPageCommand(command, page: page) }
+        onPreviewStored = { [weak self] page, _ in
+            self?.pageSidebar.noteImage(page)
+        }
+    }
+
+    @objc func togglePageSidebar() {
+        pageSidebar.isHidden.toggle()
+        if !pageSidebar.isHidden { refreshStructureChrome() }
+    }
+
+    func refreshStructureChrome() {
+        let page = currentPageIndex
+        if !layerPanel.isHidden, document.pages.indices.contains(page) {
+            layerPanel.reload(document.pages[page])
+        }
+        if !pageSidebar.isHidden {
+            pageSidebar.pageCount = document.pages.count
+            pageSidebar.current = min(page, max(0, document.pages.count - 1))
+            pageSidebar.reload()
+        }
+        rulerController?.clamp(pageCount: document.pages.count)
+    }
+
+    var currentPageIndex: Int {
+        guard !document.pages.isEmpty else { return 0 }
+        return min(max(0, scrollView.pageNearestCenter), document.pages.count - 1)
+    }
+
+    func runPageCommand(_ command: PageCommand, page explicit: Int? = nil) {
+        let page = explicit ?? currentPageIndex
+        switch command {
+        case .insertBefore:
+            insertPage(at: page, like: page)
+        case .insertAfter:
+            insertPage(at: page + 1, like: page)
+        case .duplicate:
+            duplicate(page)
+        case .delete:
+            askDeletePage(page)
+        case .moveUp:
+            moveOnePage(from: page, to: page - 1)
+        case .moveDown:
+            moveOnePage(from: page, to: page + 1)
+        case .layers:
+            showLayers()
+        case .sidebar:
+            pageSidebar.isHidden = false
+            refreshStructureChrome()
+        case .addPage:
+            presentTemplatePicker(after: page)
+        }
+    }
+
+    func showLayers() {
+        layerPanel.isHidden = false
+        layoutStructureChrome()
+        refreshStructureChrome()
+    }
+
+    func addLayerAbove() {
+        let page = currentPageIndex
+        guard let step = try? addLayer(document, pageIndex: page, placement: .above) else { return }
+        commitStructure(step, focus: page)
+    }
+
+    func selectLayer(_ index: Int) {
+        let pageIndex = currentPageIndex
+        guard document.pages.indices.contains(pageIndex) else { return }
+        let page = document.pages[pageIndex]
+        guard page.layers.indices.contains(index) else { return }
+        page.activeLayer = index
+        if !page.layers[index].visible {
+            setLayerVisible(page, index, true)
+            redraw(pageIndex)
+        }
+        refreshStructureChrome()
+        publishDebug()
+    }
+
+    func applyRename(_ index: Int, _ name: String) {
+        let page = currentPageIndex
+        guard let step = try? renameLayer(document, pageIndex: page, index, name) else { return }
+        commitStructure(step, focus: page)
+    }
+
+    func toggleLayer(_ index: Int) {
+        let pageIndex = currentPageIndex
+        guard document.pages.indices.contains(pageIndex) else { return }
+        let page = document.pages[pageIndex]
+        guard page.layers.indices.contains(index) else { return }
+        setLayerVisible(page, index, !page.layers[index].visible)
+        redraw(pageIndex)
+        refreshStructureChrome()
+        publishDebug()
+    }
+
+    func applyMoveLayer(_ from: Int, _ to: Int) {
+        let page = currentPageIndex
+        guard let step = try? moveLayer(document, pageIndex: page, from: from, to: to) else { return }
+        commitStructure(step, focus: page)
+    }
+
+    func askDeleteLayer(_ index: Int) {
+        confirm("Delete this layer?", confirmTitle: "Delete layer") { [weak self] in
+            self?.applyDeleteLayer(index)
+        }
+    }
+
+    func applyDeleteLayer(_ index: Int) {
+        let page = currentPageIndex
+        guard let step = try? deleteLayer(document, pageIndex: page, index) else { return }
+        commitStructure(step, focus: page)
+    }
+
+    func insertPage(at index: Int, like: Int) {
+        guard let step = try? insertBlankPage(document, index, like: like) else { return }
+        commitStructure(step, focus: index)
+    }
+
+    func duplicate(_ index: Int) {
+        guard let step = try? duplicatePage(document, index) else { return }
+        commitStructure(step, focus: index + 1)
+    }
+
+    func askDeletePage(_ index: Int) {
+        guard document.pages.count > 1 else { return }
+        confirm("Delete this page?", confirmTitle: "Delete page") { [weak self] in
+            guard let self, let step = deletePage(self.document, index) else { return }
+            let focus = min(index, self.document.pages.count - 1)
+            self.commitStructure(step, focus: focus)
+        }
+    }
+
+    func moveOnePage(from: Int, to: Int) {
+        guard let step = movePage(document, from: from, to: to) else { return }
+        commitStructure(step, focus: to)
+    }
+
+    func reorderPages(from: Int, to: Int) {
+        let gap = to > from ? to + 1 : to
+        guard let move = movePages(document, [from], to: gap) else { return }
+        commitStructure(move.step, focus: nil)
+    }
+
+    func reorderPages(_ indexes: [Int], to: Int) {
+        let gap = to
+        guard let move = movePages(document, indexes, to: gap) else { return }
+        pageSidebar.selected.removeAll()
+        commitStructure(move.step, focus: nil)
+    }
+
+    func deleteSelectedPages() {
+        let indexes = Array(pageSidebar.selected)
+        guard let step = deletePages(document, indexes) else { return }
+        pageSidebar.selected.removeAll()
+        commitStructure(step, focus: currentPageIndex)
+    }
+
+    func togglePageSelection(_ index: Int) {
+        if pageSidebar.selected.contains(index) {
+            pageSidebar.selected.remove(index)
+        } else {
+            pageSidebar.selected.insert(index)
+        }
+        pageSidebar.reload()
+    }
+
+    func presentTemplatePicker(after index: Int) {
+        let picker = TemplatePicker()
+        picker.modalPresentationStyle = .formSheet
+        picker.preferredContentSize = CGSize(width: 420, height: 360)
+        picker.onInsert = { [weak self, weak picker] template in
+            picker?.dismiss(animated: true)
+            self?.insertTemplate(template, after: index)
+        }
+        present(picker, animated: true)
+    }
+
+    func insertTemplate(_ template: PageTemplate, after index: Int) {
+        guard let step = try? insertTemplatePage(document, index + 1, like: index, template) else { return }
+        commitStructure(step, focus: index + 1)
+    }
+
+    func requestThumbnail(_ page: Int) {
+        _ = enqueuePreview(page: page, priority: 1, attach: false)
+    }
+
+    func jumpToPage(_ index: Int) {
+        guard document.pages.indices.contains(index) else { return }
+        scrollView.revealPage(index)
+        markFrameDirty()
+        sync(.settled)
+        refreshStructureChrome()
+        publishDebug()
+    }
+
+    func commitStructure(_ step: StructureStep, focus: Int?) {
+        coordinator.history.pushStructure(step, document: document, pages: Array(document.pages.indices))
+        session?.noteEdit()
+        toolbar.setHistory(canUndo: coordinator.canUndo, canRedo: coordinator.canRedo)
+        cachedStrokeCounts = nil
+        flushPageIndexCaches()
+        if let focus, document.pages.indices.contains(focus) {
+            scrollView.revealPage(focus)
+        } else if !document.pages.isEmpty, scrollView.pageNearestCenter >= document.pages.count {
+            scrollView.revealPage(document.pages.count - 1)
+        }
+        markFrameDirty()
+        sync(.settled)
+        refreshStructureChrome()
+        publishDebug()
+    }
+
+    func redraw(_ page: Int) {
+        cachedStrokeCounts = nil
+        publishHashes = true
+        invalidatePageTiles(page)
+        markFrameDirty()
+        sync(.settled)
+    }
+
+    func thumbnail(_ page: Int) -> CGImage? {
+        guard document.pages.indices.contains(page) else { return nil }
+        let model = document.pages[page]
+        return previews.image(page: page, revision: model.revision, structure: document.structureGeneration)
+    }
+
+    func confirm(_ title: String, confirmTitle: String, action: @escaping () -> Void) {
+        let alert = UIAlertController(title: title, message: "This can be undone.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: confirmTitle, style: .destructive) { _ in action() })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    static func markedPagesDocument() -> XoppDocument? {
+        let pages = (1...3).map { number in
+            """
+            <page width="220" height="300">
+            <background type="solid" color="#ffffffff" style="plain"/>
+            <layer><text font="Sans" size="18" x="20" y="40">\(number)</text></layer>
+            </page>
+            """
+        }.joined()
+        let xml = """
+        <?xml version="1.0" standalone="no"?>
+        <xournal creator="xournal-ios" fileversion="4">
+        <title>Pages</title>
+        \(pages)
+        </xournal>
+        """
+        return try? readXopp(Data(xml.utf8))
+    }
+
+    static func launchInt(_ args: [String], _ flag: String) -> Int? {
+        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
+        return Int(args[index + 1])
+    }
+
+    func layerDump(_ pageIndex: Int) -> String {
+        guard document.pages.indices.contains(pageIndex) else { return "" }
+        return document.pages[pageIndex].layers.map { layer in
+            let attrs = layer.node.attrs.map { "\($0.name)=\"\($0.value)\"" }.joined(separator: " ")
+            return "<layer \(attrs)/>"
+        }.joined()
+    }
+
+    func pageBackgrounds() -> String {
+        document.pages.map { page in
+            switch page.background {
+            case .solid(let color, let style, _):
+                return "solid:\(style):\(formatXoppColor(color, alpha: 255)):\(page.width)x\(page.height)"
+            case .pdf:
+                return "pdf:\(page.width)x\(page.height)"
+            case .pixmap:
+                return "pixmap:\(page.width)x\(page.height)"
+            }
+        }.joined(separator: "|")
+    }
+
+    func pageMarks() -> String {
+        document.pages.map { page in
+            for layer in page.layers {
+                for element in layer.elements {
+                    if case .text(let box) = element { return box.text }
+                }
+            }
+            return ""
+        }.joined(separator: ",")
+    }
+
+    func writtenMarks() -> String {
+        guard document.pages.count <= 6 else { return "" }
+        let xml = String(decoding: document.saver.xml(document), as: UTF8.self)
+        var marks: [String] = []
+        var rest = xml[...]
+        while let start = rest.range(of: "<text ") {
+            rest = rest[start.upperBound...]
+            guard let close = rest.range(of: ">"), let end = rest[close.upperBound...].range(of: "</text>") else { break }
+            marks.append(String(rest[close.upperBound..<end.lowerBound]))
+            rest = rest[end.upperBound...]
+        }
+        return marks.joined(separator: ",")
+    }
+
+    func visibleStrokeCounts() -> [Int] {
+        document.pages.map { page in
+            page.layers.reduce(0) { count, layer in
+                guard layer.visible else { return count }
+                return count + layer.elements.reduce(0) { $0 + ($1.stroke == nil ? 0 : 1) }
+            }
+        }
+    }
+
+    func rulingPixelCount() -> Int {
+        let index = currentPageIndex
+        guard document.pages.indices.contains(index) else { return 0 }
+        let snapshot = PageSnapshot(page: document.pages[index])
+        let pixelWidth = 160
+        let pixelHeight = max(1, Int((Double(pixelWidth) * snapshot.height / max(snapshot.width, 1)).rounded()))
+        guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return 0 }
+        PageRenderer.render(
+            snapshot: snapshot,
+            region: CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height),
+            scale: Double(pixelWidth) / max(snapshot.width, 1),
+            into: bitmap,
+            cache: rasterizer.images,
+            assets: rasterizer.assets,
+            pdf: nil
+        )
+        guard let image = bitmap.makeImage(), let data = image.dataProvider?.data else { return 0 }
+        let bytes = CFDataGetBytePtr(data)
+        let length = CFDataGetLength(data)
+        guard let bytes else { return 0 }
+        var ruled = 0
+        var indexByte = 0
+        while indexByte + 2 < length {
+            if bytes[indexByte] < 230 || bytes[indexByte + 1] < 230 || bytes[indexByte + 2] < 230 {
+                ruled += 1
+            }
+            indexByte += 4
+        }
+        return ruled
+    }
+}

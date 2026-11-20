@@ -114,6 +114,20 @@ final class RulerController {
         return (a, b)
     }
 
+    /// A deleted page must not leave the ruler pointing past the end of the document.
+    func clamp(pageCount: Int) {
+        guard var model else { return }
+        let next = min(model.page, max(0, pageCount - 1))
+        if next != model.page {
+            model.page = next
+            self.model = model
+            view.ruler = model
+        }
+        if pageView?.superview == nil {
+            hide()
+        }
+    }
+
     func clearLabel() {
         model?.label = nil
         view.ruler = model

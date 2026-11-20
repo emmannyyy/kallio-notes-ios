@@ -1,12 +1,27 @@
 import UIKit
 import XoppCore
 
+enum PageCommand {
+    case insertBefore
+    case insertAfter
+    case duplicate
+    case delete
+    case moveUp
+    case moveDown
+    case layers
+    case sidebar
+    case addPage
+}
+
 /// File actions plus the pen menu the existing tests open from `tool-options`.
 enum FileMenu {
+    static var pageHandler: ((PageCommand) -> Void)?
+    static var canDeletePage: () -> Bool = { false }
+    static var canMoveUp: () -> Bool = { false }
+    static var canMoveDown: () -> Bool = { false }
     static var onInsertPhotos: (() -> Void)?
     static var onInsertFiles: (() -> Void)?
     static var onPasteImage: (() -> Void)?
-
     struct State {
         var penType: PenType
         var stabilizer: StabilizerLevel
@@ -59,7 +74,33 @@ enum FileMenu {
         }
         return UIMenu(title: "File", children: [
             files,
+            pagesMenu(),
+            UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }),
             UIMenu(title: "Pen", options: .displayInline, children: [fountain, ball, off, light, strong, finger, latency]),
         ])
+    }
+
+    /// Rebuilt each time the menu opens, so Delete and Move follow the current page.
+    private static func pagesMenu() -> UIMenu {
+        UIMenu(title: "Pages", options: .displayInline, children: [
+            UIDeferredMenuElement.uncached { completion in
+                completion([
+                    pageAction("Insert page before", .insertBefore),
+                    pageAction("Insert page after", .insertAfter),
+                    pageAction("Duplicate page", .duplicate),
+                    pageAction("Delete page…", .delete, enabled: canDeletePage()),
+                    pageAction("Move page up", .moveUp, enabled: canMoveUp()),
+                    pageAction("Move page down", .moveDown, enabled: canMoveDown()),
+                    pageAction("Add page…", .addPage),
+                    pageAction("Page thumbnails", .sidebar),
+                ])
+            },
+        ])
+    }
+
+    private static func pageAction(_ title: String, _ command: PageCommand, enabled: Bool = true) -> UIAction {
+        UIAction(title: title, attributes: enabled ? [] : .disabled) { _ in
+            pageHandler?(command)
+        }
     }
 }

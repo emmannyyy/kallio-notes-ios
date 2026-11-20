@@ -1,0 +1,171 @@
+import UIKit
+import XoppCore
+
+/// The web layer list: top layer first, the active row filled, hide / rename / reorder / delete.
+final class LayerPanel: UIView, UITextFieldDelegate {
+    var onAdd: (() -> Void)?
+    var onSelect: ((Int) -> Void)?
+    var onRename: ((Int, String) -> Void)?
+    var onToggle: ((Int) -> Void)?
+    var onMove: ((Int, Int) -> Void)?
+    var onAskDelete: ((Int) -> Void)?
+
+    private let scroll = UIScrollView()
+    private let addButton = UIButton(type: .system)
+    private var rows: [UIView] = []
+    private var renaming: Int?
+    private var draft = ""
+    private var page: Page?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = BarChrome.bar
+        layer.cornerRadius = 14
+        layer.borderWidth = 1
+        layer.borderColor = BarChrome.line.cgColor
+        accessibilityIdentifier = "layer-panel"
+        isHidden = true
+
+        addButton.setTitle("Add layer", for: .normal)
+        addButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        addButton.accessibilityLabel = "Add layer"
+        addButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
+        addSubview(addButton)
+        addSubview(scroll)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func reload(_ page: Page) {
+        self.page = page
+        rows.forEach { $0.removeFromSuperview() }
+        rows.removeAll()
+        let count = page.layers.count
+        let active = activeIndex(page)
+        for index in stride(from: count - 1, through: 0, by: -1) {
+            let row = rowView(index: index, layer: page.layers[index], active: index == active, count: count)
+            rows.append(row)
+            scroll.addSubview(row)
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        addButton.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: 44)
+        scroll.frame = CGRect(x: 0, y: 56, width: bounds.width, height: max(0, bounds.height - 60))
+        let width = scroll.bounds.width
+        var y: CGFloat = 4
+        for row in rows {
+            row.frame = CGRect(x: 4, y: y, width: max(0, width - 8), height: 44)
+            layout(row: row)
+            y += 48
+        }
+        scroll.contentSize = CGSize(width: width, height: y)
+    }
+
+    private func layout(row: UIView) {
+        let chips = row.subviews.dropFirst()
+        let chipWidth: CGFloat = 52
+        let chipsWidth = CGFloat(chips.count) * chipWidth
+        let nameWidth = max(44, row.bounds.width - chipsWidth - 4)
+        row.subviews.first?.frame = CGRect(x: 0, y: 0, width: nameWidth, height: 44)
+        var x = nameWidth + 4
+        for chip in chips {
+            chip.frame = CGRect(x: x, y: 0, width: chipWidth - 2, height: 44)
+            x += chipWidth
+        }
+    }
+
+    private func rowView(index: Int, layer: Layer, active: Bool, count: Int) -> UIView {
+        let number = index + 1
+        let row = UIView()
+        row.accessibilityIdentifier = "layer-row-\(number)"
+        if renaming == index {
+            let field = UITextField()
+            field.text = draft
+            field.font = .systemFont(ofSize: 16)
+            field.backgroundColor = BarChrome.pressed
+            field.layer.cornerRadius = 8
+            field.accessibilityLabel = "Layer name"
+            field.returnKeyType = .done
+            field.delegate = self
+            field.tag = index
+            row.addSubview(field)
+            DispatchQueue.main.async { field.becomeFirstResponder() }
+        } else {
+            let name = UIButton(type: .system)
+            let title = layer.name ?? "Layer \(number)"
+            name.setTitle(title, for: .normal)
+            name.titleLabel?.font = .systemFont(ofSize: 16, weight: active ? .semibold : .regular)
+            name.titleLabel?.lineBreakMode = .byTruncatingTail
+            name.contentHorizontalAlignment = .left
+            name.accessibilityLabel = title
+            name.accessibilityIdentifier = "layer-name-\(number)"
+            name.tag = index
+            if active {
+                name.backgroundColor = BarChrome.accent.withAlphaComponent(0.22)
+                name.layer.cornerRadius = 8
+            }
+            name.addTarget(self, action: #selector(selectTapped(_:)), for: .touchUpInside)
+            row.addSubview(name)
+        }
+        let hidden = !layer.visible
+        row.addSubview(chip(hidden ? "Show" : "Hide", label: hidden ? "Show layer \(number)" : "Hide layer \(number)", index: index, action: #selector(toggleTapped(_:)), enabled: true))
+        row.addSubview(chip("Rename", label: "Rename layer \(number)", index: index, action: #selector(renameTapped(_:)), enabled: true))
+        row.addSubview(chip("Up", label: "Move layer \(number) up", index: index, action: #selector(upTapped(_:)), enabled: index < count - 1))
+        row.addSubview(chip("Down", label: "Move layer \(number) down", index: index, action: #selector(downTapped(_:)), enabled: index > 0))
+        row.addSubview(chip("Delete", label: "Delete layer \(number)", index: index, action: #selector(deleteTapped(_:)), enabled: true))
+        return row
+    }
+
+    private func chip(_ title: String, label: String, index: Int, action: Selector, enabled: Bool) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        button.accessibilityLabel = label
+        button.tag = index
+        button.isEnabled = enabled
+        button.addTarget(self, action: action, for: .touchUpInside)
+        return button
+    }
+
+    private func activeIndex(_ page: Page) -> Int {
+        let fallback = max(0, page.layers.count - 1)
+        let index = page.activeLayer ?? fallback
+        if index < 0 || index >= page.layers.count { return fallback }
+        return index
+    }
+
+    @objc private func addTapped() { onAdd?() }
+    @objc private func selectTapped(_ sender: UIButton) { onSelect?(sender.tag) }
+    @objc private func toggleTapped(_ sender: UIButton) { onToggle?(sender.tag) }
+    @objc private func upTapped(_ sender: UIButton) { onMove?(sender.tag, sender.tag + 1) }
+    @objc private func downTapped(_ sender: UIButton) { onMove?(sender.tag, sender.tag - 1) }
+    @objc private func deleteTapped(_ sender: UIButton) { onAskDelete?(sender.tag) }
+
+    @objc private func renameTapped(_ sender: UIButton) {
+        let index = sender.tag
+        draft = page?.layers.indices.contains(index) == true ? (page?.layers[index].name ?? "") : ""
+        renaming = index
+        if let page { reload(page) }
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        commitRename(textField)
+        return false
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        if renaming == textField.tag { commitRename(textField) }
+    }
+
+    private func commitRename(_ field: UITextField) {
+        let index = field.tag
+        guard renaming == index else { return }
+        renaming = nil
+        let name = field.text ?? ""
+        onRename?(index, name)
+    }
+}
