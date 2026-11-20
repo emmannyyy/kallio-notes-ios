@@ -590,7 +590,7 @@ Every block ends with the standard finish (top of this document). UI tests run o
 ### M4a — Eraser, squiggle, Pencil double-tap
 
 - **Files**: `XoppCore/Ink/Eraser.swift` (port of `ink/erase.ts`), `XoppCore/Edit/EraseEdits.swift` (`eraseAt`, `edit/document.ts:168-218`), `XoppCore/Ink/Squiggle.swift`, `XoppCore/Geometry/ElementBox.swift` (port of the box functions in `edit/geometry.ts`), `App/Canvas/EraserController.swift` (ring layer, hover ring, one history step per drag, dirty-tile re-render), squiggle hook in `InkInputPipeline`, `App/Canvas/PencilInteractionController.swift`.
-- **Acceptance** (`swift test`): ports of `ink/erase.test.ts`, `edit/eraseCost.test.ts`, `ink/squiggle.test.ts` ("mmm", "www", zigzag underline stay ink); eraser-split golden vectors. UI tests — replay a stroke then an eraser pass through its middle in standard mode → 2 strokes; whole-stroke mode → 0; undo restores 1; replay squiggle over two strokes → both gone, squiggle not kept, one undo brings both back.
+- **Acceptance** (`swift test`): ports of `ink/erase.test.ts`, `edit/eraseCost.test.ts`, `ink/squiggle.test.ts` ("mmm", "www", zigzag underline stay ink); eraser-split golden vectors. Erasing half a stroke, then save, matches the web's XML for that edit (plan 4.5 item 4). UI tests — replay a stroke then an eraser pass through its middle in standard mode → 2 strokes; whole-stroke mode → 0; undo restores 1; replay squiggle over two strokes → both gone, squiggle not kept, one undo brings both back.
 - **iPad check**: ring follows the nib and shows on hover; erasing dense writing stays smooth; scribble-out works on a word but not when writing "mmm"; Pencil double-tap switches to the eraser and back (per the system setting).
 
 ### M4b — Full toolbar, presets, prefs, keyboard
@@ -616,7 +616,7 @@ Every block ends with the standard finish (top of this document). UI tests run o
 
 - **Files**: `XoppCore/Geometry/HitTest.swift` (rest of `edit/geometry.ts`), `XoppCore/Edit/Selection.swift` (port of `edit/selection.ts`), `XoppCore/Edit/Transform.swift` (port of `edit/transform.ts`), `App/Canvas/SelectionController.swift` (modes, handles, live sprite for move/resize/rotate, drop on another page), `App/Toolbar/SelectionActionBar.swift`.
 - **Approach**: section 5.4. At drag start render the selected elements once into a sprite, re-render the tiles without them once, then move/scale/rotate the sprite layer; commit on release as one history step.
-- **Acceptance** (`swift test`): ports of `edit/selection.test.ts`, `edit/rotate.test.ts`, the hit-test cases; scale by 2 doubles a stroke's box and widths and a text's size. UI tests (port of `e2e/tools2.pw.ts` select parts) — rectangle-select a stroke, drag 50 pt → saved points shifted by the drag; `tileRenders` rises once at drag start and once at the end, not per move; Duplicate adds one element; Delete then undo restores it.
+- **Acceptance** (`swift test`): ports of `edit/selection.test.ts`, `edit/rotate.test.ts`, the hit-test cases; scale by 2 doubles a stroke's box and widths and a text's size. Moving an image keeps its `<attachment>` child. Rotated text writes `matrix` and legacy `x`/`y`; non-rotated text stays byte-equal to the web. UI tests (port of `e2e/tools2.pw.ts` select parts) — rectangle-select a stroke, drag 50 pt → saved points shifted by the drag; `tileRenders` rises once at drag start and once at the end, not per move; Duplicate adds one element; Delete then undo restores it.
 - **iPad check**: lasso a word and drag: the ink moves with the finger; resize and rotate feel direct; recolour works on ink and text; drag a selection onto the next page.
 
 ### M4f — Multi-finger commands, clipboard, images
@@ -641,7 +641,7 @@ Every block ends with the standard finish (top of this document). UI tests run o
 ### M4i — Layers and page actions
 
 - **Files**: `XoppCore/Edit/Structure.swift` (port of `edit/structure.ts`: layers and pages), `App/Tools/LayerPanel.swift`, page actions in the File menu, confirm dialogs, relayout after structural undo.
-- **Acceptance** (`swift test`): port of `edit/structure.test.ts`. UI tests (port of the B3 e2e checks) — add a layer, name it "Marks", hide layer 1 → its ink disappears from the tiles; saved file has 2 layers, `name="Marks"`, no visibility attribute; insert page after a PDF page → lined white page of the same size; delete page, undo, redo; page indicator follows.
+- **Acceptance** (`swift test`): port of `edit/structure.test.ts`. Adding a layer and inserting a page, then save, match the web's XML for those edits (plan 4.5 item 4). UI tests (port of the B3 e2e checks) — add a layer, name it "Marks", hide layer 1 → its ink disappears from the tiles; saved file has 2 layers, `name="Marks"`, no visibility attribute; insert page after a PDF page → lined white page of the same size; delete page, undo, redo; page indicator follows.
 - **iPad check**: drawing goes to the active layer; hiding a layer is instant; page insert/duplicate/delete/move behave and undo cleanly.
 
 ### M4j — Page sidebar and paper templates

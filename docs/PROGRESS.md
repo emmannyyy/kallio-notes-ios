@@ -16,15 +16,15 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
-| M4a Eraser, squiggle, Pencil double-tap | not started | |
+| M4a Eraser, squiggle, Pencil double-tap | logic done | `scripts/test.sh`: 316 tests, 0 failures. UI (ring, drag, double-tap) not built. |
 | M4b Toolbar, presets, prefs, keyboard | not started | |
-| M4c Hold-to-snap and shapes | not started | |
-| M4d Ruler | not started | |
-| M4e Select | not started | |
+| M4c Hold-to-snap and shapes | logic done | Recogniser and shape strokes. UI (hold, shape tool) not built. |
+| M4d Ruler | logic done | Geometry only. The on-page ruler view is not built. |
+| M4e Select | logic done | Hit tests, move, scale, rotate. The action bar and sprite are not built. |
 | M4f Multi-finger commands, clipboard, images | not started | |
 | M4g Text tool | not started | |
 | M4h LaTeX | not started | |
-| M4i Layers and page actions | not started | |
+| M4i Layers and page actions | logic done | Layers and single-page edits. The panel and menus are not built. |
 | M4j Page sidebar and paper templates | not started | |
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
 | M5b Supabase, sign-in, access | not started | |
@@ -407,6 +407,39 @@ M3a review fixes, applied at the start of M5a. `scripts/test.sh`: 169 tests, 0 f
 - A normal launch restores `doc.xopp` when it exists. `-xwUITest` without `-xwOpenLast` does not. Raster tokens are removed when cancelled, so the map does not grow with every tile id. `verifiesCache` is off unless `scripts/test.sh` sets `XOPP_VERIFY_CACHE=1`. Backdrop bitmaps are opaque (`noneSkipLast`).
 
 The 40-render reopen is unchanged for tiny pages. A page bitmap over 12 MB reopens the file from a fresh data provider immediately, which is why the 20-page scan reports `reopenCount` 20 and the residual stays near the start. An encrypted PDF that rejects an empty password is `PdfOpenError.locked`.
+
+## M4 — Tools logic (eraser, shapes, ruler, select, pages)
+
+Pure Swift. No app build and no simulator: the data volume is too full to boot one. `scripts/test.sh`: **316 tests, 0 failures** (229 existing, 87 new).
+
+| Suite | Tests |
+| --- | --- |
+| EraseTests | 12 |
+| SquiggleTests | 8 |
+| RecognizerTests | 8 |
+| ShapesTests | 12 |
+| RulerTests | 5 |
+| SelectionTests | 29 |
+| StructureTests | 8 |
+| M4GoldenTests | 4 |
+| StabilizerTests | 13 (the scratch-out case is the new one) |
+
+- Eraser: whole-stroke and standard split, with the same padding (round 0.4, butt 0.01, square 0.5) and closed-stroke distance 0.3. A miss uses the point box stored on the stroke and does not walk points. One eraser sample bumps the page revision and the document generation once per hit, so undo and redo stay in step. The two eraser history cases from M1a are in.
+- Squiggle: "mmm", "www", and a zigzag underline stay ink. A strong stabiliser run of a scratch-out no longer reads as one.
+- Recogniser and shapes: the six rough inputs (line, circle, ellipse, rectangle, triangle, an S that stays ink) match the web within 1e-9. Shapes are plain pen strokes.
+- Ruler: centimetres, edge lock, and 15° snapping.
+- Select: lasso and rectangle hits, move, delete, recolour, paste, duplicate, cross-page move, scale, and rotate. Scale ×2 doubles a stroke's box and widths and a text's size.
+- Structure: add, rename, reorder, and delete layers; insert, duplicate, move, and delete pages. `undoIsStructural` is true for those steps. Each splice bumps the page revision; `pushStructure`, undo, and redo bump `generation`.
+- Goldens in `Fixtures/goldens/m4.json`, from `scripts/goldens/m4.ts`. Erase, add-layer, and insert-page XML match the web byte for byte. Moving an image matches the web once the kept `<attachment>` child is ignored; the path is still in the file.
+
+Not built, on purpose: the eraser ring, Pencil double-tap, hold-to-snap and shape-tool controllers, the ruler view, the selection sprite and action bar, the layer panel, and page menus. `movePages`, `deletePages`, `duplicatePages`, and paper templates stay with M4j.
+
+Deviations:
+
+- A stroke's point box is computed in `Stroke.init`, not cached in a side table. The miss test counts point walks, which stay at 0, rather than proxying the point array.
+- Rotated or non-uniform text writes `matrix` and also legacy `x`/`y` (and the unscaled `size`), so Xournal++ 1.2 can open the file. A plain scale and move is still the web's `x`/`y` form, with no `matrix`. Links stay matrix-only, matching the web.
+- A rewritten image or teximage copies its `<attachment path>` child. The web writer still drops it. The golden compare is the web XML; the Swift file is that XML plus the attachment element.
+- `Math.round` is `floor(x + 0.5)`, which is what JavaScript does for the angles these tools use.
 
 ## M5a — Sync rules
 
