@@ -10,6 +10,7 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
     var onMove: ((UITouch, UIEvent) -> Void)?
     var onEnd: ((UITouch, UIEvent) -> Void)?
     var onCancel: (() -> Void)?
+    var onEstimate: ((UITouch) -> Void)?
     private var tracked: ObjectIdentifier?
     private var beganAt: TimeInterval = 0
     private var beganPoint: CGPoint = .zero
@@ -85,6 +86,12 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
         guard let touch = trackedTouch(in: touches) else { return }
         onEnd?(touch, event)
         state = .ended
+    }
+
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        for touch in touches where tracked == ObjectIdentifier(touch) {
+            onEstimate?(touch)
+        }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {

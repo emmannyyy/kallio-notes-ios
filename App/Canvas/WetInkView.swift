@@ -217,10 +217,15 @@ final class WetDrawMeter {
 
     func reset() {
         samples.removeAll(keepingCapacity: true)
+        last = 0
     }
 
+    private(set) var last: Double = 0
+
     func add(_ ms: Double) {
-        guard ms.isFinite, samples.count < 5000 else { return }
+        guard ms.isFinite else { return }
+        last = ms
+        guard samples.count < 5000 else { return }
         samples.append(ms)
     }
 

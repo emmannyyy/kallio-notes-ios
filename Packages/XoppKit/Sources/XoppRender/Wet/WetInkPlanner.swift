@@ -42,6 +42,17 @@ public final class WetInkPlanner {
 
     /// First confirmed point whose pixels may still change.
     private var baked = 0
+    /// Points before this index are already baked into the overlay. An estimated-force
+    /// correction is applied only when it still lands in the tail.
+    public var bakedIndex: Int { baked }
+
+    /// The points from `index` on may change (a corrected pressure). The next frame redraws them.
+    public func markStale(from index: Int) {
+        guard !draft.points.isEmpty else { return }
+        let from = max(0, min(index, draft.points.count - 1))
+        baked = min(baked, from)
+        stale = union(stale, box(of: draft.points, from: from))
+    }
     /// Device-pixel box of the pixels that are not final yet, before snapping.
     private var stale: CGRect?
 

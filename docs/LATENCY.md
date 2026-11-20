@@ -14,12 +14,26 @@ Gate: our gap ≤ GoodNotes' gap + about one frame (8 ms on ProMotion). If it fa
 
 | Date | Where | Frames | Mean | p50 | p95 | Max | Tiles appended |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 20 Nov 2026 | iPad Pro 11-inch (M5) simulator | 1000 | 0.142 ms | 0.140 ms | 0.262 ms | 0.554 ms | 8 |
+| 20 Nov 2026 | iPad Pro 11-inch (M5) simulator, `draw(_:)` only | 1000 | 0.142 ms | 0.140 ms | 0.262 ms | 0.554 ms | 8 |
+| 20 Nov 2026 | same simulator, `display()` (copy + draw) | 1001 | 0.171 ms | 0.164 ms | 0.287 ms | 5.741 ms | 8 |
+| 20 Nov 2026 | same simulator, shading replay, `display()` | 1501 | 0.261 ms | 0.257 ms | 0.473 ms | 4.781 ms | |
 
-`wetFullRedraws` was 1 (the reset at pen-down). `wetTailDraws` was 1000. `fullRepaints` did not move.
+`wetFullRedraws` was 1 (the reset at pen-down). `wetTailDraws` was 1000 on the long stroke and 1500 on the shading replay. `fullRepaints` did not move. The p95 of `display()` is under 0.5 ms, so the overlay stays one layer. The max is the first frame. No cell grid.
 
-HUD (debug menu, from M1e): for each touch delivery, time from the newest coalesced `UITouch.timestamp` to the end of the Core Animation commit that drew it. Record median and 95th percentile, plus wet-draw CPU time.
+## How a number is taken
+
+1. **HUD** (`latency-hud`, always on the canvas). For each touch delivery it records, without allocating on the pen path:
+   - touch age: `CACurrentMediaTime() − newest coalesced UITouch.timestamp`, at the handler
+   - coalesced count and the interval since the previous delivery
+   - `WetInkLayer.display()` (backing-store copy plus `draw(_:)`, signpost `WetDraw`)
+   - touch-to-commit: the transaction's completion block. `CATransaction.addCommitHandler` is not in this SDK; with no animation the completion block runs when the transaction group commits, after `display()`
+   - on pen-up: time inside `commit` and how many tiles were appended
+   The label refreshes at most twice a second and never while the pen is down. It also shows Low Power Mode and `UIScreen.maximumFramesPerSecond`. On a ProMotion iPad the delivery interval should be about 8.3 ms with 2 coalesced samples. 16.7 ms means the screen is at 60 Hz (Low Power Mode does that).
+2. **Camera test** (the number that decides Metal). Film the nib at 240 fps while drawing fast straight lines along a ruler. Gap between nib and ink head, in mm, divided by pen speed, is the lag. Do the same line in GoodNotes and in xournal-web on the same iPad.
+3. **Gate**: our gap ≤ GoodNotes' gap + about one frame (8 ms on ProMotion). If it fails after the display work in the M1d review (backing store kept, partial clear, 8-bit overlay), M6a tries a grid of ~512 pt cells before a Metal surface.
+
+The rows below are filled on the owner's iPad. The simulator table above is CPU inside `display()`, not nib-to-glass lag.
 
 | Date | Device | Median | p95 | Wet-draw CPU | Notes |
 | --- | --- | --- | --- | --- | --- |
-| | | | | | |
+| | | | | | owner's iPad: HUD p50/p95, then the camera gaps |

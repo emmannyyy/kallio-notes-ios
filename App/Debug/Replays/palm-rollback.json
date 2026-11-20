@@ -1,0 +1,16 @@
+{
+  "name": "palm-rollback",
+  "palm": {"pan": 30, "delayMs": 50},
+  "strokes": [
+    {
+      "tool": "pen",
+      "color": [51, 51, 204, 255],
+      "width": 1.41,
+      "page": 0,
+      "samples": [
+        {"x": 90, "y": 200, "t": 0},
+        {"x": 160, "y": 230, "t": 40}
+      ]
+    }
+  ]
+}

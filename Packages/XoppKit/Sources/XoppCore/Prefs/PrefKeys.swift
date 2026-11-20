@@ -1,0 +1,12 @@
+import Foundation
+
+/// UserDefaults keys shared with the web app where the web already has a name.
+public enum PrefKeys {
+    /// Set once a Pencil has touched this device. A finger then pans unless Finger draws is on.
+    public static let penSeen = "xw.penSeen"
+    public static let penType = "xournal-pen-type"
+    public static let stabilizer = "xournal-stabilizer"
+    public static let fingerDraws = "xw.fingerDraws"
+    /// The user changed Finger draws. Until then the system Pencil-only setting is the default.
+    public static let fingerDrawsChosen = "xw.fingerDrawsChosen"
+}

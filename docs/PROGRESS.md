@@ -9,7 +9,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 68 tests, 0 failures after the review fixes. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
 | M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. `CanvasShellTests` passes. Review fixes: stale tile generation, page origins on device pixels, raster tokens already pruned. |
 | M1d Wet ink and input pipeline | done | `scripts/test.sh`: 206 tests, 0 failures. `InkTests` passed on iPad Pro 11-inch (M5). Long-stroke wet draw p50 0.140 ms (simulator). |
-| M1e Pen feel and latency numbers | not started | |
+| M1e Pen feel and latency numbers | done | `scripts/test.sh`: 215 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5). Device compile succeeds; signing waits on the Apple developer agreement. |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
 | M2c Document session and local library | not started | |
@@ -177,6 +177,25 @@ Deviations:
 - A wet highlighter is opaque in the overlay; the view multiplies once at opacity 0.47. The hash test compares the appended tile with a full re-render, not the wet frame with the committed stroke.
 
 iPad check: not run.
+
+## M1e — Pen feel and latency numbers
+
+Pressure, the stabiliser, palm rejection, hover, and the latency HUD, plus the M1d review fixes. `scripts/test.sh`: 215 tests, 0 failures (206 from M5a, 9 new palm-guard rows). `scripts/build-app.sh` succeeded. On 20 Nov 2026 the full UI suite passed on iPad Pro 11-inch (M5): `SmokeTests`, `CanvasShellTests`, `ExportPdfTests`, `PdfBackgroundTests`, and `InkTests` (finger draw, scrolled draw on page 3, long stroke, twenty strokes, highlighter, shading, fountain widths, ball pen, palm rollback, pen-seen pan, stabiliser relaunch, undo-then-short-stroke).
+
+- A stroke's position is read in the wet view, so a scrolled page is not shifted by `contentOffset` twice. The wet backing store stays; a commit clears only the ink's box. Tiles are stamped only from the revision they actually show. Undo and redo do nothing while the pen is down. A flick or a zoom bounce is stopped before the pen-down anchor. Held ink is parked on a sibling layer if a second stroke starts, and dropped if the page moves or a second passes. The pinch tracker is attached only for `-xwUITest`.
+- Fountain pressure is `force / maximumPossibleForce`, then the web curve. Ball pen saves one width. The stabiliser is read at pen-down. Predicted samples go through a copy of it, after the real pen position. Estimated force rewrites only the unbaked tail.
+- Palm rules are the `ui/palm.ts` table (`PalmGuardTests`). A finger gesture that looks like a palm is rolled back when the pen lands. Hover is its own layer and does not quiet the palm guard. The HUD shows touch age, coalesced count, delivery interval, `display()` time, commit time, Low Power Mode, and the screen's maximum frame rate.
+- `display()` on the long-stroke replay: mean 0.171 ms, p50 0.164 ms, p95 0.287 ms, max 5.741 ms (1001 frames). Shading: mean 0.261 ms, p50 0.257 ms, p95 0.473 ms, max 4.781 ms (1501 frames). Both p95s are under the 1.5 ms line, so the overlay stays one layer. Numbers are in `docs/LATENCY.md`. The camera rows are empty until the owner's iPad session.
+- `scripts/build-device.sh` builds Debug for a generic iPad and installs with `devicectl` when one is connected. The device SDK compile succeeds with signing turned off. The signed build stops before compile: Xcode reports "PLA Update available" (agree to the latest Program License Agreement) and no provisioning profile for `com.studyszn.xournal`. Team `VCHP3V7CQM`, automatic signing. Simulator builds stay ad-hoc.
+
+Deviations:
+
+- This SDK's `CATransaction` has no `addCommitHandler`. The HUD uses the transaction completion block, which runs when the group commits and, with no animation, after `display()`.
+- UI-test launches ignore saved Finger draws, pen type, and stabiliser unless `-xwKeepPrefs`. The relaunch test sets that flag. A normal launch still takes Finger draws from `UIPencilInteraction.prefersPencilOnlyDrawing` until the user changes it.
+- Tile bitmaps stay RGBA. Whether they are converted at commit is a device check ("Color Copied Images"), not a change made here.
+- The camera test and the HUD's on-device percentiles were not measured. No iPad was connected.
+
+iPad check, in this order: draw at the top of page 1, then after scrolling to page 3; pinch with the tracker off; flick, then pen down while the page glides; underline across the page, undo, write at once; Time Profiler on a 20-second scribble and on small handwriting; highlighter over dark ink, wet and committed; camera test against GoodNotes and xournal-web, three apps, numbers into `docs/LATENCY.md`. On the same session: light, medium, and heavy pressure with the fountain pen; ball pen even; Light stabiliser; palm down then write; a finger scroll right after hovering the pen.
 
 ## M2a — Read `.xopp`
 

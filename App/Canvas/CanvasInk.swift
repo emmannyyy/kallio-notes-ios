@@ -26,6 +26,20 @@ extension CanvasViewController {
         }
         toolbar.onUndo = { [weak self] in self?.performUndo() }
         toolbar.onRedo = { [weak self] in self?.performRedo() }
+        toolbar.onPenType = { [weak self] type in
+            self?.setPenType(type, save: true)
+        }
+        toolbar.onStabilizer = { [weak self] level in
+            self?.setStabilizer(level, save: true)
+        }
+        toolbar.onFingerDrawsMenu = { [weak self] on in
+            self?.setFingerDraws(on, save: true)
+        }
+        let tools = ToolState.load()
+        setPenType(tools.penType, save: false)
+        setStabilizer(tools.stabilizer, save: false)
+        penSeen = tools.penSeen
+        setFingerDraws(tools.fingerDraws, save: false)
 
         let finger = NSNumber(value: UITouch.TouchType.direct.rawValue)
         scrollView.panGestureRecognizer.allowedTouchTypes = [finger]
@@ -45,6 +59,12 @@ extension CanvasViewController {
         strokeGesture.onCancel = { [weak self] in
             self?.inkCancelled()
         }
+        strokeGesture.onEstimate = { [weak self] touch in
+            guard let index = touch.estimationUpdateIndex?.intValue else { return }
+            guard let pressure = PencilSampling.pressure(of: touch) else { return }
+            self?.pipeline.updateEstimatedForce(index: index, pressure: pressure)
+        }
+        palm.attach(scrollView)
         scrollView.requiresFailure = { [weak self] gesture, other in
             guard let self, self.fingerDraws, other === self.strokeGesture else { return false }
             return gesture === self.scrollView.panGestureRecognizer || gesture === self.scrollView.pinchGestureRecognizer
@@ -55,27 +75,54 @@ extension CanvasViewController {
         if let index = args.firstIndex(of: "-xwReplay"), args.index(after: index) < args.endIndex {
             let name = args[args.index(after: index)]
             if !name.hasPrefix("-") {
-                replayStrokes = StrokeReplay.load(named: name) ?? []
+                let file = StrokeReplay.load(named: name)
+                replayStrokes = file?.strokes ?? []
+                replayPan = file?.panPoints
+                if let age = file?.panAgeMs { replayPanAgeMs = age }
                 if replayStrokes.isEmpty {
                     replayError = "missing \(name)"
                 }
                 runReplayButton.isHidden = !debug.uiTest
             }
         }
-        if args.contains("-xwFingerDraws") {
-            setFingerDraws(true)
+    }
+
+    func setPenType(_ type: PenType, save: Bool) {
+        guard !penDown else { return }
+        penType = type
+        if save {
+            let state = ToolState(penType: type, stabilizer: stabilizerLevel, fingerDraws: fingerDraws, penSeen: penSeen)
+            state.savePenType()
         }
+        toolbar.setOptions(penType: penType, stabilizer: stabilizerLevel, fingerDraws: fingerDraws)
+        publishDebug()
+    }
+
+    func setStabilizer(_ level: StabilizerLevel, save: Bool) {
+        guard !penDown else { return }
+        stabilizerLevel = level
+        if save {
+            let state = ToolState(penType: penType, stabilizer: level, fingerDraws: fingerDraws, penSeen: penSeen)
+            state.saveStabilizer()
+        }
+        toolbar.setOptions(penType: penType, stabilizer: stabilizerLevel, fingerDraws: fingerDraws)
+        publishDebug()
     }
 
     @objc func toggleFingerDraws() {
-        setFingerDraws(!fingerDraws)
+        setFingerDraws(!fingerDraws, save: true)
     }
 
-    func setFingerDraws(_ on: Bool) {
+    func setFingerDraws(_ on: Bool, save: Bool) {
         guard !penDown else { return }
         fingerDraws = on
         strokeGesture.setFingerDraws(on)
         fingerButton.accessibilityValue = on ? "on" : "off"
+        if save {
+            let state = ToolState(penType: penType, stabilizer: stabilizerLevel, fingerDraws: on, penSeen: penSeen)
+            state.saveFingerDraws()
+        }
+        toolbar.setOptions(penType: penType, stabilizer: stabilizerLevel, fingerDraws: fingerDraws)
         publishDebug()
     }
 
@@ -84,6 +131,20 @@ extension CanvasViewController {
         replayDone = false
         wetView.meter.reset()
         publishHashes = false
+        if let pan = replayPan {
+            let start = scrollView.contentOffset
+            let zoom = scrollView.zoomScale
+            let now = ProcessInfo.processInfo.systemUptime * 1000
+            palm.simulateGesture(
+                savedOffset: start,
+                savedZoom: zoom,
+                startedAt: now - replayPanAgeMs,
+                moved: pan,
+                active: true
+            )
+            scrollView.setContentOffset(CGPoint(x: start.x, y: start.y + pan), animated: false)
+            _ = palm.rollBackIfNeeded(penAt: now)
+        }
         let clock = ProcessInfo.processInfo.systemUptime * 1000
         for stroke in replayStrokes {
             guard scrollView.pageViews.indices.contains(stroke.page) else { continue }
@@ -101,7 +162,8 @@ extension CanvasViewController {
                 InkSample(
                     x: min(max(0, sample.x), anchor.pageWidth),
                     y: min(max(0, sample.y), anchor.pageHeight),
-                    time: clock + sample.time
+                    time: clock + sample.time,
+                    pressure: sample.pressure
                 )
             }
             guard let first = samples.first else { continue }
@@ -115,7 +177,10 @@ extension CanvasViewController {
                 width: stroke.width,
                 sample: first,
                 view: InkGeometry.inkView(anchor: anchor),
-                clip: InkGeometry.pageClip(anchor: anchor)
+                clip: InkGeometry.pageClip(anchor: anchor),
+                penType: penType,
+                stabilizer: stabilizerLevel,
+                pointer: "pen"
             )
             wetView.layer.displayIfNeeded()
             if samples.count > 1 {
@@ -211,6 +276,16 @@ extension CanvasViewController {
 
     private func inkBegan(_ touch: UITouch, _ event: UIEvent) {
         guard !penDown else { return }
+        let penAt = touch.timestamp * 1000
+        if touch.type == .pencil {
+            palm.notePen(at: penAt, event: event)
+            if !penSeen {
+                penSeen = true
+                let state = ToolState(penType: penType, stabilizer: stabilizerLevel, fingerDraws: fingerDraws, penSeen: true)
+                state.savePenSeen()
+            }
+            _ = palm.rollBackIfNeeded(penAt: penAt)
+        }
         scrollView.stopMotion()
         scrollView.snapPageOrigins()
         guard let pageView = pageView(for: touch) else { return }
@@ -230,7 +305,7 @@ extension CanvasViewController {
         )
         self.anchor = anchor
         setPenDown(true)
-        let sample = inkSample(touch, anchor: anchor)
+        let sample = inkSample(touch, anchor: anchor, estimate: true)
         pipeline.begin(
             pageIndex: anchor.pageIndex,
             pageWidth: anchor.pageWidth,
@@ -240,22 +315,32 @@ extension CanvasViewController {
             width: inkWidth,
             sample: sample,
             view: InkGeometry.inkView(anchor: anchor),
-            clip: InkGeometry.pageClip(anchor: anchor)
+            clip: InkGeometry.pageClip(anchor: anchor),
+            penType: penType,
+            stabilizer: stabilizerLevel,
+            pointer: touch.type == .pencil ? "pen" : "touch"
         )
-        _ = event
+        hud.drawing = true
+        noteDelivery(touch, event)
+        hud.armCommit()
     }
 
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
         guard penDown, let anchor else { return }
+        if touch.type == .pencil {
+            palm.notePen(at: touch.timestamp * 1000, event: event)
+        }
         if scrollView.contentOffset != anchor.contentOffset || abs(scrollView.zoomScale - anchor.zoom) > 0.0001 {
             scrollView.performWithoutEvents {
                 scrollView.setZoomScale(anchor.zoom, animated: false)
                 scrollView.setContentOffset(anchor.contentOffset, animated: false)
             }
         }
-        let coalesced = (event.coalescedTouches(for: touch) ?? [touch]).map { inkSample($0, anchor: anchor) }
-        let predicted = (event.predictedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor) }
+        let coalesced = (event.coalescedTouches(for: touch) ?? [touch]).map { inkSample($0, anchor: anchor, estimate: true) }
+        let predicted = (event.predictedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor, estimate: false) }
+        noteDelivery(touch, event)
         pipeline.move(coalesced: coalesced, predicted: predicted)
+        hud.armCommit()
     }
 
     private func inkEnded(_ touch: UITouch, _ event: UIEvent) {
@@ -263,12 +348,22 @@ extension CanvasViewController {
             setPenDown(false)
             return
         }
-        let coalesced = (event.coalescedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor) }
-        let sample = inkSample(touch, anchor: anchor)
+        let coalesced = (event.coalescedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor, estimate: false) }
+        let sample = inkSample(touch, anchor: anchor, estimate: false)
+        if touch.type == .pencil {
+            palm.notePen(at: touch.timestamp * 1000, event: event)
+        }
         setPenDown(false)
         self.anchor = nil
-        guard let stroke = pipeline.end(coalesced: coalesced, sample: sample) else { return }
+        hud.drawing = false
+        let started = CACurrentMediaTime()
+        guard let stroke = pipeline.end(coalesced: coalesced, sample: sample) else {
+            hud.refresh(force: true)
+            return
+        }
         commit(stroke, pageIndex: anchor.pageIndex)
+        hud.notePenUp(milliseconds: (CACurrentMediaTime() - started) * 1000, tiles: counters.lastCommitTiles)
+        hud.refresh(force: true)
         publishDebug()
     }
 
@@ -328,10 +423,24 @@ extension CanvasViewController {
 
     /// Viewport point. The scroll view's own coordinate system already has its origin at
     /// `contentOffset`, so a point read there must not have the offset added again.
-    private func inkSample(_ touch: UITouch, anchor: StrokeAnchor) -> InkSample {
+    private func noteDelivery(_ touch: UITouch, _ event: UIEvent) {
+        let now = CACurrentMediaTime()
+        let coalesced = event.coalescedTouches(for: touch) ?? [touch]
+        let newest = coalesced.map(\.timestamp).max() ?? touch.timestamp
+        hud.beginDelivery(ageMs: (now - newest) * 1000, coalesced: coalesced.count, now: now)
+    }
+
+    private func inkSample(_ touch: UITouch, anchor: StrokeAnchor, estimate: Bool) -> InkSample {
         let screen = touch.preciseLocation(in: wetView)
         let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
-        return InkSample(x: point.x, y: point.y, time: touch.timestamp * 1000)
+        let index: Int? = estimate && PencilSampling.expectsForceUpdate(touch) ? touch.estimationUpdateIndex?.intValue : nil
+        return InkSample(
+            x: point.x,
+            y: point.y,
+            time: touch.timestamp * 1000,
+            pressure: PencilSampling.pressure(of: touch),
+            estimateIndex: index
+        )
     }
 
     private func pageView(for touch: UITouch) -> PageView? {

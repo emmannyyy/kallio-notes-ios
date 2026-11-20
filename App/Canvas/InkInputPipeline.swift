@@ -8,6 +8,18 @@ struct InkSample {
     var x: Double
     var y: Double
     var time: Double
+    /// Raw stylus pressure, 0…1. Nil for a finger. The pipeline applies the fountain curve.
+    var pressure: Double?
+    /// `estimationUpdateIndex` when this sample's force is still an estimate. Predicted samples leave it nil.
+    var estimateIndex: Int?
+
+    init(x: Double, y: Double, time: Double, pressure: Double? = nil, estimateIndex: Int? = nil) {
+        self.x = x
+        self.y = y
+        self.time = time
+        self.pressure = pressure
+        self.estimateIndex = estimateIndex
+    }
 }
 
 /// Frozen at pen-down: `pageView.frame`, `zoomScale`, `contentOffset`, screen scale.
@@ -63,10 +75,20 @@ enum InkGeometry {
 final class InkInputPipeline {
     private weak var surface: WetInkSurface?
     private let counters: PerfCounters
+    private struct EstimateSlot {
+        var index = 0
+        var first = 0
+        var count = 0
+        var used = false
+    }
+
     private var planner: WetInkPlanner?
     private var predicted: [Sample] = []
     private var previousTime = 0.0
     private var pageClip: CGRect?
+    private var stab: Stabilizer?
+    private var usePressure = false
+    private var estimateSlots = [EstimateSlot](repeating: EstimateSlot(), count: 64)
     private(set) var pageIndex = 0
     private(set) var isDrawing = false
 
@@ -84,26 +106,44 @@ final class InkInputPipeline {
         width: Double,
         sample: InkSample,
         view: InkView,
-        clip: CGRect? = nil
+        clip: CGRect? = nil,
+        penType: PenType = .fountain,
+        stabilizer: StabilizerLevel = .off,
+        pointer: String = "mouse"
     ) {
         // A fresh backing store on every pen-down is the first-dot cost. Clear only
         // when the overlay still shows ink (a cancelled stroke, or a hold we did not hand off).
         let dirty = surface?.hasInk == true
         planner = nil
         predicted = []
+        stab = nil
         isDrawing = false
+        clearEstimates()
         pageClip = clip
+        // Read once per stroke. Fountain uses the web curve; ball and highlighter do not.
+        usePressure = tool == .pen && penType == .fountain && pointer == "pen"
         if dirty {
             surface?.clearInk()
         }
         guard let surface, surface.canvasWidth > 0, surface.canvasHeight > 0 else { return }
+        let curved = widthFactor(sample.pressure)
         let draft = beginStroke(
             tool,
             color: color,
             width: width,
-            sample: Sample(x: sample.x, y: sample.y, pressure: nil)
+            sample: Sample(x: sample.x, y: sample.y, pressure: curved),
+            options: BeginOptions(pressure: usePressure)
         )
         previousTime = sampleTime(timeStamp: sample.time, previous: 0)
+        stab = makeStabilizer(
+            stabilizer,
+            pointerType: pointer,
+            first: Sample(x: sample.x, y: sample.y, pressure: curved),
+            firstTime: sample.time
+        )
+        if let index = sample.estimateIndex {
+            rememberEstimate(index, first: 0, count: 1)
+        }
         let planner = WetInkPlanner(
             canvasWidth: surface.canvasWidth,
             canvasHeight: surface.canvasHeight,
@@ -122,13 +162,35 @@ final class InkInputPipeline {
     }
 
     func move(coalesced: [InkSample], predicted predictedSamples: [InkSample]) {
-        guard let planner else { return }
+        guard planner != nil else { return }
         for sample in coalesced {
-            let time = sampleTime(timeStamp: sample.time, previous: previousTime)
-            previousTime = time
-            _ = extendStroke(planner.draft, Sample(x: sample.x, y: sample.y, pressure: nil))
+            store(sample, recordEstimate: true)
         }
-        predicted = predictedSamples.map { Sample(x: $0.x, y: $0.y, pressure: nil) }
+        predicted = predictedTail(predictedSamples)
+        invalidate()
+    }
+
+    /// A corrected Pencil force. Rewrites only points that are still in the unbaked tail.
+    func updateEstimatedForce(index: Int, pressure: Double) {
+        guard let planner, usePressure, let slot = estimateSlots.first(where: { $0.used && $0.index == index }) else { return }
+        guard slot.first >= planner.bakedIndex else { return }
+        let curved = fountainPressure(min(1, max(0, pressure)))
+        let z = curved * planner.draft.width
+        let total = planner.draft.points.count
+        if slot.count <= 0 {
+            guard slot.first < total else { return }
+            planner.draft.points[slot.first].z = z
+        } else {
+            let end = min(total, slot.first + slot.count)
+            let n = end - slot.first
+            guard n > 0 else { return }
+            let startZ = slot.first > 0 ? planner.draft.points[slot.first - 1].z : z
+            for offset in 0..<n {
+                let t = Double(offset + 1) / Double(n)
+                planner.draft.points[slot.first + offset].z = startZ + (z - startZ) * t
+            }
+        }
+        planner.markStale(from: slot.first)
         invalidate()
     }
 
@@ -138,15 +200,18 @@ final class InkInputPipeline {
     func end(coalesced: [InkSample], sample: InkSample) -> Stroke? {
         guard let planner else { return nil }
         for item in coalesced {
-            let time = sampleTime(timeStamp: item.time, previous: previousTime)
-            previousTime = time
-            _ = extendStroke(planner.draft, Sample(x: item.x, y: item.y, pressure: nil))
+            store(item, recordEstimate: false)
         }
-        let time = sampleTime(timeStamp: sample.time, previous: previousTime)
-        previousTime = time
+        let curved = widthFactor(sample.pressure)
+        let release = Sample(x: sample.x, y: sample.y, pressure: curved)
+        if let stab {
+            _ = stabilizeEnd(planner.draft, stab, release)
+        }
         predicted = []
         isDrawing = false
-        return finishStroke(planner.draft, Sample(x: sample.x, y: sample.y, pressure: nil))
+        self.stab = nil
+        clearEstimates()
+        return finishStroke(planner.draft, release)
     }
 
     func end(sample: InkSample) -> Stroke? {
@@ -178,8 +243,10 @@ final class InkInputPipeline {
     func cancel() {
         planner = nil
         predicted = []
+        stab = nil
         isDrawing = false
         pageClip = nil
+        clearEstimates()
         surface?.setHighlighterCompositing(false)
         if surface?.hasInk == true {
             surface?.clearInk()
@@ -211,6 +278,66 @@ final class InkInputPipeline {
             opaqueOverlay: true
         )
         context.restoreGState()
+    }
+
+    /// Fountain factor, or nil when this stroke ignores pressure. Zero stays zero (pen lifting).
+    private func widthFactor(_ pressure: Double?) -> Double? {
+        guard usePressure, let pressure, pressure.isFinite else { return nil }
+        return fountainPressure(min(1, max(0, pressure)))
+    }
+
+    private func store(_ sample: InkSample, recordEstimate: Bool) {
+        guard let planner else { return }
+        let time = sampleTime(timeStamp: sample.time, previous: previousTime)
+        previousTime = time
+        let curved = widthFactor(sample.pressure)
+        let raw = Sample(x: sample.x, y: sample.y, pressure: curved)
+        let smoothed: Sample
+        if let stab {
+            guard let pushed = stab.push(raw, time: time) else { return }
+            smoothed = pushed
+        } else {
+            smoothed = raw
+        }
+        let before = planner.draft.points.count
+        _ = extendStroke(planner.draft, smoothed)
+        if recordEstimate, let index = sample.estimateIndex {
+            rememberEstimate(index, first: before, count: planner.draft.points.count - before)
+        }
+    }
+
+    /// Stabilised points are already in the draft. The tail then runs to the real nib, then the prediction.
+    /// Predicted samples go through a copy of the stabiliser.
+    private func predictedTail(_ samples: [InkSample]) -> [Sample] {
+        guard let stab else {
+            return samples.map { Sample(x: $0.x, y: $0.y, pressure: widthFactor($0.pressure)) }
+        }
+        var extra: [Sample] = [stab.raw]
+        extra.reserveCapacity(samples.count + 1)
+        let copy = stab.copy()
+        for sample in samples {
+            let raw = Sample(x: sample.x, y: sample.y, pressure: widthFactor(sample.pressure))
+            if let smoothed = copy.push(raw, time: sample.time) {
+                extra.append(smoothed)
+            }
+        }
+        return extra
+    }
+
+    private func rememberEstimate(_ index: Int, first: Int, count: Int) {
+        if let slot = estimateSlots.firstIndex(where: { $0.used && $0.index == index }) {
+            estimateSlots[slot].first = first
+            estimateSlots[slot].count = count
+            return
+        }
+        guard let free = estimateSlots.firstIndex(where: { !$0.used }) else { return }
+        estimateSlots[free] = EstimateSlot(index: index, first: first, count: count, used: true)
+    }
+
+    private func clearEstimates() {
+        for slot in estimateSlots.indices {
+            estimateSlots[slot].used = false
+        }
     }
 
     private func invalidate() {

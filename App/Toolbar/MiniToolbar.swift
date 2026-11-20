@@ -8,6 +8,13 @@ final class MiniToolbar: UIView {
     var onColor: ((Rgba) -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
+    var onPenType: ((PenType) -> Void)?
+    var onStabilizer: ((StabilizerLevel) -> Void)?
+    var onFingerDrawsMenu: ((Bool) -> Void)?
+
+    private var penType: PenType = .fountain
+    private var stabilizer: StabilizerLevel = .light
+    private var fingerDraws = false
 
     private let penButton = UIButton(type: .system)
     private let highlighterButton = UIButton(type: .system)
@@ -17,6 +24,7 @@ final class MiniToolbar: UIView {
     private var colorButtons: [UIButton] = []
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
+    private let optionsButton = UIButton(type: .system)
     private var tool: DrawingTool = .pen
 
     private let penWidths = [0.85, 1.41, 2.26]
@@ -59,9 +67,12 @@ final class MiniToolbar: UIView {
         }
         style(undoButton, title: "Undo", identifier: "undo", action: #selector(undo))
         style(redoButton, title: "Redo", identifier: "redo", action: #selector(redo))
+        style(optionsButton, title: "Opts", identifier: "tool-options", action: #selector(noop))
+        optionsButton.showsMenuAsPrimaryAction = true
+        optionsButton.menu = makeMenu()
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for button in [penButton, highlighterButton, fineButton, mediumButton, thickButton, undoButton, redoButton] {
+        for button in [penButton, highlighterButton, fineButton, mediumButton, thickButton, optionsButton, undoButton, redoButton] {
             addSubview(button)
         }
         mark(penButton, on: true)
@@ -73,6 +84,13 @@ final class MiniToolbar: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func setOptions(penType: PenType, stabilizer: StabilizerLevel, fingerDraws: Bool) {
+        self.penType = penType
+        self.stabilizer = stabilizer
+        self.fingerDraws = fingerDraws
+        optionsButton.menu = makeMenu()
+    }
+
     /// Called only when `canUndo` or `canRedo` actually changes.
     func setHistory(canUndo: Bool, canRedo: Bool) {
         undoButton.isEnabled = canUndo
@@ -82,7 +100,7 @@ final class MiniToolbar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let buttons = [penButton, highlighterButton, fineButton, mediumButton, thickButton]
-            + colorButtons + [undoButton, redoButton]
+            + colorButtons + [optionsButton, undoButton, redoButton]
         let gap: CGFloat = 4
         let count = CGFloat(buttons.count)
         let width = max(36, (bounds.width - gap * (count + 1)) / count)
@@ -145,4 +163,28 @@ final class MiniToolbar: UIView {
 
     @objc private func undo() { onUndo?() }
     @objc private func redo() { onRedo?() }
+    @objc private func noop() {}
+
+    private func makeMenu() -> UIMenu {
+        let fountain = UIAction(title: "Fountain pen", state: penType == .fountain ? .on : .off) { [weak self] _ in
+            self?.onPenType?(.fountain)
+        }
+        let ball = UIAction(title: "Ball pen", state: penType == .ball ? .on : .off) { [weak self] _ in
+            self?.onPenType?(.ball)
+        }
+        let off = UIAction(title: "Stabiliser off", state: stabilizer == .off ? .on : .off) { [weak self] _ in
+            self?.onStabilizer?(.off)
+        }
+        let light = UIAction(title: "Stabiliser light", state: stabilizer == .light ? .on : .off) { [weak self] _ in
+            self?.onStabilizer?(.light)
+        }
+        let strong = UIAction(title: "Stabiliser strong", state: stabilizer == .strong ? .on : .off) { [weak self] _ in
+            self?.onStabilizer?(.strong)
+        }
+        let finger = UIAction(title: "Finger draws", state: fingerDraws ? .on : .off) { [weak self] _ in
+            guard let self else { return }
+            self.onFingerDrawsMenu?(!self.fingerDraws)
+        }
+        return UIMenu(title: "Pen", children: [fountain, ball, off, light, strong, finger])
+    }
 }

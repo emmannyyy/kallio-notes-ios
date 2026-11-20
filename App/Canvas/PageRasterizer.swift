@@ -43,6 +43,8 @@ final class PageRasterizer {
     private var running: [String: Int] = [:]
     private var pumping = false
     private var sequence = 0
+    /// Fired on the main thread once a job has landed and nothing else is queued.
+    var onBecameIdle: (() -> Void)?
     var pdfDocument: PdfDocumentHandle?
     let images = ImageCache()
     var assets = PdfAssetBag()
@@ -113,7 +115,7 @@ final class PageRasterizer {
     var isIdle: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return pending.isEmpty && running.isEmpty && !pumping
+        return pending.isEmpty && running.isEmpty
     }
 
     func hasCurrentJob(id: String) -> Bool {
@@ -361,6 +363,12 @@ final class PageRasterizer {
     private func releaseRunning(id: String, token: Int) {
         lock.lock()
         if running[id] == token { running[id] = nil }
+        let idle = pending.isEmpty && running.isEmpty
         lock.unlock()
+        guard idle else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isIdle else { return }
+            self.onBecameIdle?()
+        }
     }
 }

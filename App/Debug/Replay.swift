@@ -10,13 +10,26 @@ struct ReplayStroke {
     var samples: [InkSample]
 }
 
+struct ReplayFile {
+    var strokes: [ReplayStroke]
+    /// A finger pan, in points, that the pen then lands on. Used by the palm-rollback replay.
+    var panPoints: Double?
+    var panAgeMs: Double?
+}
+
 enum StrokeReplay {
-    static func load(named name: String) -> [ReplayStroke]? {
+    static func load(named name: String) -> ReplayFile? {
         guard let url = url(named: name), let data = try? Data(contentsOf: url) else { return nil }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let strokes = root["strokes"] as? [[String: Any]] else { return nil }
         let parsed = strokes.compactMap(parse)
-        return parsed.isEmpty ? nil : parsed
+        guard !parsed.isEmpty else { return nil }
+        let palm = root["palm"] as? [String: Any]
+        return ReplayFile(
+            strokes: parsed,
+            panPoints: (palm?["pan"] as? NSNumber)?.doubleValue,
+            panAgeMs: (palm?["delayMs"] as? NSNumber)?.doubleValue
+        )
     }
 
     private static func url(named name: String) -> URL? {
@@ -48,7 +61,8 @@ enum StrokeReplay {
             guard let x = (sample["x"] as? NSNumber)?.doubleValue,
                   let y = (sample["y"] as? NSNumber)?.doubleValue else { return nil }
             let time = (sample["t"] as? NSNumber)?.doubleValue ?? 0
-            return InkSample(x: x, y: y, time: time)
+            let pressure = (sample["p"] as? NSNumber)?.doubleValue
+            return InkSample(x: x, y: y, time: time, pressure: pressure)
         }
         guard points.count >= 2 else { return nil }
         return ReplayStroke(tool: tool, color: color, width: width, page: page, samples: points)

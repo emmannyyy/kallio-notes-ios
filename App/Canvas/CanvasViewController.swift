@@ -34,8 +34,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var lastStrokeX = 0.0
     var lastStrokeY = 0.0
     var drawingTool: DrawingTool = .pen
+    var penType: PenType = .fountain
+    var stabilizerLevel: StabilizerLevel = .light
+    var penSeen = false
     var inkColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     var inkWidth = 1.41
+    let palm = PalmGuardController()
+    let hover = HoverController()
+    let hud = LatencyHUD()
+    var replayPan: Double?
+    var replayPanAgeMs = 100.0
     let fingerButton = UIButton(type: .system)
     let runReplayButton = UIButton(type: .system)
     let forceRerenderButton = UIButton(type: .system)
@@ -69,6 +77,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
         scrollView.load(document)
+        rasterizer.onBecameIdle = { [weak self] in
+            self?.publishDebug()
+        }
         scrollView.onEvent = { [weak self] event in
             guard let self else { return }
             if event == .scroll || event == .zooming, self.wetHold != nil || self.heldHold != nil {
@@ -87,6 +98,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         indicator.text = "1 / \(document.pages.count)"
         view.addSubview(indicator)
         view.addSubview(debug.view)
+        hover.attach(to: view)
+        hud.install(in: view)
+        hud.displayMilliseconds = { [weak self] in self?.wetView.meter.last ?? 0 }
         configureChrome()
         let args = ProcessInfo.processInfo.arguments
         let uiTest = args.contains("-xwUITest")
@@ -348,7 +362,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     private func install(_ key: PageRasterizer.TileKey, image: CGImage) {
         guard key.backdrop == rasterizer.backdrops.epoch else { return }
-        guard key.page < document.pages.count, document.pages[key.page].revision == key.revision else { return }
+        guard key.page < document.pages.count else { return }
+        if document.pages[key.page].revision != key.revision {
+            // The page changed while this bitmap was in flight (undo, then a new stroke).
+            // Ask again with the current revision instead of leaving the stale pixels.
+            if !penDown {
+                markFrameDirty()
+                sync(.settled, refreshPreviews: false)
+            }
+            return
+        }
         let pageView = scrollView.pageViews[key.page]
         let index = TileIndex(column: key.column, row: key.row)
         guard let record = pageView.tiles.records[index] else { return }
@@ -561,6 +584,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         runReplayButton.frame = CGRect(x: 350, y: top + 8, width: 88, height: 32)
         forceRerenderButton.frame = CGRect(x: 446, y: top + 8, width: 108, height: 32)
         ghostButton.frame = CGRect(x: 560, y: top + 8, width: 72, height: 32)
+        hud.label.frame = CGRect(x: 12, y: top + 44, width: min(420, width - 24), height: 48)
         exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
         missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
@@ -595,6 +619,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "canRedo": coordinator?.canRedo ?? false,
             "tool": drawingTool.rawValue,
             "fingerDraws": fingerDraws,
+            "penType": penType.rawValue,
+            "stabilizer": stabilizerLevel.rawValue,
+            "penSeen": penSeen,
             "zoom": Double(scrollView.zoomScale),
             "offsetY": Double(scrollView.contentOffset.y),
             "screenScale": Double(scrollView.screenScale),

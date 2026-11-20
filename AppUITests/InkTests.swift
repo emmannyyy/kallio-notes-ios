@@ -130,17 +130,18 @@ final class InkTests: XCTestCase {
         XCTAssertTrue(waitUntil(debug, timeout: 120) { report in
             report["replayDone"] as? Bool == true
         }, debug.label)
+        let epoch = number(json(debug.label), "tileEpoch")
         app.buttons["ghost-check"].tap()
         XCTAssertTrue(waitUntil(debug, timeout: 40) { report in
-            report["rasterIdle"] as? Bool == true && strokes(report).reduce(0, +) >= 1
+            report["rasterIdle"] as? Bool == true && number(report, "tileEpoch") > epoch
         }, debug.label)
         let before = json(debug.label)["tileHashes"] as? [String: String] ?? [:]
         XCTAssertFalse(before.isEmpty, debug.label)
-        let epoch = number(json(debug.label), "tileEpoch")
+        let after = number(json(debug.label), "tileEpoch")
         let ready = number(json(debug.label), "tilesReady")
         app.buttons["force-rerender"].tap()
         XCTAssertTrue(waitUntil(debug, timeout: 40) { report in
-            number(report, "tileEpoch") >= epoch + ready && report["settled"] as? Bool == true
+            number(report, "tileEpoch") >= after + ready && report["settled"] as? Bool == true
         }, debug.label)
         let rerendered = json(debug.label)["tileHashes"] as? [String: String] ?? [:]
         XCTAssertEqual(rerendered, before, debug.label)
@@ -164,6 +165,86 @@ final class InkTests: XCTestCase {
         )
     }
 
+    func testFountainSavesAWidthListAndBallSavesOne() {
+        let fountain = launchReplay("pressure", extra: ["-xwPenType", "fountain", "-xwStabilizer", "off"])
+        let debug = fountain.staticTexts["xw-debug"]
+        fountain.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { $0["replayDone"] as? Bool == true }, debug.label)
+        let fountainWidths = widths(json(debug.label)["lastStrokeXML"] as? String ?? "")
+        XCTAssertGreaterThan(fountainWidths.count, 1, debug.label)
+        let nominal = fountainWidths[0]
+        for width in fountainWidths.dropFirst() {
+            XCTAssertGreaterThanOrEqual(width, nominal * 0.35)
+            XCTAssertLessThanOrEqual(width, nominal * 1.35)
+        }
+
+        let ball = launchReplay("pressure", extra: ["-xwPenType", "ball", "-xwStabilizer", "off"])
+        let ballDebug = ball.staticTexts["xw-debug"]
+        ball.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(ballDebug, timeout: 30) { $0["replayDone"] as? Bool == true }, ballDebug.label)
+        let ballWidths = widths(json(ballDebug.label)["lastStrokeXML"] as? String ?? "")
+        XCTAssertEqual(ballWidths.count, 1, ballDebug.label)
+    }
+
+    func testPalmRollbackRestoresTheOffset() {
+        let app = launchReplay("palm-rollback")
+        let debug = app.staticTexts["xw-debug"]
+        let beforeOffset = number(json(debug.label), "offsetY")
+        let beforeStrokes = strokes(json(debug.label)).reduce(0, +)
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["replayDone"] as? Bool == true
+        }, debug.label)
+        let report = json(debug.label)
+        XCTAssertEqual(number(report, "offsetY"), beforeOffset, accuracy: 1, debug.label)
+        XCTAssertEqual(strokes(report).reduce(0, +), beforeStrokes + 1, debug.label)
+    }
+
+    func testPenSeenFingerPansAndDoesNotDraw() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwPenSeen", "1"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(debug) { report in
+            report["settled"] as? Bool == true && report["penSeen"] as? Bool == true && report["fingerDraws"] as? Bool == false
+        })
+        let before = strokes(json(debug.label))
+        let beforeOffset = number(json(debug.label), "offsetY")
+        let scroll = app.scrollViews["document-scroll"]
+        let spot = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        spot.hover()
+        let bottom = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        let top = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        bottom.press(forDuration: 0.01, thenDragTo: top)
+        XCTAssertTrue(waitUntil(debug, timeout: 8) { report in
+            strokes(report) == before && abs(number(report, "offsetY") - beforeOffset) > 12
+        }, debug.label)
+    }
+
+    func testStabilizerSurvivesRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        app.buttons["tool-options"].tap()
+        let strong = app.buttons["Stabiliser strong"]
+        let menu = app.menuItems["Stabiliser strong"]
+        if strong.waitForExistence(timeout: 3) {
+            strong.tap()
+        } else {
+            XCTAssertTrue(menu.waitForExistence(timeout: 3))
+            menu.tap()
+        }
+        XCTAssertTrue(waitUntil(debug) { $0["stabilizer"] as? String == "strong" }, debug.label)
+        app.terminate()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwKeepPrefs", "1"]
+        app.launch()
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(debug) { $0["stabilizer"] as? String == "strong" }, debug.label)
+    }
+
     func testHighlighterAppendMatchesFullRender() {
         let app = launchReplay("highlighter")
         let debug = app.staticTexts["xw-debug"]
@@ -185,9 +266,9 @@ final class InkTests: XCTestCase {
         XCTAssertEqual(rerendered, beforeHashes, debug.label)
     }
 
-    private func launchReplay(_ name: String) -> XCUIApplication {
+    private func launchReplay(_ name: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-xwUITest", "1", "-xwReplay", name]
+        app.launchArguments = ["-xwUITest", "1", "-xwReplay", name] + extra
         app.launch()
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
@@ -219,6 +300,13 @@ private func json(_ raw: String) -> [String: Any] {
 
 private func number(_ object: [String: Any], _ key: String) -> Double {
     (object[key] as? NSNumber)?.doubleValue ?? -1
+}
+
+private func widths(_ xml: String) -> [Double] {
+    guard let start = xml.range(of: "width=\"") else { return [] }
+    let rest = xml[start.upperBound...]
+    guard let end = rest.firstIndex(of: "\"") else { return [] }
+    return rest[..<end].split(separator: " ").compactMap { Double($0) }
 }
 
 private func intValue(_ object: [String: Any], _ key: String) -> Int {
