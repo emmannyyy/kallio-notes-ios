@@ -16,7 +16,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
-| M4a Eraser, squiggle, Pencil double-tap | logic done | `scripts/test.sh`: 316 tests, 0 failures. UI (ring, drag, double-tap) not built. |
+| M4a Eraser, squiggle, Pencil double-tap | done | `scripts/test.sh`: 316 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5), including the four eraser cases. |
 | M4b Toolbar, presets, prefs, keyboard | not started | |
 | M4c Hold-to-snap and shapes | logic done | Recogniser and shape strokes. UI (hold, shape tool) not built. |
 | M4d Ruler | logic done | Geometry only. The on-page ruler view is not built. |
@@ -442,6 +442,26 @@ Deviations:
 - Rotated or non-uniform text writes `matrix` and also legacy `x`/`y` (and the unscaled `size`), so Xournal++ 1.2 can open the file. A plain scale and move is still the web's `x`/`y` form, with no `matrix`. Links stay matrix-only, matching the web.
 - A rewritten image or teximage copies its `<attachment path>` child. The web writer still drops it. The golden compare is the web XML; the Swift file is that XML plus the attachment element.
 - `Math.round` is `floor(x + 0.5)`, which is what JavaScript does for the angles these tools use.
+
+### M4a — Eraser, squiggle, Pencil double-tap (UI)
+
+`scripts/test.sh`: 316 tests, 0 failures. `scripts/build-app.sh` succeeded. On 20 Nov 2026 the full UI suite passed on iPad Pro 11-inch (M5): `SmokeTests` 1, `CanvasShellTests` 1, `InkTests` 14, `ExportPdfTests` 1, `PdfBackgroundTests` 1, `LibraryTests` 7, `EraserTests` 4. 29 tests, 0 failures.
+
+- The mini toolbar has Eraser, Whole, and Split. Whole is `EraserMode.stroke` (the default). Split is `standard`. Sizes are the web's 2.83 / 8.5 / 12. The mode is `xournal-eraser-mode`. Squiggle-to-erase is on unless `xournal-squiggle` is `0`. UI-test launches ignore both saved values unless `-xwKeepPrefs`.
+- The ring sits on the wet view. Its radius is the eraser half-size in page points times the zoom, with a 3 pt white halo and a 1.25 pt dark stroke, the same pair as `drawRing`. It follows the nib during a drag and a Pencil hover while the eraser is selected.
+- One drag is one history step. `eraseAt` still applies each sample immediately. Tiles the removed or split strokes cross are rendered on the main thread, at most once per turn and once at pen-up. Every other tile is stamped to the new page revision, so the next sync does not repaint the page. `fullRepaints` is not incremented.
+- A pen stroke that `isSquiggle` deletes the elements it crosses and is not inserted. The path is the raw pen samples when the stabiliser is on, otherwise the stored points, with the sample times. One undo restores every deleted element.
+- Pencil double-tap reads `UIPencilInteraction.preferredTapAction`: switch to the eraser and back, switch to the previous tool, or show the colour palette / ink sizes. A Pencil Pro squeeze (`preferredSqueezeAction`, iOS 17.5) shows the Pen / Marker / Eraser palette, and does nothing when that setting is ignore.
+
+`EraserTests`: a stroke then an eraser pass through its middle in standard mode leaves 2 strokes, and one undo leaves 1. Whole-stroke leaves 0, and one undo leaves 1. A squiggle over two strokes leaves 0, the squiggle is not kept, and one undo leaves 2. An eraser drag through 16 short strokes in one band adds at most 8 `tileRenders`, fewer than the page's tile count, and `fullRepaints` does not change. One undo restores all 16.
+
+Deviations:
+
+- The ring is a shape layer on the wet view, not a paint on each page overlay. The radius and the two strokes match the web.
+- `runSystemShortcut` is left alone. There is no API here to run the user's chosen shortcut.
+- Generated eraser and squiggle replays are code (`erase-split`, `erase-squiggle`, `erase-dense`). `StrokeReplay.load` uses that code when there is no JSON file.
+
+iPad check: the ring follows the nib and appears on Pencil hover; erasing a dense page stays smooth; a scratch-out removes a word and "mmm" stays ink; double-tap switches to the eraser and back, matching Settings → Apple Pencil.
 
 ## M5a — Sync rules
 

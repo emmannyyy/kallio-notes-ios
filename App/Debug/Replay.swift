@@ -20,6 +20,8 @@ struct ReplayStroke {
     /// One predicted group per sample. Empty groups draw no tail.
     var predicted: [[InkSample]] = []
     var updates: [ReplayUpdate] = []
+    /// Fed to the eraser instead of the pen. The canvas's current mode and size are used.
+    var erases = false
 }
 
 struct ReplayFile {
@@ -31,22 +33,27 @@ struct ReplayFile {
 
 enum StrokeReplay {
     static func load(named name: String) -> ReplayFile? {
-        guard let url = url(named: name), let data = try? Data(contentsOf: url) else { return nil }
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let strokes = root["strokes"] as? [[String: Any]] ?? []
-        let parsed: [ReplayStroke]
-        if let script = root["script"] as? String {
-            parsed = generated(script)
-        } else {
-            parsed = strokes.compactMap(parse)
+        if let url = url(named: name),
+           let data = try? Data(contentsOf: url),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let strokes = root["strokes"] as? [[String: Any]] ?? []
+            let parsed: [ReplayStroke]
+            if let script = root["script"] as? String {
+                parsed = generated(script)
+            } else {
+                parsed = strokes.compactMap(parse)
+            }
+            guard !parsed.isEmpty else { return nil }
+            let palm = root["palm"] as? [String: Any]
+            return ReplayFile(
+                strokes: parsed,
+                panPoints: (palm?["pan"] as? NSNumber)?.doubleValue,
+                panAgeMs: (palm?["delayMs"] as? NSNumber)?.doubleValue
+            )
         }
+        let parsed = generated(name)
         guard !parsed.isEmpty else { return nil }
-        let palm = root["palm"] as? [String: Any]
-        return ReplayFile(
-            strokes: parsed,
-            panPoints: (palm?["pan"] as? NSNumber)?.doubleValue,
-            panAgeMs: (palm?["delayMs"] as? NSNumber)?.doubleValue
-        )
+        return ReplayFile(strokes: parsed)
     }
 
     private static func url(named name: String) -> URL? {
@@ -102,6 +109,12 @@ enum StrokeReplay {
             return [estimateForceStroke()]
         case "strong-tail":
             return [strongTailStroke()]
+        case "erase-split":
+            return eraseSplit()
+        case "erase-squiggle":
+            return eraseSquiggle()
+        case "erase-dense":
+            return eraseDense()
         default:
             return []
         }
@@ -154,6 +167,84 @@ enum StrokeReplay {
             page: 0,
             samples: samples,
             predicted: predicted
+        )
+    }
+
+    /// A horizontal pen line, then a vertical eraser pass through its middle.
+    private static func eraseSplit() -> [ReplayStroke] {
+        let blue = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        var line: [InkSample] = []
+        for i in 0...44 {
+            line.append(InkSample(x: 40 + Double(i) * 10, y: 200, time: Double(i) * 8, pressure: 0.5))
+        }
+        var pass: [InkSample] = []
+        for i in 0...20 {
+            pass.append(InkSample(x: 250, y: 160 + Double(i) * 4, time: Double(i) * 8))
+        }
+        return [
+            ReplayStroke(tool: .pen, color: blue, width: 1.41, page: 0, samples: line),
+            ReplayStroke(tool: .pen, color: blue, width: 8.5, page: 0, samples: pass, erases: true),
+        ]
+    }
+
+    /// Two pen strokes under a fast hatch. The hatch is a squiggle and must not be kept.
+    private static func eraseSquiggle() -> [ReplayStroke] {
+        let blue = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        let top = strokeLine(x0: 12, y0: 22, x1: 68, y1: 24, color: blue)
+        let bottom = strokeLine(x0: 12, y0: 58, x1: 68, y1: 60, color: blue)
+        var hatch: [InkSample] = []
+        var n = 0
+        for row in 0..<14 {
+            let y = Double(row * 6 + 10)
+            let xs: [Double]
+            if row % 2 == 0 {
+                xs = stride(from: 10, through: 70, by: 3).map { Double($0) }
+            } else {
+                xs = stride(from: 70, through: 10, by: -3).map { Double($0) }
+            }
+            for x in xs {
+                hatch.append(InkSample(x: x, y: y, time: Double(n) * 2, pressure: 0.6))
+                n += 1
+            }
+        }
+        return [
+            top,
+            bottom,
+            ReplayStroke(tool: .pen, color: blue, width: 1.2, page: 0, samples: hatch),
+        ]
+    }
+
+    /// Short strokes in one band, then one eraser drag through all of them.
+    private static func eraseDense() -> [ReplayStroke] {
+        let blue = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        var strokes: [ReplayStroke] = []
+        for i in 0..<16 {
+            let x = 50 + Double(i) * 28
+            strokes.append(strokeLine(x0: x, y0: 198, x1: x + 22, y1: 202, color: blue))
+        }
+        var pass: [InkSample] = []
+        var x = 30.0
+        var n = 0
+        while x <= 530 {
+            pass.append(InkSample(x: x, y: 200, time: Double(n) * 8))
+            x += 12
+            n += 1
+        }
+        strokes.append(ReplayStroke(tool: .pen, color: blue, width: 8.5, page: 0, samples: pass, erases: true))
+        return strokes
+    }
+
+    private static func strokeLine(x0: Double, y0: Double, x1: Double, y1: Double, color: Rgba) -> ReplayStroke {
+        ReplayStroke(
+            tool: .pen,
+            color: color,
+            width: 1.41,
+            page: 0,
+            samples: [
+                InkSample(x: x0, y: y0, time: 0, pressure: 0.5),
+                InkSample(x: (x0 + x1) / 2, y: (y0 + y1) / 2, time: 8, pressure: 0.5),
+                InkSample(x: x1, y: y1, time: 16, pressure: 0.5),
+            ]
         )
     }
 

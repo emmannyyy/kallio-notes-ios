@@ -58,6 +58,15 @@ enum InkGeometry {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
+    /// Page point → viewport point. The inverse of `pagePoint`.
+    static func screenPoint(page: CGPoint, anchor: StrokeAnchor) -> CGPoint {
+        let zoom = max(anchor.zoom, 0.0001)
+        return CGPoint(
+            x: (page.x + anchor.pageFrame.minX) * zoom - anchor.contentOffset.x,
+            y: (page.y + anchor.pageFrame.minY) * zoom - anchor.contentOffset.y
+        )
+    }
+
     /// Viewport point (wet-view space, origin at the top left of the screen) → page point.
     static func pagePoint(screen: CGPoint, anchor: StrokeAnchor) -> CGPoint {
         let zoom = max(anchor.zoom, 0.0001)
@@ -68,6 +77,19 @@ enum InkGeometry {
             y: min(max(0, y), anchor.pageHeight)
         )
     }
+}
+
+/// What a finished pen stroke should do. A squiggle deletes the strokes it crosses and is not kept.
+enum InkFinish {
+    case stroke(Stroke)
+    case squiggle(Stroke, indexes: [Int])
+}
+
+/// The layer under the pen, so a scribble can be checked before it is inserted.
+struct SquiggleCheck {
+    var enabled: Bool
+    var elements: [Element]
+    var measure: TextMeasure
 }
 
 /// Touch samples → `StrokeBuilder` → wet overlay. Predicted samples never enter the draft.
@@ -93,6 +115,10 @@ final class InkInputPipeline {
     private var nextSlot = 0
     /// Last non-zero fountain factor, so a zero-force sample that is still an estimate keeps its place.
     private var lastFactor = 0.0
+    private var usedStabilizer = false
+    private var rawPath: [SquigglePoint] = []
+    private var rawTimes: [Double] = []
+    private var pointTimes: [Double] = []
     private(set) var pageIndex = 0
     private(set) var isDrawing = false
 
@@ -124,6 +150,10 @@ final class InkInputPipeline {
         isDrawing = false
         clearEstimates()
         lastFactor = 0
+        rawPath = []
+        rawTimes = []
+        pointTimes = []
+        usedStabilizer = false
         pageClip = clip
         // Read once per stroke. Fountain uses the web curve; ball and highlighter do not.
         usePressure = tool == .pen && penType == .fountain && pointer == "pen"
@@ -140,6 +170,8 @@ final class InkInputPipeline {
             options: BeginOptions(pressure: usePressure)
         )
         previousTime = sampleTime(timeStamp: sample.time, previous: 0)
+        pointTimes = [previousTime]
+        recordRaw(sample, time: previousTime)
         stab = makeStabilizer(
             stabilizer,
             pointerType: pointer,
@@ -149,6 +181,7 @@ final class InkInputPipeline {
         if let index = sample.estimateIndex {
             rememberEstimate(index, first: 0, count: 1)
         }
+        usedStabilizer = stab != nil
         let planner = WetInkPlanner(
             canvasWidth: surface.canvasWidth,
             canvasHeight: surface.canvasHeight,
@@ -215,25 +248,54 @@ final class InkInputPipeline {
     /// Finish the stored stroke. Coalesced samples are stored and not invalidated:
     /// the tiles are about to show them. The planner stays until `releaseOverlay`,
     /// so a hold can draw one last frame without the predicted tail.
-    func end(coalesced: [InkSample], sample: InkSample) -> Stroke? {
+    func end(coalesced: [InkSample], sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
         guard let planner else { return nil }
         for item in coalesced {
             store(item, recordEstimate: false)
         }
         let curved = factor(for: sample)
         let release = Sample(x: sample.x, y: sample.y, pressure: curved)
+        let releaseTime = sampleTime(timeStamp: sample.time, previous: previousTime)
+        recordRaw(sample, time: releaseTime)
         if let stab {
-            _ = stabilizeEnd(planner.draft, stab, release)
+            let added = stabilizeEnd(planner.draft, stab, release)
+            if added > 0 {
+                pointTimes.append(contentsOf: Array(repeating: releaseTime, count: added))
+            }
         }
         predicted = []
         isDrawing = false
+        let stroke = finishStroke(planner.draft, release)
+        let stabilized = usedStabilizer
+        let raw = rawPath
+        let rawClock = rawTimes
+        var clocks = pointTimes
         self.stab = nil
+        usedStabilizer = false
         clearEstimates()
-        return finishStroke(planner.draft, release)
+        while clocks.count < stroke.points.count {
+            clocks.append(releaseTime)
+        }
+        if let squiggle, squiggle.enabled, planner.draft.tool == .pen, stroke.points.count >= 2 {
+            let scribble: [SquigglePoint]
+            let times: [Double]
+            if stabilized, raw.count >= 2 {
+                scribble = raw
+                times = rawClock
+            } else {
+                scribble = stroke.points.map { SquigglePoint(x: $0.x, y: $0.y) }
+                times = clocks
+            }
+            if let hits = squiggleTargets(scribble, squiggle.elements, measure: squiggle.measure, times: times),
+               !hits.isEmpty {
+                return .squiggle(stroke, indexes: hits)
+            }
+        }
+        return .stroke(stroke)
     }
 
-    func end(sample: InkSample) -> Stroke? {
-        end(coalesced: [], sample: sample)
+    func end(sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
+        end(coalesced: [], sample: sample, squiggle: squiggle)
     }
 
     /// `drawFinal` paints one frame with no predicted tail (the hold path).
@@ -263,6 +325,10 @@ final class InkInputPipeline {
         predicted = []
         stab = nil
         isDrawing = false
+        usedStabilizer = false
+        rawPath = []
+        rawTimes = []
+        pointTimes = []
         pageClip = nil
         clearEstimates()
         surface?.setHighlighterCompositing(false)
@@ -314,10 +380,18 @@ final class InkInputPipeline {
         return curved
     }
 
+    /// A zero-pressure sample is the pen lifting. It is not part of the scribble the squiggle test sees.
+    private func recordRaw(_ sample: InkSample, time: Double) {
+        if let pressure = sample.pressure, pressure == 0 { return }
+        rawPath.append(SquigglePoint(x: sample.x, y: sample.y))
+        rawTimes.append(time)
+    }
+
     private func store(_ sample: InkSample, recordEstimate: Bool) {
         guard let planner else { return }
         let time = sampleTime(timeStamp: sample.time, previous: previousTime)
         previousTime = time
+        recordRaw(sample, time: time)
         let curved = factor(for: sample)
         let raw = Sample(x: sample.x, y: sample.y, pressure: curved)
         let smoothed: Sample
@@ -329,8 +403,12 @@ final class InkInputPipeline {
         }
         let before = planner.draft.points.count
         _ = extendStroke(planner.draft, smoothed)
+        let added = planner.draft.points.count - before
+        if added > 0 {
+            pointTimes.append(contentsOf: Array(repeating: time, count: added))
+        }
         if recordEstimate, let index = sample.estimateIndex {
-            rememberEstimate(index, first: before, count: planner.draft.points.count - before)
+            rememberEstimate(index, first: before, count: added)
         }
     }
 

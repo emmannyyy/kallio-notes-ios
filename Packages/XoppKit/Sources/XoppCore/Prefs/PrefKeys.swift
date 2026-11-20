@@ -9,4 +9,8 @@ public enum PrefKeys {
     public static let fingerDraws = "xw.fingerDraws"
     /// The user changed Finger draws. Until then the system Pencil-only setting is the default.
     public static let fingerDrawsChosen = "xw.fingerDrawsChosen"
+    /// `"standard"` splits strokes. Missing or anything else is whole-stroke, the web default.
+    public static let eraserMode = "xournal-eraser-mode"
+    /// `"0"` turns scribble-to-erase off. Missing means on.
+    public static let squiggle = "xournal-squiggle"
 }

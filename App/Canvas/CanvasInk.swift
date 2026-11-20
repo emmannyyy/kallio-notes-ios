@@ -5,6 +5,30 @@ import XoppRender
 extension CanvasViewController {
     func setupInk() {
         pipeline = InkInputPipeline(surface: wetView, counters: counters)
+        eraser = EraserController()
+        eraser.mode = EraserController.storedMode()
+        eraser.attach(to: wetView)
+        eraser.document = { [weak self] in self?.document }
+        eraser.repaint = { [weak self] page, strokes, from in
+            self?.repaintAffected(page: page, strokes: strokes, fromRevision: from)
+        }
+        eraser.push = { [weak self] edits in
+            self?.coordinator.push(edits)
+        }
+        pencil = PencilInteractionController()
+        pencil.attach(to: view)
+        pencil.allowsActions = { [weak self] in self?.penDown != true }
+        pencil.onSwitchEraser = { [weak self] in self?.switchEraserFromPencil() }
+        pencil.onSwitchPrevious = { [weak self] in self?.switchToPreviousTool() }
+        pencil.onColor = { [weak self] color in
+            guard self?.penDown != true else { return }
+            self?.inkColor = color
+        }
+        pencil.onTool = { [weak self] tool in self?.setEditorTool(tool) }
+        pencil.onSizeSlot = { [weak self] slot in self?.applySizeSlot(slot) }
+        hover.onHover = { [weak self] point in
+            self?.eraserHover(point)
+        }
         coordinator = CommitCoordinator(document: document, history: session?.history)
         coordinator.onEdit = { [weak self] in
             self?.cachedStrokeCounts = nil
@@ -18,12 +42,22 @@ extension CanvasViewController {
             self?.toolbar.setHistory(canUndo: undo, canRedo: redo)
         }
         toolbar.onTool = { [weak self] tool in
-            guard self?.penDown != true else { return }
-            self?.drawingTool = tool
+            self?.setEditorTool(tool)
+        }
+        toolbar.onEraserMode = { [weak self] mode in
+            guard let self, !self.penDown else { return }
+            self.eraser.mode = mode
+            UserDefaults.standard.set(mode.rawValue, forKey: PrefKeys.eraserMode)
+            self.toolbar.reflect(tool: self.editorTool, mode: mode)
+            self.publishDebug()
         }
         toolbar.onWidth = { [weak self] width in
-            guard self?.penDown != true else { return }
-            self?.inkWidth = width
+            guard let self, !self.penDown else { return }
+            if self.editorTool == .eraser {
+                self.eraser.width = width
+            } else {
+                self.inkWidth = width
+            }
         }
         toolbar.onColor = { [weak self] color in
             guard self?.penDown != true else { return }
@@ -52,6 +86,8 @@ extension CanvasViewController {
             )
         }
         let tools = ToolState.load()
+        squiggleEnabled = storedSquiggle()
+        toolbar.reflect(tool: editorTool, mode: eraser.mode)
         setPenType(tools.penType, save: false)
         setStabilizer(tools.stabilizer, save: false)
         penSeen = tools.penSeen
@@ -193,6 +229,22 @@ extension CanvasViewController {
                 group.map { placedSample($0, anchor: anchor, clock: clock) }
             }
             guard let first = samples.first else { continue }
+            if stroke.erases {
+                setPenDown(true)
+                eraser.begin(
+                    pageIndex: anchor.pageIndex,
+                    pagePoint: CGPoint(x: first.x, y: first.y),
+                    screenPoint: InkGeometry.screenPoint(page: CGPoint(x: first.x, y: first.y), anchor: anchor),
+                    anchor: anchor
+                )
+                for sample in samples.dropFirst() {
+                    let page = CGPoint(x: sample.x, y: sample.y)
+                    eraser.move(pagePoints: [page], screenPoint: InkGeometry.screenPoint(page: page, anchor: anchor))
+                }
+                eraser.end()
+                setPenDown(false)
+                continue
+            }
             setPenDown(true)
             pipeline.begin(
                 pageIndex: anchor.pageIndex,
@@ -224,12 +276,12 @@ extension CanvasViewController {
                 }
             }
             applyReplayUpdates(stroke.updates, stored: samples.count, tail: true, sampleCount: samples.count)
-            guard let finished = pipeline.end(sample: samples.last ?? first) else {
+            guard let finished = pipeline.end(sample: samples.last ?? first, squiggle: squiggleCheck(pageIndex: anchor.pageIndex)) else {
                 setPenDown(false)
                 continue
             }
             setPenDown(false)
-            commit(finished, pageIndex: anchor.pageIndex)
+            finishInk(finished, pageIndex: anchor.pageIndex)
         }
         publishHashes = true
         replayDone = true
@@ -366,6 +418,25 @@ extension CanvasViewController {
             applyPendingFingerOff()
             return
         }
+        if editorTool == .eraser {
+            let anchor = StrokeAnchor(
+                pageIndex: pageView.index,
+                pageFrame: pageView.frame,
+                zoom: scrollView.zoomScale,
+                contentOffset: scrollView.contentOffset,
+                screenScale: scrollView.screenScale,
+                pageWidth: pageView.page.width,
+                pageHeight: pageView.page.height
+            )
+            self.anchor = anchor
+            if strokeGesture.state == .began || strokeGesture.state == .changed {
+                setPenDown(true)
+            }
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            eraser.begin(pageIndex: anchor.pageIndex, pagePoint: point, screenPoint: screen, anchor: anchor)
+            return
+        }
         if wetHold != nil {
             heldHold = wetHold
             wetHold = nil
@@ -406,6 +477,14 @@ extension CanvasViewController {
     }
 
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
+        if eraser.isActive, let anchor {
+            let screen = touch.preciseLocation(in: wetView)
+            let points = (event.coalescedTouches(for: touch) ?? [touch]).map { sample in
+                InkGeometry.pagePoint(screen: sample.preciseLocation(in: wetView), anchor: anchor)
+            }
+            eraser.move(pagePoints: points, screenPoint: screen)
+            return
+        }
         guard pipeline.isDrawing, let anchor else { return }
         if touch.type == .pencil {
             palm.notePen(at: touch.timestamp * 1000)
@@ -425,6 +504,17 @@ extension CanvasViewController {
     }
 
     private func inkEnded(_ touch: UITouch, _ event: UIEvent) {
+        if eraser.isActive, let anchor {
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            eraser.move(pagePoints: [point], screenPoint: screen)
+            setPenDown(false)
+            self.anchor = nil
+            eraser.end()
+            applyPendingFingerOff()
+            publishDebug()
+            return
+        }
         guard penDown, let anchor else {
             setPenDown(false)
             applyPendingFingerOff()
@@ -439,12 +529,12 @@ extension CanvasViewController {
         self.anchor = nil
         hud.drawing = false
         let started = CACurrentMediaTime()
-        guard let stroke = pipeline.end(coalesced: coalesced, sample: sample) else {
+        guard let finished = pipeline.end(coalesced: coalesced, sample: sample, squiggle: squiggleCheck(pageIndex: anchor.pageIndex)) else {
             applyPendingFingerOff()
             hud.refresh(force: true)
             return
         }
-        commit(stroke, pageIndex: anchor.pageIndex)
+        finishInk(finished, pageIndex: anchor.pageIndex)
         applyPendingFingerOff()
         hud.notePenUp(milliseconds: (CACurrentMediaTime() - started) * 1000, tiles: counters.lastCommitTiles)
         hud.refresh(force: true)
@@ -452,6 +542,9 @@ extension CanvasViewController {
     }
 
     private func inkCancelled() {
+        if eraser.isActive {
+            eraser.cancel()
+        }
         setPenDown(false)
         anchor = nil
         wetHold = nil
@@ -625,9 +718,9 @@ extension CanvasViewController {
         )
         pipeline.move(coalesced: [next], predicted: [])
         setPenDown(false)
-        guard let stroke = pipeline.end(sample: next) else { return }
+        guard let finished = pipeline.end(sample: next, squiggle: squiggleCheck(pageIndex: anchor.pageIndex)) else { return }
         publishHashes = true
-        commit(stroke, pageIndex: anchor.pageIndex)
+        finishInk(finished, pageIndex: anchor.pageIndex)
         publishDebug()
     }
 
@@ -676,6 +769,147 @@ extension CanvasViewController {
             )
         }
         return pending
+    }
+
+    private func finishInk(_ finished: InkFinish, pageIndex: Int) {
+        switch finished {
+        case .stroke(let stroke):
+            commit(stroke, pageIndex: pageIndex)
+        case .squiggle(let stroke, let indexes):
+            applySquiggle(stroke, indexes: indexes, pageIndex: pageIndex)
+        }
+    }
+
+    private func applySquiggle(_ stroke: Stroke, indexes: [Int], pageIndex: Int) {
+        guard document.pages.indices.contains(pageIndex) else {
+            pipeline.releaseOverlay(drawFinal: false)
+            return
+        }
+        let page = document.pages[pageIndex]
+        let (_, layerIndex) = editingLayer(page)
+        let from = page.revision
+        do {
+            let edits = try deleteSelection(
+                document,
+                Selection(pageIndex: pageIndex, layerIndex: layerIndex, indexes: indexes)
+            )
+            var removed: [Stroke] = []
+            for edit in edits {
+                for piece in edit.removed {
+                    if let stroke = piece.model.stroke { removed.append(stroke) }
+                }
+            }
+            repaintAffected(page: pageIndex, strokes: removed, fromRevision: from)
+            pipeline.releaseOverlay(drawFinal: false)
+            coordinator.push(edits)
+        } catch {
+            commit(stroke, pageIndex: pageIndex)
+        }
+    }
+
+    private func squiggleCheck(pageIndex: Int) -> SquiggleCheck? {
+        guard squiggleEnabled, document.pages.indices.contains(pageIndex) else { return nil }
+        let (layer, _) = editingLayer(document.pages[pageIndex])
+        return SquiggleCheck(enabled: true, elements: layer.elements, measure: measureTextBox)
+    }
+
+    /// Tiles the changed strokes cross are painted here. Every other tile is stamped to the
+    /// new revision so a later sync does not repaint the page.
+    func repaintAffected(page: Int, strokes: [Stroke], fromRevision: Int) {
+        guard scrollView.pageViews.indices.contains(page), !strokes.isEmpty else { return }
+        let pageView = scrollView.pageViews[page]
+        let revision = pageView.page.revision
+        var indexes: [TileIndex] = []
+        for record in pageView.tiles.records.values where record.scale > 0 {
+            if strokes.contains(where: { StrokeCull.intersects($0, region: record.region, scale: record.scale) }) {
+                indexes.append(record.index)
+            }
+        }
+        pageView.tiles.stampRevision(revision, from: fromRevision, except: Set(indexes))
+        if !indexes.isEmpty {
+            _ = renderTilesNow(pageIndex: page, indexes: indexes)
+        }
+    }
+
+    func setEditorTool(_ tool: CanvasTool) {
+        guard !penDown else { return }
+        if tool != editorTool {
+            previousEditorTool = editorTool
+        }
+        editorTool = tool
+        switch tool {
+        case .pen:
+            drawingTool = .pen
+        case .highlighter:
+            drawingTool = .highlighter
+        case .eraser:
+            break
+        }
+        hover.cursorSuppressed = tool == .eraser
+        if tool != .eraser {
+            eraser?.hideRing()
+        }
+        toolbar.reflect(tool: tool, mode: eraser?.mode ?? .stroke)
+        publishDebug()
+    }
+
+    private func switchEraserFromPencil() {
+        if editorTool == .eraser {
+            let back = previousEditorTool == .eraser ? CanvasTool.pen : previousEditorTool
+            setEditorTool(back)
+        } else {
+            setEditorTool(.eraser)
+        }
+    }
+
+    private func switchToPreviousTool() {
+        setEditorTool(previousEditorTool)
+    }
+
+    private func applySizeSlot(_ index: Int) {
+        guard !penDown else { return }
+        let widths: [Double]
+        switch editorTool {
+        case .pen: widths = [0.85, 1.41, 2.26]
+        case .highlighter: widths = [2.83, 8.5, 19.84]
+        case .eraser: widths = [2.83, 8.5, 12]
+        }
+        guard widths.indices.contains(index) else { return }
+        let width = widths[index]
+        if editorTool == .eraser {
+            eraser.width = width
+        } else {
+            inkWidth = width
+        }
+    }
+
+    private func eraserHover(_ point: CGPoint?) {
+        guard editorTool == .eraser, !eraser.isActive else { return }
+        guard let point, pageContains(point) else {
+            eraser.hideRing()
+            return
+        }
+        eraser.hover(at: point, zoom: scrollView.zoomScale)
+    }
+
+    private func pageContains(_ screen: CGPoint) -> Bool {
+        let zoom = max(scrollView.zoomScale, 0.0001)
+        let content = CGPoint(
+            x: (screen.x + scrollView.contentOffset.x) / zoom,
+            y: (screen.y + scrollView.contentOffset.y) / zoom
+        )
+        return scrollView.pageViews.contains { $0.frame.contains(content) }
+    }
+
+    private func storedSquiggle(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        let keep = arguments.contains("-xwKeepPrefs")
+        let uiTest = arguments.contains("-xwUITest")
+        var on = true
+        if !uiTest || keep, UserDefaults.standard.string(forKey: PrefKeys.squiggle) == "0" {
+            on = false
+        }
+        if arguments.contains("-xwNoSquiggle") { on = false }
+        return on
     }
 
     func tileHashes() -> [String: String] {

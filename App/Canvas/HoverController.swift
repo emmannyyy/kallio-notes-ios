@@ -4,6 +4,10 @@ import UIKit
 /// start the palm quiet time and it does not disable pan or pinch.
 final class HoverController: NSObject {
     let layer = CAShapeLayer()
+    /// Pencil hover, in the view the recognizer is attached to. Nil when the hover ends.
+    var onHover: ((CGPoint?) -> Void)?
+    /// The small blue cursor. The eraser draws its own ring instead.
+    var cursorSuppressed = false
     private let hover = UIHoverGestureRecognizer()
 
     func attach(to view: UIView) {
@@ -23,11 +27,17 @@ final class HoverController: NSObject {
         switch recognizer.state {
         case .began, .changed:
             let point = recognizer.location(in: recognizer.view)
-            let radius: CGFloat = 9
-            layer.path = UIBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)).cgPath
-            layer.isHidden = false
+            if cursorSuppressed {
+                layer.isHidden = true
+            } else {
+                let radius: CGFloat = 9
+                layer.path = UIBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)).cgPath
+                layer.isHidden = false
+            }
+            onHover?(point)
         default:
             layer.isHidden = true
+            onHover?(nil)
         }
     }
 }

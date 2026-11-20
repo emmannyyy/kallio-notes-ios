@@ -83,6 +83,12 @@ final class CommitCoordinator {
         onEdit?()
     }
 
+    func push(_ edits: [Edit]) {
+        history.push(edits)
+        publishHistory()
+        onEdit?()
+    }
+
     @discardableResult
     func undo() -> [Int] {
         let pages = history.undo(document)

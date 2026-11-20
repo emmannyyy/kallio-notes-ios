@@ -22,6 +22,12 @@ struct TextLayout {
     var font: CTFont
 }
 
+/// The box squiggle and hit-testing use. Layout stays inside the module.
+public func measureTextBox(_ box: TextBox) -> TextSize {
+    let laid = TextMeasure.measure(box)
+    return TextSize(width: laid.width, height: laid.height)
+}
+
 /// Line breaks, wrapping, tabs and the box size. Port of `layoutText` / `measureTextBox`.
 enum TextMeasure {
     static func measure(_ box: TextBox) -> (width: Double, height: Double, lineH: Double) {

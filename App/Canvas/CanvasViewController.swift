@@ -37,6 +37,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var lastStrokeX = 0.0
     var lastStrokeY = 0.0
     var drawingTool: DrawingTool = .pen
+    var editorTool: CanvasTool = .pen
+    var previousEditorTool: CanvasTool = .pen
+    var squiggleEnabled = true
+    var eraser: EraserController!
+    var pencil: PencilInteractionController!
     var penType: PenType = .fountain
     var stabilizerLevel: StabilizerLevel = .light
     var penSeen = false
@@ -650,7 +655,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "redoDepth": coordinator?.redoCount ?? 0,
             "canUndo": coordinator?.canUndo ?? false,
             "canRedo": coordinator?.canRedo ?? false,
-            "tool": drawingTool.rawValue,
+            "tool": editorTool.rawValue,
+            "eraserMode": eraser?.mode.rawValue ?? EraserMode.stroke.rawValue,
+            "eraserWidth": eraser?.width ?? 8.5,
+            "squiggle": squiggleEnabled,
             "fingerDraws": fingerDraws,
             "penType": penType.rawValue,
             "stabilizer": stabilizerLevel.rawValue,

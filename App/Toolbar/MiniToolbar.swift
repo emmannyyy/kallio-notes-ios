@@ -1,11 +1,18 @@
 import UIKit
 import XoppCore
 
-/// Pen, highlighter, three sizes, a few colours, undo and redo. Replaced in M4b.
+enum CanvasTool: String {
+    case pen
+    case highlighter
+    case eraser
+}
+
+/// Pen, highlighter, eraser, three sizes, a few colours, undo and redo. Replaced in M4b.
 final class MiniToolbar: UIView {
-    var onTool: ((DrawingTool) -> Void)?
+    var onTool: ((CanvasTool) -> Void)?
     var onWidth: ((Double) -> Void)?
     var onColor: ((Rgba) -> Void)?
+    var onEraserMode: ((EraserMode) -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     var onPenType: ((PenType) -> Void)?
@@ -20,6 +27,9 @@ final class MiniToolbar: UIView {
 
     private let penButton = UIButton(type: .system)
     private let highlighterButton = UIButton(type: .system)
+    private let eraserButton = UIButton(type: .system)
+    private let wholeButton = UIButton(type: .system)
+    private let splitButton = UIButton(type: .system)
     private let fineButton = UIButton(type: .system)
     private let mediumButton = UIButton(type: .system)
     private let thickButton = UIButton(type: .system)
@@ -27,10 +37,11 @@ final class MiniToolbar: UIView {
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
     private let optionsButton = UIButton(type: .system)
-    private var tool: DrawingTool = .pen
+    private var tool: CanvasTool = .pen
 
     private let penWidths = [0.85, 1.41, 2.26]
     private let highlighterWidths = [2.83, 8.5, 19.84]
+    private let eraserWidths = [2.83, 8.5, 12]
     private let colors: [Rgba] = [
         Rgba(r: 0x33, g: 0x33, b: 0xcc),
         Rgba(r: 0, g: 0, b: 0),
@@ -46,6 +57,9 @@ final class MiniToolbar: UIView {
 
         style(penButton, title: "Pen", identifier: "tool-pen", action: #selector(selectPen))
         style(highlighterButton, title: "Marker", identifier: "tool-highlighter", action: #selector(selectHighlighter))
+        style(eraserButton, title: "Eraser", identifier: "tool-eraser", action: #selector(selectEraser))
+        style(wholeButton, title: "Whole", identifier: "eraser-stroke", action: #selector(selectWhole))
+        style(splitButton, title: "Split", identifier: "eraser-standard", action: #selector(selectSplit))
         style(fineButton, title: "Fine", identifier: "size-fine", action: #selector(selectFine))
         style(mediumButton, title: "Med", identifier: "size-medium", action: #selector(selectMedium))
         style(thickButton, title: "Thick", identifier: "size-thick", action: #selector(selectThick))
@@ -74,7 +88,7 @@ final class MiniToolbar: UIView {
         optionsButton.menu = makeMenu()
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for button in [penButton, highlighterButton, fineButton, mediumButton, thickButton, optionsButton, undoButton, redoButton] {
+        for button in [penButton, highlighterButton, eraserButton, wholeButton, splitButton, fineButton, mediumButton, thickButton, optionsButton, undoButton, redoButton] {
             addSubview(button)
         }
         mark(penButton, on: true)
@@ -102,7 +116,7 @@ final class MiniToolbar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let buttons = [penButton, highlighterButton, fineButton, mediumButton, thickButton]
+        let buttons = [penButton, highlighterButton, eraserButton, wholeButton, splitButton, fineButton, mediumButton, thickButton]
             + colorButtons + [optionsButton, undoButton, redoButton]
         let gap: CGFloat = 4
         let count = CGFloat(buttons.count)
@@ -128,14 +142,28 @@ final class MiniToolbar: UIView {
         button.layer.cornerRadius = 6
     }
 
+    func reflect(tool: CanvasTool, mode: EraserMode) {
+        self.tool = tool
+        mark(penButton, on: tool == .pen)
+        mark(highlighterButton, on: tool == .highlighter)
+        mark(eraserButton, on: tool == .eraser)
+        mark(wholeButton, on: mode == .stroke)
+        mark(splitButton, on: mode == .standard)
+    }
+
     private func widths() -> [Double] {
-        tool == .highlighter ? highlighterWidths : penWidths
+        switch tool {
+        case .highlighter: return highlighterWidths
+        case .eraser: return eraserWidths
+        case .pen: return penWidths
+        }
     }
 
     @objc private func selectPen() {
         tool = .pen
         mark(penButton, on: true)
         mark(highlighterButton, on: false)
+        mark(eraserButton, on: false)
         onTool?(.pen)
         onWidth?(widths()[1])
     }
@@ -144,8 +172,30 @@ final class MiniToolbar: UIView {
         tool = .highlighter
         mark(penButton, on: false)
         mark(highlighterButton, on: true)
+        mark(eraserButton, on: false)
         onTool?(.highlighter)
         onWidth?(widths()[1])
+    }
+
+    @objc private func selectEraser() {
+        tool = .eraser
+        mark(penButton, on: false)
+        mark(highlighterButton, on: false)
+        mark(eraserButton, on: true)
+        onTool?(.eraser)
+        onWidth?(widths()[1])
+    }
+
+    @objc private func selectWhole() {
+        mark(wholeButton, on: true)
+        mark(splitButton, on: false)
+        onEraserMode?(.stroke)
+    }
+
+    @objc private func selectSplit() {
+        mark(wholeButton, on: false)
+        mark(splitButton, on: true)
+        onEraserMode?(.standard)
     }
 
     @objc private func selectFine() { selectWidth(0) }
