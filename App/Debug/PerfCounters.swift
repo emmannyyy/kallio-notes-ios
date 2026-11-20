@@ -22,6 +22,12 @@ final class PerfCounters: @unchecked Sendable {
         lock.unlock()
     }
 
+    func addBackdropRender() {
+        lock.lock()
+        values.backdropRenders += 1
+        lock.unlock()
+    }
+
     func addIncrementalCommit() {
         lock.lock()
         values.incrementalCommits += 1

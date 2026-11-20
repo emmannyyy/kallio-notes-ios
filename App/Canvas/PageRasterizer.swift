@@ -32,6 +32,8 @@ final class PageRasterizer {
     private var running: [String: Int] = [:]
     private var pumping = false
     private var sequence = 0
+    var pdfDocument: PdfDocumentHandle?
+    let backdrops = BackdropStore()
 
     private final class Job {
         let id: String
@@ -111,7 +113,8 @@ final class PageRasterizer {
         enqueue(id: key.id, priority: priority) { isCurrent in
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
-            PageRenderer.render(snapshot: snapshot, region: region, scale: scale, into: bitmap)
+            let paint = self.pdfPaint(snapshot: snapshot, page: key.page, region: region, scale: scale, counters: counters)
+            PageRenderer.render(snapshot: snapshot, region: region, scale: scale, into: bitmap, pdf: paint)
             guard isCurrent(), let image = bitmap.makeImage() else { return }
             counters.addTileRender()
             DispatchQueue.main.async {
@@ -127,6 +130,7 @@ final class PageRasterizer {
         pixelWidth: Int,
         pixelHeight: Int,
         priority: Int,
+        counters: PerfCounters,
         deliver: @escaping (Int, Int, CGImage) -> Void
     ) {
         let id = "p.\(page).\(snapshot.revision)"
@@ -135,11 +139,14 @@ final class PageRasterizer {
         enqueue(id: id, priority: priority) { isCurrent in
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
+            let region = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
+            let paint = self.pdfPaint(snapshot: snapshot, page: page, region: region, scale: scale, counters: counters)
             PageRenderer.render(
                 snapshot: snapshot,
-                region: CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height),
+                region: region,
                 scale: scale,
-                into: bitmap
+                into: bitmap,
+                pdf: paint
             )
             guard isCurrent(), let image = bitmap.makeImage() else { return }
             DispatchQueue.main.async {
@@ -151,6 +158,45 @@ final class PageRasterizer {
 
     func previewID(page: Int, revision: Int) -> String {
         "p.\(page).\(revision)"
+    }
+
+    /// Whole-page backdrop under the cap, or a region render once the zoom passes it.
+    /// A model page that does not match the PDF page stretches the backdrop.
+    private func pdfPaint(
+        snapshot: PageSnapshot,
+        page: Int,
+        region: CGRect,
+        scale: Double,
+        counters: PerfCounters
+    ) -> PdfPaint? {
+        guard let handle = pdfDocument else { return nil }
+        guard case .pdf(let pageIndex, _, _) = snapshot.background else { return nil }
+        guard pageIndex >= 0, pageIndex < handle.pageCount else { return nil }
+        let pdfSize = handle.pageSizes[pageIndex]
+        if PdfBackdropRenderer.usesRegionRender(
+            zoom: scale,
+            pdfWidth: pdfSize.width,
+            pdfHeight: pdfSize.height,
+            modelWidth: snapshot.width,
+            modelHeight: snapshot.height
+        ) {
+            guard let image = PdfBackdropRenderer.renderRegion(handle, pageIndex: pageIndex, scale: scale, rect: region) else {
+                return nil
+            }
+            counters.addBackdropRender()
+            return PdfPaint(image: image, placement: .tile)
+        }
+        let capped = PdfBackdropRenderer.capBitmapScale(scale, widthPts: pdfSize.width, heightPts: pdfSize.height)
+        let scaleKey = BackdropStore.scaleKey(capped)
+        if let image = backdrops.image(page: page, scaleKey: scaleKey) {
+            return PdfPaint(image: image, placement: .page)
+        }
+        guard let rendered = PdfBackdropRenderer.renderPage(handle, pageIndex: pageIndex, zoom: capped) else {
+            return nil
+        }
+        backdrops.store(page: page, scaleKey: scaleKey, image: rendered.image)
+        counters.addBackdropRender()
+        return PdfPaint(image: rendered.image, placement: .page)
     }
 
     private func isCurrent(id: String, token: Int) -> Bool {

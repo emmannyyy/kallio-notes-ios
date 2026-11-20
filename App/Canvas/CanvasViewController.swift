@@ -1,19 +1,28 @@
 import UIKit
+import UniformTypeIdentifiers
 import XoppCore
 import XoppRender
 
 /// The editor canvas. Builds page snapshots on the main thread and hands only those to the raster queue.
-final class CanvasViewController: UIViewController {
-    private let document = milestoneLinedDocument()
+final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
+    private var document = milestoneLinedDocument()
     private let scrollView = DocumentScrollView()
     private let rasterizer = PageRasterizer()
     private let previews = PagePreviewStore()
     private let counters = PerfCounters()
     private let debug = DebugBridge()
     private let indicator = UILabel()
+    private let newPdfButton = UIButton(type: .system)
+    private let pickPdfButton = UIButton(type: .system)
+    private let debugDrawButton = UIButton(type: .system)
+    private let missingLabel = UILabel()
+    private let openingOverlay = UIView()
+    private let openingLabel = UILabel()
     private var fittedWidth: CGFloat = -1
     private var fittedScale: CGFloat = 0
     private var tileLimit = 0
+    private var missingPdfName: String?
+    private var pickingForExisting = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -36,6 +45,10 @@ final class CanvasViewController: UIViewController {
         indicator.text = "1 / \(document.pages.count)"
         view.addSubview(indicator)
         view.addSubview(debug.view)
+        configureChrome()
+        if ProcessInfo.processInfo.arguments.contains("-xwOpenLast") {
+            restoreSavedNotebook()
+        }
 
         NotificationCenter.default.addObserver(
             self,
@@ -77,6 +90,7 @@ final class CanvasViewController: UIViewController {
         for pageView in scrollView.pageViews {
             guard mounted.contains(pageView.index) else {
                 pageView.releaseTiles()
+                rasterizer.backdrops.release(page: pageView.index)
                 continue
             }
             keep.formUnion(syncPreview(pageView))
@@ -91,6 +105,7 @@ final class CanvasViewController: UIViewController {
             rasterizer.cancel(idsNotIn: keep)
             evictOverBudget()
         }
+        rasterizer.backdrops.setPinnedPages(mounted)
         indicator.text = "\(scrollView.pageNearestCenter + 1) / \(document.pages.count)"
         publishDebug()
     }
@@ -112,7 +127,8 @@ final class CanvasViewController: UIViewController {
             snapshot: snapshot,
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight,
-            priority: onScreen ? 40 : 15
+            priority: onScreen ? 40 : 15,
+            counters: counters
         ) { [weak self] page, revision, image in
             guard let self else { return }
             guard page < self.document.pages.count, self.document.pages[page].revision == revision else { return }
@@ -233,7 +249,9 @@ final class CanvasViewController: UIViewController {
         }
         for pageView in scrollView.pageViews where !onScreen.contains(pageView.index) {
             pageView.releaseTiles()
+            rasterizer.backdrops.release(page: pageView.index)
         }
+        rasterizer.backdrops.setPinnedPages(onScreen)
         previews.drop(except: onScreen)
         rasterizer.cancelAll()
         sync(.settled)
@@ -241,9 +259,16 @@ final class CanvasViewController: UIViewController {
 
     private func placeChrome() {
         let width = view.bounds.width
+        let top = view.safeAreaInsets.top
         let bottom = view.safeAreaInsets.bottom
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
         debug.view.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
+        newPdfButton.frame = CGRect(x: 12, y: top + 8, width: 132, height: 32)
+        debugDrawButton.frame = CGRect(x: 152, y: top + 8, width: 64, height: 32)
+        missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
+        pickPdfButton.frame = CGRect(x: width - 140, y: top + 46, width: 128, height: 32)
+        openingOverlay.frame = view.bounds
+        openingLabel.frame = CGRect(x: 24, y: view.bounds.midY - 24, width: width - 48, height: 48)
     }
 
     private func publishDebug() {
@@ -277,5 +302,223 @@ final class CanvasViewController: UIViewController {
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)
+    }
+
+    private func configureChrome() {
+        style(newPdfButton, title: "New from PDF", identifier: "new-from-pdf", action: #selector(newFromPdf))
+        style(pickPdfButton, title: "Pick its PDF", identifier: "pick-pdf", action: #selector(pickPdf))
+        style(debugDrawButton, title: "Draw", identifier: "debug-draw", action: #selector(debugDraw))
+        debugDrawButton.isHidden = !debug.uiTest
+        missingLabel.accessibilityIdentifier = "missing-pdf"
+        missingLabel.font = .systemFont(ofSize: 13)
+        missingLabel.textColor = .label
+        missingLabel.numberOfLines = 2
+        missingLabel.isHidden = true
+        pickPdfButton.isHidden = true
+        openingOverlay.isHidden = true
+        openingOverlay.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.92)
+        openingOverlay.isUserInteractionEnabled = true
+        openingLabel.accessibilityIdentifier = "opening-progress"
+        openingLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        openingLabel.textAlignment = .center
+        openingLabel.numberOfLines = 2
+        openingLabel.textColor = .label
+        openingOverlay.addSubview(openingLabel)
+        view.addSubview(newPdfButton)
+        view.addSubview(debugDrawButton)
+        view.addSubview(missingLabel)
+        view.addSubview(pickPdfButton)
+        view.addSubview(openingOverlay)
+    }
+
+    private func style(_ button: UIButton, title: String, identifier: String, action: Selector) {
+        button.setTitle(title, for: .normal)
+        button.accessibilityIdentifier = identifier
+        button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        button.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.94)
+        button.layer.cornerRadius = 8
+        button.addTarget(self, action: action, for: .touchUpInside)
+    }
+
+    private func showOpening(_ text: String) {
+        openingLabel.text = text
+        openingOverlay.isHidden = false
+        view.bringSubviewToFront(openingOverlay)
+    }
+
+    private func hideOpening() {
+        openingOverlay.isHidden = true
+    }
+
+    private func updateMissingBanner() {
+        if let missingPdfName {
+            missingLabel.text = "Background PDF “\(missingPdfName)” was not next to the file."
+            missingLabel.isHidden = false
+            pickPdfButton.isHidden = false
+        } else {
+            missingLabel.isHidden = true
+            pickPdfButton.isHidden = true
+        }
+    }
+
+    private func install(_ document: XoppDocument, pdf: PdfDocumentHandle?, missing: String?) {
+        self.document = document
+        missingPdfName = missing
+        rasterizer.pdfDocument = pdf
+        rasterizer.backdrops.removeAll()
+        rasterizer.cancelAll()
+        previews.drop(except: [])
+        scrollView.load(document)
+        fittedWidth = -1
+        fittedScale = 0
+        indicator.text = "1 / \(document.pages.count)"
+        updateMissingBanner()
+        hideOpening()
+        view.setNeedsLayout()
+        publishDebug()
+    }
+
+    private func restoreSavedNotebook() {
+        showOpening("Opening the notebook…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let loaded = try NotebookStore.load()
+                let handle: PdfDocumentHandle?
+                if let url = loaded.pdfURL {
+                    handle = try PdfDocumentHandle(url: url)
+                } else {
+                    handle = nil
+                }
+                let missing = handle == nil
+                    ? PdfLookup.resolve(loaded.document, bag: PdfAssetBag()).missingName
+                    : nil
+                DispatchQueue.main.async {
+                    self.install(loaded.document, pdf: handle, missing: missing)
+                }
+            } catch {
+                DispatchQueue.main.async { self.hideOpening() }
+            }
+        }
+    }
+
+    @objc private func newFromPdf() {
+        if debug.uiTest, let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
+            openCopiedPDF(from: url, displayName: url.lastPathComponent)
+            return
+        }
+        pickingForExisting = false
+        presentPdfPicker()
+    }
+
+    @objc private func pickPdf() {
+        if debug.uiTest, let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
+            attachPDF(url)
+            return
+        }
+        pickingForExisting = true
+        presentPdfPicker()
+    }
+
+    private func presentPdfPicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.pdf])
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        pickingForExisting = false
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if pickingForExisting {
+            pickingForExisting = false
+            attachPDF(url)
+        } else {
+            openCopiedPDF(from: url, displayName: url.lastPathComponent)
+        }
+    }
+
+    private func openCopiedPDF(from url: URL, displayName: String) {
+        showOpening("Opening the PDF…")
+        let stored: URL
+        do {
+            stored = try NotebookStore.importPDF(url)
+        } catch {
+            hideOpening()
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let handle = try PdfDocumentHandle(url: stored) { index, count in
+                    DispatchQueue.main.async { [weak self] in
+                        self?.showOpening("Preparing page \(index) of \(count)…")
+                    }
+                }
+                let sizes = handle.pageSizes.map { (width: $0.width, height: $0.height) }
+                let document = documentFromPdf(filename: displayName, pages: sizes)
+                DispatchQueue.main.async {
+                    try? NotebookStore.save(document: document, pdfSource: stored)
+                    self.install(document, pdf: handle, missing: nil)
+                }
+            } catch {
+                DispatchQueue.main.async { self.hideOpening() }
+            }
+        }
+    }
+
+    private func attachPDF(_ url: URL) {
+        showOpening("Opening the PDF…")
+        let stored: URL
+        do {
+            stored = try NotebookStore.importPDF(url)
+        } catch {
+            hideOpening()
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let handle = try PdfDocumentHandle(url: stored) { index, count in
+                    DispatchQueue.main.async { [weak self] in
+                        self?.showOpening("Preparing page \(index) of \(count)…")
+                    }
+                }
+                DispatchQueue.main.async {
+                    try? NotebookStore.save(document: self.document, pdfSource: stored)
+                    self.rasterizer.pdfDocument = handle
+                    self.missingPdfName = nil
+                    self.rasterizer.backdrops.removeAll()
+                    self.rasterizer.cancelAll()
+                    self.previews.drop(except: [])
+                    self.updateMissingBanner()
+                    self.hideOpening()
+                    self.sync(.settled)
+                }
+            } catch {
+                DispatchQueue.main.async { self.hideOpening() }
+            }
+        }
+    }
+
+    @objc private func debugDraw() {
+        let pageIndex = min(1, document.pages.count - 1)
+        let stroke = Stroke(
+            tool: "pen",
+            color: Rgba(r: 220, g: 30, b: 30),
+            width: 2.2,
+            points: [
+                StrokePoint(x: 36, y: 48, z: -1),
+                StrokePoint(x: 160, y: 48, z: -1),
+            ]
+        )
+        guard (try? insertStroke(document, pageIndex: pageIndex, stroke: stroke)) != nil else { return }
+        try? NotebookStore.save(document: document, pdfSource: rasterizer.pdfDocument?.url)
+        sync(.settled)
     }
 }

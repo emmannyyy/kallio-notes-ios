@@ -27,9 +27,9 @@ public enum StrokeCull {
     }
 }
 
-/// Draws one page region into a y-down bitmap: paper, then each visible layer's
-/// elements in order. Hidden layers are already absent from the snapshot.
-/// PDF backdrops are still a white page; the PDF itself is a later milestone.
+/// Draws one page region into a y-down bitmap: paper or PDF, then each visible
+/// layer's elements in order. Hidden layers are already absent from the snapshot.
+/// A PDF paint sits under the strokes. `nil` leaves a PDF page white.
 public enum PageRenderer {
     public static func render(
         snapshot: PageSnapshot,
@@ -37,7 +37,8 @@ public enum PageRenderer {
         scale: Double,
         into bitmap: BitmapContext,
         cache: ImageCache = ImageCache(),
-        assets: [String: Data] = [:]
+        assets: [String: Data] = [:],
+        pdf: PdfPaint? = nil
     ) {
         guard scale > 0, region.width > 0, region.height > 0 else { return }
         bitmap.setPageTransform(
@@ -47,7 +48,7 @@ public enum PageRenderer {
             originY: region.minY
         )
         let ctx = bitmap.context
-        drawBackground(snapshot, assets: assets, in: ctx)
+        drawBackground(snapshot, assets: assets, pdf: pdf, bitmap: bitmap, in: ctx)
         for layer in snapshot.layers {
             for element in layer {
                 switch element {
@@ -66,7 +67,13 @@ public enum PageRenderer {
     }
 }
 
-private func drawBackground(_ snapshot: PageSnapshot, assets: [String: Data], in ctx: CGContext) {
+private func drawBackground(
+    _ snapshot: PageSnapshot,
+    assets: [String: Data],
+    pdf: PdfPaint?,
+    bitmap: BitmapContext,
+    in ctx: CGContext
+) {
     let width = snapshot.width
     let height = snapshot.height
     switch snapshot.background {
@@ -74,6 +81,20 @@ private func drawBackground(_ snapshot: PageSnapshot, assets: [String: Data], in
         PaperPainter.draw(width: width, height: height, color: color, style: style, config: config, in: ctx)
     case .pdf:
         fill(white, width: width, height: height, in: ctx)
+        guard let pdf else { return }
+        switch pdf.placement {
+        case .page:
+            ImagePainter.draw(pdf.image, in: CGRect(x: 0, y: 0, width: width, height: height), context: ctx)
+        case .tile:
+            ctx.saveGState()
+            bitmap.resetToPixels()
+            ImagePainter.draw(
+                pdf.image,
+                in: CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height),
+                context: ctx
+            )
+            ctx.restoreGState()
+        }
     case .pixmap(let filename, let domain):
         fill(white, width: width, height: height, in: ctx)
         PixmapBackground.draw(

@@ -11,10 +11,10 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
-| M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. |
+| M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
 | M2c Document session and local library | not started | |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). |
-| M3a PDF backgrounds | not started | |
+| M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free, Playwright running). |
 | M3b PDF export, print, covers | not started | |
 | M4a Eraser, squiggle, Pencil double-tap | not started | |
 | M4b Toolbar, presets, prefs, keyboard | not started | |
@@ -227,4 +227,31 @@ Deviations:
 - Sans, Liberation Sans, Nimbus Sans and system-ui open Helvetica. Serif and Times open Times New Roman. Bradley Hand stays Bradley Hand. Known families use the Pango ascender table (`ceil` of the em fraction); the first baseline is that ascent.
 - A teximage whose bytes start with `%PDF` is rendered with `CGPDFDocument` at the crop box, 1 pt = 1 px. PNG and JPEG go through ImageIO. The decoded image is cached by the image node and the base64 string is not kept.
 - The glyph draw flips locally in the y-down context so the letters stay upright, including under a text matrix.
+- No iPad check.
+
+## M3a — PDF backgrounds
+
+PDF pages under the ink, including a long file and a scanned one, inside the backdrop budget. `scripts/test.sh`: 147 tests, 0 failures (137 after the M2b review fixes, 10 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` for `generic/platform=iOS Simulator` compiled `PdfBackgroundTests`. It was not run.
+
+M2b review fixes, committed before this work. The page cache holds the `Page`, hits only when it is that object at the same revision, and drops pages that are no longer in the document. A debug build compares a hit with a fresh walk (`verifiesCache`; the perf test turns it off). `ensureTopLayer` calls `touch()`. `width`, `height`, and `background` change through `setSize` / `setBackground`, which bump the revision. `carryPdfFilename` copies the filename onto the new first PDF page and bumps that page. `xml()` reserves the last buffer size. Owned text appends each clean run in one call. `modelSignature` and `imageToNode` read source ranges without storing them back. Round-trip dumps run only when `XOPP_DUMP=1`. `Fixtures/**` is `-text` in `.gitattributes`.
+
+Left for later, as the review scoped them: the document `generation` counter, the main-thread/gzip split, the extra web goldens, the M4a/M4i acceptance lines, and the fileversion-4 text-and-image Xournal++ dump.
+
+- `PdfDocumentHandle` opens a file URL on a serial queue. Page size is the crop box, with width and height swapped at 90° and 270°. It reopens the file after every 40 renders (`reopenCount` was 1 after 40).
+- `PdfBackdropRenderer` draws a whole page under the 8,000,000-pixel / 4096-side cap, and a region when the zoom is past that cap. A model page more than 0.5 pt off the PDF page stretches the backdrop instead. Draws sit in an autorelease pool.
+- `PdfLookup` follows the web order: attach sidecar, exact name, basename; provided bytes win; a named PDF that is not in the bag is the missing name.
+- `documentFromPdf` XML matches the web's `serializeXml` for four sizes and a filename with `&` and quotes, after `creator="xournal-ios"` is read as `xournal-web`.
+- A 60-page PDF renders page 30 blue and page 1 red. A region render matches the crop of the full render (threshold 8, under 0.5%). A stroke drawn by `PageRenderer` sits on top of the backdrop.
+- Scanned PDF: 20 pages, each one shared 2480×3508 JPEG. The loop's peak `task_info` `phys_footprint` growth was **1.9 MB** (limit 150 MB). The centre pixel is the scan colour, not white.
+- The app stores backdrops in `BackdropStore` (96 MB, pinned while the page is mounted). Tiles and the 320 px preview both paint the PDF under the strokes. "New from PDF" and "Pick its PDF" copy the file, show "Preparing page i of n…", and build the document off the main thread. `-xwUITest` uses the bundled 3-page PDF instead of the system picker. `debug-draw` inserts a stroke on page 2, because the pen is still M1d, and the notebook is written under Application Support so `-xwOpenLast` can reopen it.
+
+Deviations:
+
+- Every crop box is read before the first paint. The web guesses the tail and fills sizes in later.
+- The on-disk notebook is one `current/` folder. The library, autosave timer, and Files import are still M2c.
+- Relaunch reads that folder. It does not yet open an arbitrary `.xopp` the user picked.
+
+Not run:
+
+- `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 1 GB available, and Playwright's headless Chrome is running. The guard wants 3 GB and no browser. `PdfBackgroundTests` was not started.
 - No iPad check.
