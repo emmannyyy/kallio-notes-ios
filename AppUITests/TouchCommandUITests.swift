@@ -38,6 +38,38 @@ final class TouchCommandUITests: XCTestCase {
         }, debug.label)
     }
 
+    func testSlidingPalmDoesNotUndo() {
+        let app = launchTouch("touch-palm-swipe")
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["replayDone"] as? Bool == true && strokes(report) == [1]
+        }, debug.label)
+    }
+
+    func testThreeFingerHoldDoesNotRestoreAStaleZoom() {
+        let app = launchTouch("touch-hold-zoom")
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["replayDone"] as? Bool == true && number(report, "scriptZoom") > 1.2 && number(report, "scriptZoom") < 1.7
+        }, debug.label)
+    }
+
+    func testInsertedPhotoHonoursOrientationAndCapsTheLongEdge() {
+        let app = launchTouch("insert-normalized")
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["replayDone"] as? Bool == true
+                && number(report, "imagePixelW") == 8
+                && number(report, "imagePixelH") == 2400
+                && number(report, "imageBytes") > 32
+                && number(report, "imageBytes") < 2_000_000
+                && number(report, "imageCount") == 1
+        }, debug.label)
+    }
+
     func testInsertBundledImageAtTheViewCentre() {
         let app = launchTouch("insert-image")
         let debug = app.staticTexts["xw-debug"]

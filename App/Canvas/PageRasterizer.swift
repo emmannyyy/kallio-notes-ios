@@ -140,6 +140,26 @@ final class PageRasterizer {
         lock.unlock()
     }
 
+    /// Drop one queued preview or tile. An in-flight job's token no longer matches, so it does not land.
+    func cancel(id: String) {
+        lock.lock()
+        pending.removeAll { $0.id == id }
+        tokens.removeValue(forKey: id)
+        lock.unlock()
+    }
+
+    /// Drop every tile job for one page. A selection lift does this so a job already
+    /// queued at the same revision cannot paint the ink back under the sprite.
+    func cancelPage(_ page: Int) {
+        let prefix = "t.\(page)."
+        lock.lock()
+        pending.removeAll { $0.id.hasPrefix(prefix) }
+        for id in tokens.keys where id.hasPrefix(prefix) {
+            tokens.removeValue(forKey: id)
+        }
+        lock.unlock()
+    }
+
     func cancelAll() {
         lock.lock()
         pending.removeAll()

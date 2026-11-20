@@ -14,6 +14,8 @@ final class SelectionController {
     private(set) var rendersDuringDrag = 0
     private(set) var moveSamples = 0
     private(set) var lassoMilliseconds = 0.0
+    private(set) var selectGate = ""
+    private var cachedBox: Box?
     /// In-app copies. M4f also writes these to the system pasteboard.
     private(set) var board: [Element] = []
     private var boardUses = 0
@@ -70,6 +72,9 @@ final class SelectionController {
             guard let hit = canvas.view.hitTest(point, with: nil) else { return true }
             return !canvas.touchIsChrome(hit)
         }
+        recognizer.rejects = { [weak canvas] touch in
+            canvas?.palm.shouldReject(touch) ?? false
+        }
         canvas.view.addGestureRecognizer(recognizer)
         bar.onCopy = { [weak self] in self?.copy() }
         bar.onCut = { [weak self] in self?.cut() }
@@ -97,6 +102,7 @@ final class SelectionController {
     func clear() {
         dropSprite()
         selection = nil
+        cachedBox = nil
         gesture = nil
         live = nil
         refreshChrome()
@@ -106,6 +112,7 @@ final class SelectionController {
 
     func pointerDown(page: Int, x: Double, y: Double, screenX: Double, screenY: Double) {
         guard let canvas, canvas.document.pages.indices.contains(page) else { return }
+        canvas.noteWorkingPage(page)
         if live != nil { cancel() }
         var kind = "tap"
         var handle: String?
@@ -229,7 +236,11 @@ final class SelectionController {
             finishRubber(gesture)
             return
         }
-        if gesture.kind == "tap" || gesture.kind == "resize" || gesture.kind == "rotate" {
+        if gesture.kind == "resize" || gesture.kind == "rotate" {
+            refreshChrome()
+            return
+        }
+        if gesture.kind == "tap" {
             let picked = tapPick(page: gesture.page, x: gesture.x, y: gesture.y)
             setSelection(picked)
         }
@@ -255,8 +266,15 @@ final class SelectionController {
         delete()
     }
 
-    func paste() {
-        guard let canvas, !board.isEmpty else { return }
+    func paste(elements: [Element]? = nil) {
+        guard let canvas else { return }
+        if let elements {
+            board = elements
+            boardUses = 0
+            onBoardChange?(board)
+        }
+        guard !board.isEmpty else { return }
+        canvas.setEditorTool(.select)
         let page = canvas.scrollView.pageNearestCenter
         guard canvas.document.pages.indices.contains(page) else { return }
         let layer = editingLayer(canvas.document.pages[page]).index
@@ -264,7 +282,8 @@ final class SelectionController {
         do {
             let edit = try pasteClipboard(canvas.document, pageIndex: page, board, boardUses, layerIndex: layer)
             canvas.coordinator.push([edit])
-            finishEdit(pages: [page])
+            let pasted = edit.inserted.map(\.model).compactMap { elementBox($0, measure: measureTextBox) }
+            finishEdit(pages: [page], boxes: pasted)
             let indexes = edit.inserted.indices.map { edit.index + $0 }
             setSelection(Selection(pageIndex: page, layerIndex: edit.layerIndex, indexes: indexes))
         } catch {}
@@ -274,8 +293,10 @@ final class SelectionController {
         guard let canvas, let selection else { return }
         do {
             guard let result = try duplicateSelection(canvas.document, selection) else { return }
+            let before = unionBox(boxes(of: selection))
             canvas.coordinator.push([result.edit])
-            finishEdit(pages: [result.selection.pageIndex])
+            let after = unionBox(boxes(of: result.selection))
+            finishEdit(pages: [result.selection.pageIndex], boxes: [before, after].compactMap { $0 })
             setSelection(result.selection)
         } catch {}
     }
@@ -283,11 +304,13 @@ final class SelectionController {
     func delete() {
         guard let canvas, let selection else { return }
         do {
+            let page = selection.pageIndex
+            let box = unionBox(boxes(of: selection))
             let edits = try deleteSelection(canvas.document, selection)
             canvas.coordinator.push(edits)
-            let page = selection.pageIndex
             self.selection = nil
-            finishEdit(pages: [page])
+            cachedBox = nil
+            finishEdit(pages: [page], boxes: box.map { [$0] } ?? [])
             refreshChrome()
         } catch {}
     }
@@ -300,20 +323,41 @@ final class SelectionController {
             let edits = try rotateSelection(canvas.document, selection, cx, cy, Double.pi / 2)
             guard !edits.isEmpty else { return }
             canvas.coordinator.push(edits)
-            finishEdit(pages: [selection.pageIndex])
+            let after = unionBox(boxes(of: selection))
+            finishEdit(pages: [selection.pageIndex], boxes: [box, after].compactMap { $0 })
             refreshChrome()
         } catch {}
     }
 
     func recolour() {
         guard let canvas, let selection else { return }
+        let box = unionBox(boxes(of: selection))
         do {
             let edits = try recolorSelection(canvas.document, selection, canvas.penColor)
             guard !edits.isEmpty else { return }
             canvas.coordinator.push(edits)
-            finishEdit(pages: [selection.pageIndex])
+            finishEdit(pages: [selection.pageIndex], boxes: box.map { [$0] } ?? [])
             refreshChrome()
         } catch {}
+    }
+
+    /// Palm then pencil, through the same decision the recogniser uses. The gate string is
+    /// what a resting palm and a palm landing mid-drag do to the select state.
+    func debugContacts(_ names: [String]) -> String {
+        let notes = names.map { recognizer.debugApply($0) }
+        let text = notes.joined(separator: ",")
+        recognizer.debugFinish()
+        selectGate = text
+        return text
+    }
+
+    func recordGate(_ text: String) {
+        selectGate = text
+    }
+
+    func viewportChanged() {
+        guard live == nil, selection != nil else { return }
+        refreshChrome()
     }
 
     /// Rectangle around a known stroke, then a page-point drag. Used by the UI-test replay.
@@ -361,7 +405,9 @@ final class SelectionController {
         let elements = elements(of: sel)
         let pad = 12.0
         let region = expandBox(box, pad)
-        let scale = max(1, canvas.scrollView.tilePixelScale)
+        canvas.rasterizer.cancelPage(sel.pageIndex)
+        let area = max((region.maxX - region.minX) * (region.maxY - region.minY), 1)
+        let scale = min(max(1, canvas.scrollView.tilePixelScale), (8_000_000 / area).squareRoot())
         let snapshot = PageSnapshot(
             width: pageView.page.width,
             height: pageView.page.height,
@@ -476,7 +522,20 @@ final class SelectionController {
             }
         } catch {}
         let pages = live.target == selection.pageIndex ? [selection.pageIndex] : [selection.pageIndex, live.target]
-        finishEdit(pages: pages, countPass: true)
+        let moved = Box(
+            minX: live.region.minX + live.dx,
+            minY: live.region.minY + live.dy,
+            maxX: live.region.maxX + live.dx,
+            maxY: live.region.maxY + live.dy
+        )
+        let boxes: [Box]
+        if gesture.kind == "move" {
+            boxes = [live.region, moved]
+        } else {
+            let span = max(live.region.maxX - live.region.minX, live.region.maxY - live.region.minY)
+            boxes = [expandBox(live.region, span)]
+        }
+        finishEdit(pages: pages, boxes: boxes, countPass: true)
         refreshChrome()
     }
 
@@ -496,11 +555,25 @@ final class SelectionController {
         host = nil
     }
 
-    private func finishEdit(pages: [Int], countPass: Bool = false) {
+    private func finishEdit(pages: [Int], boxes: [Box] = [], countPass: Bool = false) {
         guard let canvas else { return }
         for page in Set(pages) where canvas.scrollView.pageViews.indices.contains(page) {
             let pageView = canvas.scrollView.pageViews[page]
-            let indexes = Array(pageView.tiles.records.keys)
+            let revision = pageView.page.revision
+            let indexes: [TileIndex]
+            if boxes.isEmpty {
+                indexes = Array(pageView.tiles.records.keys)
+            } else {
+                var hit = Set<TileIndex>()
+                for box in boxes {
+                    hit.formUnion(tileIndexes(pageView, intersecting: box))
+                }
+                indexes = Array(hit)
+                let shown = pageView.tiles.records.values.compactMap(\.imageRevision).max() ?? revision
+                if shown != revision {
+                    pageView.tiles.stampRevision(revision, from: shown, except: hit)
+                }
+            }
             _ = canvas.renderTilesNow(pageIndex: page, indexes: indexes, snapshot: PageSnapshot(page: pageView.page))
         }
         if countPass { passes += 1 }
@@ -548,6 +621,8 @@ final class SelectionController {
 
     private func setSelection(_ next: Selection?) {
         selection = next
+        cachedBox = next.flatMap { unionBox(boxes(of: $0)) }
+        if let page = next?.pageIndex { canvas?.noteWorkingPage(page) }
         refreshChrome()
         canvas?.publishDebug()
     }
@@ -558,12 +633,21 @@ final class SelectionController {
         chrome.state.dy = 0
         chrome.state.rotation = nil
         chrome.state.scale = nil
-        guard let canvas, let selection, let box = unionBox(boxes(of: selection)) else {
+        guard let canvas, let selection else {
+            cachedBox = nil
             chrome.state.box = nil
             bar.isHidden = true
             chrome.removeFromSuperview()
             return
         }
+        let box = unionBox(boxes(of: selection)) ?? cachedBox
+        guard let box else {
+            chrome.state.box = nil
+            bar.isHidden = true
+            chrome.removeFromSuperview()
+            return
+        }
+        cachedBox = box
         showChrome(on: selection.pageIndex)
         chrome.state.zoom = canvas.scrollView.zoomScale
         chrome.state.box = box
@@ -675,14 +759,28 @@ private extension Array {
     }
 }
 
-/// One finger or Pencil while the select tool is on. A second finger is left for pinch-zoom.
+/// One finger or Pencil while the select tool is on.
+/// A palm is ignored, so a resting hand does not fail the recogniser and a palm that
+/// lands mid-drag does not cancel it. A finger stays `.possible` until it has moved,
+/// so a two-finger scroll can still start. A second finger cancels. The pencil wins.
 final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    enum Contact {
+        case pencil
+        case finger
+        case palm
+        case rejected
+    }
+
     weak var controller: SelectionController?
     var locate: ((CGPoint) -> (Int, Double, Double)?)?
     var onLock: ((Bool) -> Void)?
     var accepts: ((UITouch) -> Bool)?
+    var rejects: ((UITouch) -> Bool)?
     private var tracked: UITouch?
-    private var locked = false
+    private var trackedKind: Contact?
+    private var armed = false
+    private var beganPoint = CGPoint.zero
+    private var beganAt: TimeInterval = 0
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -700,60 +798,169 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool {
-        other is UIPinchGestureRecognizer
+        other is UIPinchGestureRecognizer || other is UIPanGestureRecognizer
+    }
+
+    /// The decision `touchesBegan` makes, without a real touch. Used by the palm UI test.
+    func debugApply(_ name: String) -> String {
+        let contact: Contact
+        switch name {
+        case "pencil": contact = .pencil
+        case "palm": contact = .palm
+        case "rejected": contact = .rejected
+        default: contact = .finger
+        }
+        return ingest(contact, touch: nil, event: nil)
+    }
+
+    func debugFinish() {
+        if state == .began || state == .changed {
+            controller?.pointerUp(cancel: true)
+            onLock?(false)
+            state = .cancelled
+        }
+        tracked = nil
+        trackedKind = nil
+        armed = false
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if tracked != nil {
-            failAndUnlock()
-            return
+        for touch in touches {
+            let decision = ingest(classify(touch), touch: touch, event: event)
+            if decision == "failed" || decision == "cancelled" { return }
         }
-        guard let touch = touches.first, accepts?(touch) != false, touch.majorRadius * 2 < palmSize else {
-            state = .failed
-            return
-        }
-        tracked = touch
-        state = .began
-        send(touch, down: true)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = tracked, touches.contains(touch) else { return }
-        if !locked {
-            let moved = hypot(touch.location(in: view).x - touch.preciseLocation(in: view).x, 0)
-            _ = moved
-            locked = true
-            onLock?(true)
+        if !armed {
+            let point = touch.location(in: view)
+            let moved = hypot(point.x - beganPoint.x, point.y - beganPoint.y)
+            if moved < 8, touch.timestamp - beganAt < 0.15 { return }
+            arm(touch)
         }
+        guard state == .began || state == .changed else { return }
+        state = .changed
         send(touch, down: false)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = tracked, touches.contains(touch) else { return }
+        if !armed { arm(touch) }
         send(touch, down: false)
         controller?.pointerUp(cancel: false)
-        tracked = nil
         onLock?(false)
-        locked = false
+        tracked = nil
+        trackedKind = nil
+        armed = false
         state = .ended
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        failAndUnlock()
+        guard tracked != nil else { return }
+        cancelTracking()
     }
 
     override func reset() {
         tracked = nil
-        locked = false
+        trackedKind = nil
+        armed = false
         super.reset()
     }
 
-    private func failAndUnlock() {
+    private func classify(_ touch: UITouch) -> Contact {
+        if accepts?(touch) == false { return .rejected }
+        let palmSized = touch.type == .direct && Double(touch.majorRadius) * 2 >= palmSize
+        if palmSized || (touch.type == .direct && rejects?(touch) == true) { return .palm }
+        return touch.type == .pencil ? .pencil : .finger
+    }
+
+    private func ingest(_ contact: Contact, touch: UITouch?, event: UIEvent?) -> String {
+        if contact == .palm || contact == .rejected {
+            if let touch, let event { ignore(touch, for: event) }
+            return "ignored"
+        }
+        let decision = decide(contact, tracked: trackedKind, armed: armed)
+        switch decision {
+        case "ignored":
+            if let touch, let event { ignore(touch, for: event) }
+        case "began":
+            if let touch {
+                track(touch, armNow: true)
+            } else {
+                trackedKind = .pencil
+                armed = true
+                state = .began
+                onLock?(true)
+            }
+        case "possible":
+            if let touch {
+                track(touch, armNow: false)
+            } else {
+                trackedKind = .finger
+            }
+        case "takeover":
+            controller?.pointerUp(cancel: true)
+            if let touch {
+                track(touch, armNow: true)
+            } else {
+                trackedKind = .pencil
+                armed = true
+                state = .began
+            }
+        case "failed":
+            cancelTracking(forceFailed: true)
+        case "cancelled":
+            cancelTracking(forceFailed: false)
+        default:
+            break
+        }
+        return decision
+    }
+
+    private func decide(_ contact: Contact, tracked: Contact?, armed: Bool) -> String {
+        switch contact {
+        case .palm, .rejected:
+            return "ignored"
+        case .pencil:
+            if tracked == .pencil { return "ignored" }
+            if tracked == .finger { return "takeover" }
+            return "began"
+        case .finger:
+            if tracked == .pencil { return "ignored" }
+            if tracked == .finger { return armed ? "cancelled" : "failed" }
+            return "possible"
+        }
+    }
+
+    private func track(_ touch: UITouch, armNow: Bool) {
+        tracked = touch
+        trackedKind = touch.type == .pencil ? .pencil : .finger
+        beganPoint = touch.location(in: view)
+        beganAt = touch.timestamp
+        if armNow { arm(touch) }
+    }
+
+    private func arm(_ touch: UITouch) {
+        guard !armed else { return }
+        armed = true
+        state = .began
+        onLock?(true)
+        send(touch, down: true)
+    }
+
+    private func cancelTracking(forceFailed: Bool = false) {
+        let wasArmed = armed || state == .began || state == .changed
         controller?.pointerUp(cancel: true)
+        if armed { onLock?(false) }
         tracked = nil
-        if locked { onLock?(false) }
-        locked = false
-        state = .failed
+        trackedKind = nil
+        armed = false
+        if wasArmed && !forceFailed {
+            state = .cancelled
+        } else {
+            state = .failed
+        }
     }
 
     private func send(_ touch: UITouch, down: Bool) {

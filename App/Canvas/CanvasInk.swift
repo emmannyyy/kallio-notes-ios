@@ -436,6 +436,8 @@ extension CanvasViewController {
     func performUndo() {
         guard !penDown else { return }
         textTool?.closeWithoutCommit()
+        selection?.clear()
+        pageSidebar.selected.removeAll()
         let structure = document.structureGeneration
         let before = document.pages.map(\.revision)
         let strokes = coordinator.peekUndoStrokes()
@@ -460,31 +462,31 @@ extension CanvasViewController {
     func performRedo() {
         guard !penDown else { return }
         textTool?.closeWithoutCommit()
+        selection?.clear()
+        pageSidebar.selected.removeAll()
         let structure = document.structureGeneration
         let before = document.pages.map(\.revision)
         let strokes = coordinator.peekRedoStrokes()
-        _ = coordinator.redo()
+        let pages = coordinator.redo()
         cachedStrokeCounts = nil
         if document.structureGeneration != structure {
             flushPageIndexCaches()
-            markFrameDirty()
-            sync(.settled)
-            refreshStructureChrome()
-            publishDebug()
-            return
-        }
-        for item in strokes {
-            guard scrollView.pageViews.indices.contains(item.page) else { continue }
-            let from = item.page < before.count ? before[item.page] : 0
-            let pageView = scrollView.pageViews[item.page]
-            let result = pageView.appendStroke(
-                item.stroke,
-                layerIndex: item.layer,
-                fromRevision: from,
-                counters: counters
-            )
-            if !result.committed {
-                refreshTiles(page: item.page, stroke: item.stroke, fromRevision: from)
+        } else if strokes.isEmpty {
+            for page in pages { invalidatePageTiles(page) }
+        } else {
+            for item in strokes {
+                guard scrollView.pageViews.indices.contains(item.page) else { continue }
+                let from = item.page < before.count ? before[item.page] : 0
+                let pageView = scrollView.pageViews[item.page]
+                let result = pageView.appendStroke(
+                    item.stroke,
+                    layerIndex: item.layer,
+                    fromRevision: from,
+                    counters: counters
+                )
+                if !result.committed {
+                    refreshTiles(page: item.page, stroke: item.stroke, fromRevision: from)
+                }
             }
         }
         markFrameDirty()
@@ -584,6 +586,7 @@ extension CanvasViewController {
             applyPendingFingerOff()
             return
         }
+        noteWorkingPage(pageView.index)
         if editorTool == .eraser {
             let anchor = StrokeAnchor(
                 pageIndex: pageView.index,
@@ -1301,11 +1304,23 @@ extension CanvasViewController {
         case .copy:
             selection?.copy()
         case .paste:
-            if ClipboardService.shared.elements.isEmpty {
-                images?.pasteFromSystem()
-            } else {
-                selection?.paste()
-            }
+            pasteFromClipboard()
+        }
+    }
+
+    /// In-app elements win until another app copies. An empty board with element XML
+    /// pastes that, otherwise a system image. Paste lands in the select tool.
+    func pasteFromClipboard() {
+        setEditorTool(.select)
+        let service = ClipboardService.shared
+        if !service.elements.isEmpty && !service.pasteboardChanged {
+            selection?.paste()
+        } else if service.elements.isEmpty, let parsed = service.pasteboardElements(), !parsed.isEmpty {
+            selection?.paste(elements: parsed)
+        } else if let image = service.externalImage() {
+            images?.placeImage(image)
+        } else {
+            selection?.paste()
         }
     }
 
@@ -1318,16 +1333,24 @@ extension CanvasViewController {
     }
 
     func holdZoomForThreeFingers(_ down: Bool) {
-        guard !penDown else { return }
         if down {
-            zoomBeforeThree = scrollView.zoomScale
-            scrollView.pinchGestureRecognizer?.isEnabled = false
-        } else {
-            scrollView.pinchGestureRecognizer?.isEnabled = true
-            if let zoom = zoomBeforeThree {
-                scrollView.setZoomScale(zoom, animated: false)
+            guard !penDown else {
+                threeHold = nil
+                return
             }
-            zoomBeforeThree = nil
+            threeHold = (scrollView.zoomScale, scrollView.contentOffset)
+            scrollView.pinchGestureRecognizer?.isEnabled = false
+            scrollView.panGestureRecognizer.isEnabled = false
+        } else {
+            guard let hold = threeHold else { return }
+            threeHold = nil
+            guard !penDown else { return }
+            scrollView.pinchGestureRecognizer?.isEnabled = true
+            scrollView.panGestureRecognizer.isEnabled = true
+            scrollView.performWithoutEvents {
+                scrollView.setZoomScale(hold.zoom, animated: false)
+                scrollView.setContentOffset(hold.offset, animated: false)
+            }
         }
     }
 
@@ -1392,6 +1415,46 @@ extension CanvasViewController {
         }
         if arguments.contains("-xwNoSquiggle") { on = false }
         return on
+    }
+
+    func inkProbeBits() -> [Int] {
+        inkProbes.map { probe in inkNear(x: probe.x, y: probe.y) ? 1 : 0 }
+    }
+
+    /// True when a tile pixel within 4 pt of the page point is ink rather than paper.
+    func inkNear(x: Double, y: Double, page: Int = 0) -> Bool {
+        guard scrollView.pageViews.indices.contains(page) else { return false }
+        let pageView = scrollView.pageViews[page]
+        for record in pageView.tiles.records.values {
+            let region = record.region
+            guard x >= region.minX - 4, x <= region.maxX + 4, y >= region.minY - 4, y <= region.maxY + 4 else { continue }
+            guard let image = record.image else { continue }
+            if pixelDark(image, region: region, x: x, y: y) { return true }
+        }
+        return false
+    }
+
+    private func pixelDark(_ image: CGImage, region: CGRect, x: Double, y: Double) -> Bool {
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        let width = image.width
+        let height = image.height
+        let row = image.bytesPerRow
+        let scaleX = Double(width) / max(region.width, 0.001)
+        let scaleY = Double(height) / max(region.height, 0.001)
+        let cx = Int(((x - region.minX) * scaleX).rounded())
+        let cy = Int(((y - region.minY) * scaleY).rounded())
+        let length = CFDataGetLength(data)
+        for dy in -6...6 {
+            for dx in -6...6 {
+                let px = cx + dx
+                let py = cy + dy
+                guard px >= 0, py >= 0, px < width, py < height else { continue }
+                let index = py * row + px * 4
+                guard index + 2 < length else { continue }
+                if bytes[index] < 180 || bytes[index + 1] < 180 || bytes[index + 2] < 180 { return true }
+            }
+        }
+        return false
     }
 
     func tileHashes() -> [String: String] {

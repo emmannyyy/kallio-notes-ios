@@ -33,6 +33,37 @@ final class LayerPageTests: XCTestCase {
         }, debug.label)
     }
 
+    func testSecondNotebookStillHasLayersAndTheSidebar() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1"]
+        app.launch()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        app.buttons["new-blank"].tap()
+        let first = app.staticTexts["xw-debug"]
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(first) { number($0, "pageCount") >= 1 })
+        app.buttons["back-to-library"].tap()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        app.buttons["new-blank"].tap()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(debug) { number($0, "pageCount") >= 1 && ($0["settled"] as? Bool) == true })
+
+        openFileItem(app, "Layers")
+        XCTAssertTrue(app.buttons["Add layer"].waitForExistence(timeout: 5))
+        app.buttons["Add layer"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 12) { report in
+            (report["layerDump"] as? String ?? "").components(separatedBy: "<layer").count - 1 == 2
+        }, debug.label)
+
+        app.buttons["toolbar-pages"].tap()
+        XCTAssertTrue(
+            app.otherElements["page-sidebar"].waitForExistence(timeout: 5)
+                || app.descendants(matching: .any)["page-sidebar"].waitForExistence(timeout: 3)
+        )
+        XCTAssertTrue(app.descendants(matching: .any)["page-thumb-1"].waitForExistence(timeout: 5))
+    }
+
     func testInsertLinedPageAfterPdfAndDeleteUndoRedo() {
         let app = launch(["-xwUITest", "1"])
         let debug = app.staticTexts["xw-debug"]

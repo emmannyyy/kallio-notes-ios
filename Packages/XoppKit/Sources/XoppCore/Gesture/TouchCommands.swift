@@ -67,6 +67,44 @@ public struct FingerTap: Equatable, Sendable {
     }
 }
 
+/// One sample of a multi-finger gesture. A command is refused while the pen is down,
+/// while a contact is palm-sized, or inside the pen-quiet window (`ui/palm.ts`).
+public struct FingerContact: Equatable, Sendable {
+    public var penDown: Bool
+    public var width: Double
+    public var height: Double
+    public var time: Double
+    public var lastPenAt: Double?
+
+    public init(penDown: Bool, width: Double, height: Double, time: Double, lastPenAt: Double?) {
+        self.penDown = penDown
+        self.width = width
+        self.height = height
+        self.time = time
+        self.lastPenAt = lastPenAt
+    }
+}
+
+/// True when this contact must not become an undo, redo, copy, or paste.
+/// A palm-sized contact is refused, and so is anything inside the 1 s tap quiet
+/// (a swipe 500 ms after the pen is still a palm). `rejectTouch` covers the shorter draw quiet.
+public func fingerContactBlocksCommand(_ contact: FingerContact) -> Bool {
+    if contact.penDown { return true }
+    if rejectTouch(
+        width: contact.width,
+        height: contact.height,
+        time: contact.time,
+        lastPenAt: contact.lastPenAt
+    ) {
+        return true
+    }
+    if let last = contact.lastPenAt {
+        let age = contact.time - last
+        if age >= 0 && age < tapPenQuietMs { return true }
+    }
+    return false
+}
+
 /// Two fingers undo, three fingers redo. Not while the palm is down, not within a second of the pen,
 /// and a two-finger tap must land 40…500 pt apart.
 public func classifyFingerTap(_ tap: FingerTap) -> TouchCommand? {

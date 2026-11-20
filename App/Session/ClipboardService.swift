@@ -9,6 +9,12 @@ final class ClipboardService {
     static let elementType = "com.studyszn.xournal.elements"
 
     private(set) var elements: [Element] = []
+    private var storedChangeCount = 0
+
+    /// Another app copied after `store`. The system pasteboard then wins over the in-app board.
+    var pasteboardChanged: Bool {
+        UIPasteboard.general.changeCount != storedChangeCount
+    }
 
     func store(_ elements: [Element]) {
         self.elements = elements
@@ -23,25 +29,44 @@ final class ClipboardService {
             item[UTType.png.identifier] = png
         }
         UIPasteboard.general.setItems([item], options: [:])
+        storedChangeCount = UIPasteboard.general.changeCount
     }
 
     func clear() {
         elements = []
     }
 
-    /// A PNG or JPEG from another app. Nil when the only image is one we just wrote for our own elements.
-    func externalImage() -> (data: Data, pixels: CGSize)? {
-        guard elements.isEmpty else { return nil }
+    /// A picture from the system pasteboard. Nil while the in-app copy is still the latest item.
+    /// The `UIImage` keeps EXIF orientation; the caller draws it upright and caps the long edge.
+    func externalImage() -> UIImage? {
         let board = UIPasteboard.general
+        if !elements.isEmpty && board.changeCount == storedChangeCount { return nil }
+        if let image = board.image { return image }
         if let data = board.data(forPasteboardType: UTType.png.identifier) ?? board.data(forPasteboardType: UTType.jpeg.identifier),
-           let image = UIImage(data: data),
-           let cg = image.cgImage {
-            return (data, CGSize(width: cg.width, height: cg.height))
-        }
-        if let image = board.image, let cg = image.cgImage, let data = image.pngData() {
-            return (data, CGSize(width: cg.width, height: cg.height))
+           let image = UIImage(data: data) {
+            return image
         }
         return nil
+    }
+
+    /// Element XML left on the pasteboard when this notebook has no in-app copy.
+    /// Prefer this over the low-quality PNG written next to it.
+    func pasteboardElements() -> [Element]? {
+        guard elements.isEmpty else { return nil }
+        let board = UIPasteboard.general
+        let data: Data?
+        if let raw = board.data(forPasteboardType: Self.elementType) {
+            data = raw
+        } else if let text = board.value(forPasteboardType: Self.elementType) as? String {
+            data = Data(text.utf8)
+        } else if let stored = board.value(forPasteboardType: Self.elementType) as? Data {
+            data = stored
+        } else {
+            data = nil
+        }
+        guard let data, let document = try? parseXml(data) else { return nil }
+        let parsed = document.root.children.compactMap(\.element).compactMap { try? parseElement($0) }
+        return parsed.isEmpty ? nil : parsed
     }
 
     private func pngData(_ elements: [Element]) -> Data? {

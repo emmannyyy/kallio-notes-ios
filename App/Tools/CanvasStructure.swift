@@ -8,7 +8,8 @@ extension CanvasViewController {
             view.addSubview(layerPanel)
             view.addSubview(pageSidebar)
         }
-        if FileMenu.pageHandler == nil {
+        if !structureWired {
+            structureWired = true
             wireStructureChrome()
         }
         let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
@@ -32,18 +33,19 @@ extension CanvasViewController {
            button.allTargets.isEmpty {
             button.addTarget(self, action: #selector(togglePageSidebar), for: .touchUpInside)
         }
-        layerPanel.onAdd = { [weak self] in self?.addLayerAbove() }
-        layerPanel.onSelect = { [weak self] index in self?.selectLayer(index) }
-        layerPanel.onRename = { [weak self] index, name in self?.applyRename(index, name) }
-        layerPanel.onToggle = { [weak self] index in self?.toggleLayer(index) }
-        layerPanel.onMove = { [weak self] from, to in self?.applyMoveLayer(from, to) }
-        layerPanel.onAskDelete = { [weak self] index in self?.askDeleteLayer(index) }
+        layerPanel.onAdd = { [weak self] page in self?.addLayerAbove(page) }
+        layerPanel.onSelect = { [weak self] page, index in self?.selectLayer(page, index) }
+        layerPanel.onRename = { [weak self] page, index, name in self?.applyRename(page, index, name) }
+        layerPanel.onToggle = { [weak self] page, index in self?.toggleLayer(page, index) }
+        layerPanel.onMove = { [weak self] page, from, to in self?.applyMoveLayer(page, from, to) }
+        layerPanel.onAskDelete = { [weak self] page, index in self?.askDeleteLayer(page, index) }
         pageSidebar.imageForPage = { [weak self] page in self?.thumbnail(page) }
         pageSidebar.onNeedImage = { [weak self] page in self?.requestThumbnail(page) }
         pageSidebar.onJump = { [weak self] page in self?.jumpToPage(page) }
         pageSidebar.onToggle = { [weak self] page in self?.togglePageSelection(page) }
         pageSidebar.onMove = { [weak self] from, to in self?.reorderPages(from: from, to: to) }
         pageSidebar.onMoveMany = { [weak self] indexes, to in self?.reorderPages(indexes, to: to) }
+        pageSidebar.onEndDisplaying = { [weak self] page in self?.cancelSidebarPreview(page) }
         pageSidebar.onAdd = { [weak self] in self?.presentTemplatePicker(after: self?.currentPageIndex ?? 0) }
         pageSidebar.onDeleteSelection = { [weak self] in self?.deleteSelectedPages() }
         pageSidebar.onPageAction = { [weak self] page, command in self?.runPageCommand(command, page: page) }
@@ -57,14 +59,33 @@ extension CanvasViewController {
         if !pageSidebar.isHidden { refreshStructureChrome() }
     }
 
+    func noteWorkingPage(_ page: Int) {
+        guard document.pages.indices.contains(page) else { return }
+        focusPage = page
+        focusIndicator = currentPageIndex
+    }
+
+    /// The page the layer panel is about: the selection's page, else the page under the
+    /// last pen while the indicator has not moved, else the indicator page.
+    func workingPageIndex() -> Int {
+        if let page = selection?.selection?.pageIndex, document.pages.indices.contains(page) {
+            return page
+        }
+        let indicator = currentPageIndex
+        if let focusPage, focusIndicator == indicator, document.pages.indices.contains(focusPage) {
+            return focusPage
+        }
+        return indicator
+    }
+
     func refreshStructureChrome() {
-        let page = currentPageIndex
+        let page = workingPageIndex()
         if !layerPanel.isHidden, document.pages.indices.contains(page) {
-            layerPanel.reload(document.pages[page])
+            layerPanel.reload(document.pages[page], index: page)
         }
         if !pageSidebar.isHidden {
             pageSidebar.pageCount = document.pages.count
-            pageSidebar.current = min(page, max(0, document.pages.count - 1))
+            pageSidebar.current = currentPageIndex
             pageSidebar.reload()
         }
         rulerController?.clamp(pageCount: document.pages.count)
@@ -106,14 +127,12 @@ extension CanvasViewController {
         refreshStructureChrome()
     }
 
-    func addLayerAbove() {
-        let page = currentPageIndex
+    func addLayerAbove(_ page: Int) {
         guard let step = try? addLayer(document, pageIndex: page, placement: .above) else { return }
         commitStructure(step, focus: page)
     }
 
-    func selectLayer(_ index: Int) {
-        let pageIndex = currentPageIndex
+    func selectLayer(_ pageIndex: Int, _ index: Int) {
         guard document.pages.indices.contains(pageIndex) else { return }
         let page = document.pages[pageIndex]
         guard page.layers.indices.contains(index) else { return }
@@ -126,14 +145,12 @@ extension CanvasViewController {
         publishDebug()
     }
 
-    func applyRename(_ index: Int, _ name: String) {
-        let page = currentPageIndex
+    func applyRename(_ page: Int, _ index: Int, _ name: String) {
         guard let step = try? renameLayer(document, pageIndex: page, index, name) else { return }
         commitStructure(step, focus: page)
     }
 
-    func toggleLayer(_ index: Int) {
-        let pageIndex = currentPageIndex
+    func toggleLayer(_ pageIndex: Int, _ index: Int) {
         guard document.pages.indices.contains(pageIndex) else { return }
         let page = document.pages[pageIndex]
         guard page.layers.indices.contains(index) else { return }
@@ -143,20 +160,18 @@ extension CanvasViewController {
         publishDebug()
     }
 
-    func applyMoveLayer(_ from: Int, _ to: Int) {
-        let page = currentPageIndex
+    func applyMoveLayer(_ page: Int, _ from: Int, _ to: Int) {
         guard let step = try? moveLayer(document, pageIndex: page, from: from, to: to) else { return }
         commitStructure(step, focus: page)
     }
 
-    func askDeleteLayer(_ index: Int) {
+    func askDeleteLayer(_ page: Int, _ index: Int) {
         confirm("Delete this layer?", confirmTitle: "Delete layer") { [weak self] in
-            self?.applyDeleteLayer(index)
+            self?.applyDeleteLayer(page, index)
         }
     }
 
-    func applyDeleteLayer(_ index: Int) {
-        let page = currentPageIndex
+    func applyDeleteLayer(_ page: Int, _ index: Int) {
         guard let step = try? deleteLayer(document, pageIndex: page, index) else { return }
         commitStructure(step, focus: page)
     }
@@ -186,13 +201,15 @@ extension CanvasViewController {
     }
 
     func reorderPages(from: Int, to: Int) {
-        let gap = to > from ? to + 1 : to
-        guard let move = movePages(document, [from], to: gap) else { return }
-        commitStructure(move.step, focus: nil)
+        reorderPages([from], to: to)
     }
 
+    /// One drop rule for a single page and a selection: moving down inserts after the
+    /// target cell, moving up inserts before it.
     func reorderPages(_ indexes: [Int], to: Int) {
-        let gap = to
+        let sorted = indexes.sorted()
+        guard let first = sorted.first else { return }
+        let gap = to > first ? to + 1 : to
         guard let move = movePages(document, indexes, to: gap) else { return }
         pageSidebar.selected.removeAll()
         commitStructure(move.step, focus: nil)
@@ -243,10 +260,18 @@ extension CanvasViewController {
         publishDebug()
     }
 
+    func cancelSidebarPreview(_ page: Int) {
+        let center = scrollView.pageNearestCenter
+        if abs(page - center) <= 3 { return }
+        let id = previewIdentifier(page)
+        guard !id.isEmpty else { return }
+        rasterizer.cancel(id: id)
+    }
+
     func commitStructure(_ step: StructureStep, focus: Int?) {
-        coordinator.history.pushStructure(step, document: document, pages: Array(document.pages.indices))
-        session?.noteEdit()
-        toolbar.setHistory(canUndo: coordinator.canUndo, canRedo: coordinator.canRedo)
+        selection?.clear()
+        pageSidebar.selected.removeAll()
+        coordinator.pushStructure(step, pages: Array(document.pages.indices))
         cachedStrokeCounts = nil
         flushPageIndexCaches()
         if let focus, document.pages.indices.contains(focus) {

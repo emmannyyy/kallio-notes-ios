@@ -20,6 +20,18 @@ final class ObjectsTests: XCTestCase {
         }
     }
 
+    func testCappedImagePixelsKeepsTheLongEdgeAt2400() {
+        XCTAssertEqual(cappedImagePixels(width: 800, height: 600).width, 800)
+        XCTAssertEqual(cappedImagePixels(width: 800, height: 600).height, 600)
+        let landscape = cappedImagePixels(width: 4000, height: 3000)
+        XCTAssertEqual(landscape.width, 2400)
+        XCTAssertEqual(landscape.height, 1800)
+        let portrait = cappedImagePixels(width: 3000, height: 4000)
+        XCTAssertEqual(portrait.width, 1800)
+        XCTAssertEqual(portrait.height, 2400)
+        XCTAssertEqual(cappedImagePixels(width: 0, height: 10).width, 1)
+    }
+
     func testEmptyTextProducesNoElement() {
         XCTAssertNil(placedText(x: 10, y: 20, text: "", font: "Sans", size: 12, color: black))
         let existing = TextBox(

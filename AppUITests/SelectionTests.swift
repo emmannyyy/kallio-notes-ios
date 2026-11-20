@@ -38,6 +38,38 @@ final class SelectionTests: XCTestCase {
         XCTAssertTrue(waitUntil(debug) { strokes($0) == [2] }, debug.label)
     }
 
+    func testMoveUndoKeepsInkAtTheOldPositionOnly() {
+        let app = launchSelect("select-move-undo")
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["replayDone"] as? Bool == true
+                && report["rasterIdle"] as? Bool == true
+                && number(report, "strokeX") == 80
+                && ints(report, "inkBits") == [1, 0]
+                && !tileHashes(report).isEmpty
+        }, debug.label)
+        let before = tileHashes(json(debug.label))
+        app.buttons["force-rerender"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["rasterIdle"] as? Bool == true
+                && tileHashes(report) == before
+                && ints(report, "inkBits") == [1, 0]
+                && number(report, "strokeX") == 80
+        }, debug.label)
+    }
+
+    func testRestingPalmDoesNotFailSelect() {
+        let app = launchSelect("select-palm")
+        let debug = app.staticTexts["xw-debug"]
+        app.buttons["run-replay"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["replayDone"] as? Bool == true
+                && number(report, "selected") == 1
+                && (report["selectGate"] as? String) == "ignored,began|began,ignored"
+        }, debug.label)
+    }
+
     func testLassoOnADensePageStaysFast() {
         let app = launchSelect("lasso-dense")
         let debug = app.staticTexts["xw-debug"]
@@ -87,6 +119,14 @@ private func json(_ raw: String) -> [String: Any] {
 
 private func number(_ object: [String: Any], _ key: String) -> Double {
     (object[key] as? NSNumber)?.doubleValue ?? -1
+}
+
+private func ints(_ object: [String: Any], _ key: String) -> [Int] {
+    (object[key] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+}
+
+private func tileHashes(_ object: [String: Any]) -> [String: String] {
+    object["tileHashes"] as? [String: String] ?? [:]
 }
 
 private func strokes(_ object: [String: Any]) -> [Int] {

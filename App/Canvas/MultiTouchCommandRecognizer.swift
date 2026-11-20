@@ -97,7 +97,7 @@ final class MultiTouchCommandRecognizer: UIGestureRecognizer, UIGestureRecognize
         case .began:
             if fingers.isEmpty {
                 startedAt = sample.time
-                blocked = penIsDown()
+                blocked = false
                 sawThree = false
                 order.removeAll()
             }
@@ -107,7 +107,7 @@ final class MultiTouchCommandRecognizer: UIGestureRecognizer, UIGestureRecognize
             finger.major = CGFloat(sample.major)
             fingers[sample.id] = finger
             order.append(sample.id)
-            if sample.major * 2 >= palmSize { blocked = true }
+            if blocks(sample) { blocked = true }
             if fingers.values.filter(\.down).count == 3, !sawThree {
                 sawThree = true
                 onThreeFingers?(true)
@@ -118,7 +118,7 @@ final class MultiTouchCommandRecognizer: UIGestureRecognizer, UIGestureRecognize
             let point = CGPoint(x: sample.x, y: sample.y)
             finger.moved = max(finger.moved, hypot(point.x - finger.start.x, point.y - finger.start.y))
             finger.current = point
-            if sample.major * 2 >= palmSize { blocked = true }
+            if blocks(sample) { blocked = true }
             fingers[sample.id] = finger
             return nil
         case .cancelled:
@@ -142,6 +142,16 @@ final class MultiTouchCommandRecognizer: UIGestureRecognizer, UIGestureRecognize
             order.removeAll()
             return command
         }
+    }
+
+    private func blocks(_ sample: Sample) -> Bool {
+        fingerContactBlocksCommand(FingerContact(
+            penDown: penIsDown(),
+            width: sample.major * 2,
+            height: sample.major * 2,
+            time: sample.time,
+            lastPenAt: lastPenAt()
+        ))
     }
 
     private func finishThree() {

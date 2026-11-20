@@ -88,10 +88,23 @@ final class LatexRendererTests: XCTestCase {
                 XCTFail("\(source) failed: \(message)")
             }
         }
-        let missing = ["\\dfrac{1}{2}", "\\overrightarrow{AB}", "\\cancel{x}", "\\begin{array}{cc} a & b \\end{array}"]
+        let missing = ["\\cancel{x}", "\\begin{array}{cc} a & b \\end{array}"]
         for source in missing {
             if case .image = LatexRenderer.render(source) {
                 XCTFail("\(source) rendered; the gap list is stale")
+            }
+        }
+    }
+
+    func testDisplayFractionAndArrowRender() {
+        XCTAssertEqual(LatexRenderer.prepare("\\dfrac{1}{2}"), "\\frac{1}{2}")
+        XCTAssertEqual(LatexRenderer.prepare("\\tfrac{a}{b}"), "\\frac{a}{b}")
+        XCTAssertEqual(LatexRenderer.prepare("\\overrightarrow{x}"), "\\vec{x}")
+        XCTAssertEqual(LatexRenderer.prepare("\\overrightarrow{AB}"), "\\vec{AB}")
+        XCTAssertEqual(LatexRenderer.prepare("\\frac{1}{2}"), "\\frac{1}{2}")
+        for source in ["\\dfrac{1}{2}", "\\tfrac{a}{b}", "\\overrightarrow{x}", "\\overrightarrow{AB}"] {
+            if case .failure(let message) = LatexRenderer.render(source) {
+                XCTFail("\(source): \(message)")
             }
         }
     }

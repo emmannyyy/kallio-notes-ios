@@ -40,13 +40,23 @@ public enum LatexRenderer {
     /// 20pt is the engine's own default, within a point of the web.
     public static let fontSize: CGFloat = 20
 
+    /// SwiftMath has `\frac` and `\vec`, not the amsmath names students type.
+    /// `\dfrac` and `\tfrac` become `\frac`. `\overrightarrow{x}` becomes `\vec{x}`.
+    public static func prepare(_ source: String) -> String {
+        var text = swapping(source, command: "\\dfrac", with: "\\frac")
+        text = swapping(text, command: "\\tfrac", with: "\\frac")
+        text = swapping(text, command: "\\overrightarrow", with: "\\vec")
+        return text
+    }
+
     public static func render(_ source: String) -> LatexRenderResult {
         if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .failure("Type a formula")
         }
+        let prepared = prepare(source)
         let color = MTColor(red: 0, green: 0, blue: 0, alpha: 1)
         let math = MTMathImage(
-            latex: source,
+            latex: prepared,
             fontSize: fontSize,
             textColor: color,
             labelMode: .display,
@@ -76,6 +86,26 @@ public enum LatexRenderer {
             pointWidth: Double(cg.width) / renderScale,
             pointHeight: Double(cg.height) / renderScale
         ))
+    }
+
+    /// Replace a command name when the next character is not a letter, so `\dfrac` does not
+    /// also rewrite a longer command that merely starts with those letters.
+    private static func swapping(_ source: String, command: String, with replacement: String) -> String {
+        var output = ""
+        var index = source.startIndex
+        while index < source.endIndex {
+            if source[index...].hasPrefix(command) {
+                let after = source.index(index, offsetBy: command.count)
+                if after == source.endIndex || !source[after].isLetter {
+                    output += replacement
+                    index = after
+                    continue
+                }
+            }
+            output.append(source[index])
+            index = source.index(after: index)
+        }
+        return output
     }
 
     private static func scale(_ image: MTImage, width: Int, height: Int) -> CGImage? {

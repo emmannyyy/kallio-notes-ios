@@ -50,6 +50,21 @@ public func createTexImage(
     ))
 }
 
+/// Pixel size of an inserted photo. The long edge stays at most `maxEdge` so a camera
+/// picture does not land in the file as a 25–40 MB PNG. Port of the size cap used with
+/// `createImage` (`edit/objects.ts`): the frame is fitted on the page, the bytes are this size.
+public func cappedImagePixels(width: Int, height: Int, maxEdge: Int = 2400) -> (width: Int, height: Int) {
+    let w = max(1, width)
+    let h = max(1, height)
+    let long = max(w, h)
+    guard long > maxEdge, maxEdge > 0 else { return (w, h) }
+    let scale = Double(maxEdge) / Double(long)
+    return (
+        width: max(1, Int((Double(w) * scale).rounded())),
+        height: max(1, Int((Double(h) * scale).rounded()))
+    )
+}
+
 /// The element that replaces `existing` after an edit. `nil` means the box was cleared
 /// and the caller removes it. Font, size and colour change; the matrix and the wrap stay.
 public func revisedText(_ existing: TextBox, text: String, font: String, size: Double, color: Rgba) -> Element? {

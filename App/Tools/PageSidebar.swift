@@ -17,6 +17,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
     var onAdd: (() -> Void)?
     var onDeleteSelection: (() -> Void)?
     var onPageAction: ((Int, PageCommand) -> Void)?
+    var onEndDisplaying: ((Int) -> Void)?
 
     private let header = UILabel()
     private let closeButton = UIButton(type: .system)
@@ -26,6 +27,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
     private var collection: UICollectionView!
     private var lifted: Int?
     private var liftSelection = false
+    private let marker = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -73,6 +75,10 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         collection.isPrefetchingEnabled = false
         collection.register(PageThumbCell.self, forCellWithReuseIdentifier: "page")
         collection.accessibilityIdentifier = "page-thumbs"
+        marker.backgroundColor = BarChrome.accent
+        marker.isHidden = true
+        marker.isUserInteractionEnabled = false
+        collection.addSubview(marker)
         addSubview(collection)
 
         let press = UILongPressGestureRecognizer(target: self, action: #selector(drag(_:)))
@@ -89,6 +95,10 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         deleteButton.isHidden = !selecting || selected.isEmpty
         selectButton.setTitle(selecting ? "Done" : "Select", for: .normal)
         collection.reloadData()
+    }
+
+    var visiblePages: [Int] {
+        collection.indexPathsForVisibleItems.map(\.item)
     }
 
     func noteImage(_ page: Int) {
@@ -130,6 +140,31 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         onNeedImage?(indexPath.item)
     }
 
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        onEndDisplaying?(indexPath.item)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool {
+        true
+    }
+
+    func collectionView(_ collectionView: UICollectionView, moveItemAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
+        let from = sourceIndexPath.item
+        let to = destinationIndexPath.item
+        let many = liftSelection
+        let picked = Array(selected)
+        lifted = nil
+        marker.isHidden = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if many {
+                self.onMoveMany?(picked, to)
+            } else if from != to {
+                self.onMove?(from, to)
+            }
+        }
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         if selecting {
             onToggle?(indexPath.item)
@@ -155,24 +190,25 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         let point = gesture.location(in: collection)
         switch gesture.state {
         case .began:
-            guard let index = collection.indexPathForItem(at: point) else { return }
-            lifted = index.item
-            liftSelection = selecting && selected.contains(index.item) && selected.count > 1
-            collection.reloadData()
+            guard let indexPath = collection.indexPathForItem(at: point) else { return }
+            lifted = indexPath.item
+            liftSelection = selecting && selected.contains(indexPath.item) && selected.count > 1
+            collection.beginInteractiveMovementForItem(at: indexPath)
+        case .changed:
+            collection.updateInteractiveMovementTargetPosition(point)
+            if let dest = collection.indexPathForItem(at: point),
+               let attrs = collection.layoutAttributesForItem(at: dest) {
+                marker.isHidden = false
+                marker.frame = CGRect(x: 8, y: attrs.frame.minY - 2, width: max(0, collection.bounds.width - 16), height: 3)
+                collection.bringSubviewToFront(marker)
+            }
         case .ended:
-            guard let from = lifted, let dest = collection.indexPathForItem(at: point)?.item, dest != from else {
-                lifted = nil
-                collection.reloadData()
-                return
-            }
-            lifted = nil
-            if liftSelection {
-                onMoveMany?(Array(selected), dest)
-            } else {
-                onMove?(from, dest)
-            }
+            marker.isHidden = true
+            collection.endInteractiveMovement()
         case .cancelled, .failed:
+            marker.isHidden = true
             lifted = nil
+            collection.cancelInteractiveMovement()
             collection.reloadData()
         default:
             break

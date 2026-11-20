@@ -89,6 +89,14 @@ final class CommitCoordinator {
         onEdit?()
     }
 
+    /// Page and layer edits. Goes through the same publish as an element edit, so the
+    /// Undo button tracks the last structural step.
+    func pushStructure(_ step: StructureStep, pages: [Int]) {
+        history.pushStructure(step, document: document, pages: pages)
+        publishHistory()
+        onEdit?()
+    }
+
     @discardableResult
     func undo() -> [Int] {
         let pages = history.undo(document)
@@ -114,16 +122,15 @@ final class CommitCoordinator {
         onHistory?(undo, redo)
     }
 
+    /// The fast tile path is only "one stroke was appended". A move, paste, duplicate,
+    /// resize, or recolour also has `removed` (or more than one stroke) and must
+    /// repaint every tile it used to occupy.
     private func strokes(in edits: [Edit]?) -> [(page: Int, layer: Int, stroke: Stroke)] {
-        guard let edits else { return [] }
-        var found: [(page: Int, layer: Int, stroke: Stroke)] = []
-        for edit in edits {
-            for piece in edit.inserted {
-                if let stroke = piece.model.stroke {
-                    found.append((edit.pageIndex, edit.layerIndex, stroke))
-                }
-            }
+        guard let edits, edits.count == 1 else { return [] }
+        let edit = edits[0]
+        guard edit.removed.isEmpty, edit.inserted.count == 1, let stroke = edit.inserted[0].model.stroke else {
+            return []
         }
-        return found
+        return [(edit.pageIndex, edit.layerIndex, stroke)]
     }
 }

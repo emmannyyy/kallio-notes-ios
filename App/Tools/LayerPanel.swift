@@ -3,12 +3,14 @@ import XoppCore
 
 /// The web layer list: top layer first, the active row filled, hide / rename / reorder / delete.
 final class LayerPanel: UIView, UITextFieldDelegate {
-    var onAdd: (() -> Void)?
-    var onSelect: ((Int) -> Void)?
-    var onRename: ((Int, String) -> Void)?
-    var onToggle: ((Int) -> Void)?
-    var onMove: ((Int, Int) -> Void)?
-    var onAskDelete: ((Int) -> Void)?
+    /// The page `reload` last showed. Every button passes this, not whatever page is centred now.
+    private(set) var pageIndex = 0
+    var onAdd: ((Int) -> Void)?
+    var onSelect: ((Int, Int) -> Void)?
+    var onRename: ((Int, Int, String) -> Void)?
+    var onToggle: ((Int, Int) -> Void)?
+    var onMove: ((Int, Int, Int) -> Void)?
+    var onAskDelete: ((Int, Int) -> Void)?
 
     private let scroll = UIScrollView()
     private let addButton = UIButton(type: .system)
@@ -37,7 +39,8 @@ final class LayerPanel: UIView, UITextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func reload(_ page: Page) {
+    func reload(_ page: Page, index: Int? = nil) {
+        if let index { pageIndex = index }
         self.page = page
         rows.forEach { $0.removeFromSuperview() }
         rows.removeAll()
@@ -138,12 +141,12 @@ final class LayerPanel: UIView, UITextFieldDelegate {
         return index
     }
 
-    @objc private func addTapped() { onAdd?() }
-    @objc private func selectTapped(_ sender: UIButton) { onSelect?(sender.tag) }
-    @objc private func toggleTapped(_ sender: UIButton) { onToggle?(sender.tag) }
-    @objc private func upTapped(_ sender: UIButton) { onMove?(sender.tag, sender.tag + 1) }
-    @objc private func downTapped(_ sender: UIButton) { onMove?(sender.tag, sender.tag - 1) }
-    @objc private func deleteTapped(_ sender: UIButton) { onAskDelete?(sender.tag) }
+    @objc private func addTapped() { onAdd?(pageIndex) }
+    @objc private func selectTapped(_ sender: UIButton) { onSelect?(pageIndex, sender.tag) }
+    @objc private func toggleTapped(_ sender: UIButton) { onToggle?(pageIndex, sender.tag) }
+    @objc private func upTapped(_ sender: UIButton) { onMove?(pageIndex, sender.tag, sender.tag + 1) }
+    @objc private func downTapped(_ sender: UIButton) { onMove?(pageIndex, sender.tag, sender.tag - 1) }
+    @objc private func deleteTapped(_ sender: UIButton) { onAskDelete?(pageIndex, sender.tag) }
 
     @objc private func renameTapped(_ sender: UIButton) {
         let index = sender.tag
@@ -166,6 +169,6 @@ final class LayerPanel: UIView, UITextFieldDelegate {
         guard renaming == index else { return }
         renaming = nil
         let name = field.text ?? ""
-        onRename?(index, name)
+        onRename?(pageIndex, index, name)
     }
 }

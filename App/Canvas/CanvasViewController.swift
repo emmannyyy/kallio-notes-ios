@@ -75,9 +75,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var images: ImageInsertController!
     var textTool: TextToolController!
     var latex: LatexController!
-    var zoomBeforeThree: CGFloat?
+    var threeHold: (zoom: CGFloat, offset: CGPoint)?
     let layerPanel = LayerPanel()
     let pageSidebar = PageSidebar()
+    var structureWired = false
+    /// Page under the last pen or selection, and the indicator page at that moment.
+    var focusPage: Int?
+    var focusIndicator: Int?
+    var lastStructureCenter = -1
+    /// Page points the UI test samples after a move/undo. Empty unless a replay sets them.
+    var inkProbes: [(x: Double, y: Double)] = []
+    var scriptZoom = -1.0
     var previewRenders = 0
     var onPreviewStored: ((Int, CGImage) -> Void)?
     var holdShape = true
@@ -152,6 +160,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             if event == .scroll || event == .zooming, self.wetHold != nil || self.heldHold != nil {
                 self.dropHeldInk()
             }
+            self.selection?.viewportChanged()
             self.sync(event)
         }
 
@@ -260,6 +269,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let allowTiles = event != .zooming
         let fast = event == .scroll && scrollView.isMovingFast
         let center = scrollView.pageNearestCenter
+        if center != lastStructureCenter {
+            lastStructureCenter = center
+            if !layerPanel.isHidden || !pageSidebar.isHidden {
+                refreshStructureChrome()
+            }
+        }
         let label = "\(center + 1) / \(document.pages.count)"
         if indicator.text != label { indicator.text = label }
         toolbar.setPage(page: center + 1, count: document.pages.count)
@@ -298,6 +313,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         if refreshPreviews {
             keep.formUnion(prefetchPreviews(around: center, mounted: mounted))
+            if !pageSidebar.isHidden {
+                for page in pageSidebar.visiblePages {
+                    keep.insert(previewIdentifier(page))
+                }
+            }
         }
         if allowTiles {
             tileLimit = wanted
@@ -360,6 +380,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             keep.formUnion(enqueuePreview(page: index, priority: 5, attach: false))
         }
         return keep
+    }
+
+    func previewIdentifier(_ page: Int) -> String {
+        guard document.pages.indices.contains(page) else { return "" }
+        return rasterizer.previewID(
+            page: page,
+            revision: document.pages[page].revision,
+            backdrop: rasterizer.backdrops.epoch,
+            structure: document.structureGeneration
+        )
     }
 
     func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
@@ -883,6 +913,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "imageY": images?.lastImageY ?? -1,
             "viewX": images?.lastViewX ?? -1,
             "viewY": images?.lastViewY ?? -1,
+            "imagePixelW": images?.lastPixelW ?? 0,
+            "imagePixelH": images?.lastPixelH ?? 0,
+            "imageBytes": images?.lastByteCount ?? 0,
+            "selectGate": selection?.selectGate ?? "",
+            "inkBits": inkProbeBits(),
+            "scriptZoom": scriptZoom,
+            "layerPage": layerPanel.isHidden ? -1 : layerPanel.pageIndex + 1,
         ]
         if let replayError {
             payload["replayError"] = replayError

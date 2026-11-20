@@ -24,4 +24,16 @@ final class TouchCommandTests: XCTestCase {
         XCTAssertEqual(classifyFingerTap(FingerTap(startedAt: 0, endedAt: 250, maxMove: 7.9, fingers: 3, spread: 10, lastPenAt: nil)), .redo)
         XCTAssertNil(classifyFingerTap(FingerTap(startedAt: 0, endedAt: 100, maxMove: 0, fingers: 2, spread: 80, lastPenAt: nil, palmDown: true)))
     }
+
+    /// Three small contacts that slide while, or just after, the pen is down are not an undo.
+    func testSlidingPalmDoesNotCommand() {
+        let during = FingerContact(penDown: true, width: 24, height: 24, time: 8_000, lastPenAt: 7_900)
+        XCTAssertTrue(fingerContactBlocksCommand(during), "fingers down, pen down, then a swipe")
+        let justAfter = FingerContact(penDown: false, width: 24, height: 24, time: 10_500, lastPenAt: 10_000)
+        XCTAssertTrue(fingerContactBlocksCommand(justAfter), "fingers down 500 ms after pen-up")
+        let later = FingerContact(penDown: false, width: 24, height: 24, time: 12_000, lastPenAt: 10_000)
+        XCTAssertFalse(fingerContactBlocksCommand(later))
+        let palm = FingerContact(penDown: false, width: 90, height: 40, time: 12_000, lastPenAt: nil)
+        XCTAssertTrue(fingerContactBlocksCommand(palm))
+    }
 }

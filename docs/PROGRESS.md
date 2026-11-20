@@ -30,10 +30,19 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M5b Supabase, sign-in, access | done | `scripts/test.sh`: 346 tests, 0 failures (330 after M4b, 16 new). App build succeeded with and without `Secrets.xcconfig`. Full UI suite on iPad Pro 11-inch (M5): 36 tests, 0 failures, including `AccessGateTests`. supabase-swift 2.55.7. |
 | M5c Library screen | done | Signed-in library lists the cloud directory (preview store in UI tests) merged with local-only notebooks. `LibraryPreviewTests` 4 passed earlier on iPad Pro 11-inch (M5). `LibraryCloudTests` not run (disk 2 GB). |
 | M5d Open, save, sync | done | `SyncControllerTests` 20 passed (relaunch updates the same row, unsent upload, deleted-elsewhere, pdf and page count). App build succeeded. UI tests not run (disk 2 GB). |
+| M4 review (canvas, gestures, layers) | done | Items 8–14, 16, 17 and should-fix 29–37, plus `\dfrac` / `\overrightarrow`. `scripts/test.sh`: 385 tests, 0 failures. App build and `build-for-testing` succeeded. UI suite not run (disk 2 GB). |
 | M6a Speed and memory | not started | |
 | M6b Look and small touches | not started | |
 | M6c Release prep | not started | |
 | M7 Optional extras | not started | Only if asked. |
+
+## M4 review — canvas, gestures, layers
+
+Layers, page actions and the sidebar wire on every notebook, not only the first after launch. Undo and redo clear the selection. A move, paste or duplicate repaints every affected tile; a single appended stroke still uses the fast path. The selection sprite is capped at 8 megapixels. A resting palm does not fail select, three small contacts do not undo inside the pen-quiet window or while the pen is down, and a three-finger hold does not restore a stale zoom. Inserted photos are drawn upright and capped at 2400 px on the long edge. `\dfrac`, `\tfrac` and `\overrightarrow` render through `\frac` and `\vec`.
+
+`scripts/test.sh`: 385 tests, 0 failures. `scripts/build-app.sh` and `build-for-testing` succeeded. UI suite not run: internal disk had 2 GB free, under the 3 GB simulator line. Not run: `TextToolTests`, `LatexUITests`, `LayerPageTests` (second notebook), `SelectionTests` (move-undo and palm), `TouchCommandUITests` (palm swipe, hold zoom, oriented photo), and the rest of the suite.
+
+iPad check: open a second notebook and add a layer; move a stroke, undo, and confirm the ink is only at the old position; rest a palm while selecting; slide three fingers just after the pen and confirm it does not undo; insert a portrait photo and confirm it is upright and not tens of megabytes.
 
 ## M0 — Scaffolding
 

@@ -5,7 +5,7 @@ import XoppCore
 enum SelectionReplay {
     static func isScript(_ name: String) -> Bool {
         switch name {
-        case "select-drag", "select-ready", "lasso-dense":
+        case "select-drag", "select-ready", "lasso-dense", "select-move-undo", "select-palm":
             return true
         default:
             return false
@@ -20,9 +20,46 @@ enum SelectionReplay {
             ready(canvas)
         case "lasso-dense":
             dense(canvas)
+        case "select-move-undo":
+            moveUndo(canvas)
+        case "select-palm":
+            palm(canvas)
         default:
             break
         }
+    }
+
+    /// Move a stroke 300 pt at zoom 2, then undo. The tiles at both positions are what the test samples.
+    private static func moveUndo(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 220)
+        canvas.scrollView.setZoomScale(2, animated: false)
+        canvas.markFrameDirty()
+        canvas.sync(.settled)
+        if let pageView = canvas.scrollView.pageViews.first {
+            let indexes = Array(pageView.tiles.records.keys)
+            _ = canvas.renderTilesNow(pageIndex: 0, indexes: indexes)
+        }
+        canvas.setEditorTool(.select)
+        canvas.selection.replaySelectAndDrag(
+            page: 0,
+            from: CGPoint(x: 40, y: 160),
+            to: CGPoint(x: 220, y: 260),
+            drag: CGPoint(x: 300, y: 0),
+            steps: 8
+        )
+        canvas.performUndo()
+        canvas.inkProbes = [(x: 130, y: 210), (x: 430, y: 210)]
+        canvas.publishHashes = true
+    }
+
+    /// A resting palm is ignored, and a palm during a pencil drag does not cancel the select.
+    private static func palm(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 220)
+        canvas.setEditorTool(.select)
+        let resting = canvas.selection.debugContacts(["palm", "pencil"])
+        let during = canvas.selection.debugContacts(["pencil", "palm"])
+        canvas.selection.recordGate(resting + "|" + during)
+        canvas.selection.replayRectangle(page: 0, from: CGPoint(x: 50, y: 170), to: CGPoint(x: 220, y: 250))
     }
 
     private static func drag(_ canvas: CanvasViewController) {
