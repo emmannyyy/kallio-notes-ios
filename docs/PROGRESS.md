@@ -15,7 +15,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M2c Document session and local library | not started | |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free, Playwright running). |
-| M3b PDF export, print, covers | not started | |
+| M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free). |
 | M4a Eraser, squiggle, Pencil double-tap | not started | |
 | M4b Toolbar, presets, prefs, keyboard | not started | |
 | M4c Hold-to-snap and shapes | not started | |
@@ -275,4 +275,19 @@ Deviations:
 Not run:
 
 - `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 1 GB available, and Playwright's headless Chrome is running. The guard wants 3 GB and no browser. `PdfBackgroundTests` was not started.
+- No iPad check.
+
+## M3b — PDF export, print, covers
+
+A flattened PDF and a page thumbnail. `scripts/test.sh`: 162 tests, 0 failures (156 after the M2d review fixes, 6 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` for `generic/platform=iOS Simulator` compiled `ExportPdfTests`. It was not run.
+
+- `PdfExporter` writes a `CGContext` PDF. Each page flips to y-down, draws the source PDF page as vectors (or the paper, or the pixmap), then the visible layers through `StrokePainter`, `TextPainter` and `ImagePainter`. Hidden layers are absent from the snapshot. Text is `CTLineDraw`, so PDFKit reads it back. Highlighter ink is multiply.
+- A plain page exported and rasterised at 72 dpi matches `PageRenderer` at **0.000%** (limit 1%). "Hello ticks" under a yellow highlighter is still the string `Hello`, and the file contains `Multiply`.
+- Scanned export: the M3a construction (one shared 2480×3508 JPEG) on **2 pages**. Source 139,116 bytes, export 142,684 bytes, ratio **1.026** (limit 1.5). Two pages rather than twenty, so the test does not decode twenty full rasters.
+- `Thumbnailer` writes a PNG at a requested width. A 200×100 page at width 40 is 40×20.
+- The editor has Export PDF and Print. Both show "Preparing PDF…" and build the file off the main thread. Export presents the share sheet from the PDF bytes in memory. Print uses `UIPrintInteractionController`.
+
+Not run:
+
+- `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 1 GB available. The guard wants 3 GB. No browser was running. `ExportPdfTests` was not started.
 - No iPad check.

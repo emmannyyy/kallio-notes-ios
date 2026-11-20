@@ -14,6 +14,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private let indicator = UILabel()
     private let newPdfButton = UIButton(type: .system)
     private let pickPdfButton = UIButton(type: .system)
+    private let exportButton = UIButton(type: .system)
+    private let printButton = UIButton(type: .system)
     private let debugDrawButton = UIButton(type: .system)
     private let missingLabel = UILabel()
     private let openingOverlay = UIView()
@@ -266,6 +268,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         debug.view.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
         newPdfButton.frame = CGRect(x: 12, y: top + 8, width: 132, height: 32)
         debugDrawButton.frame = CGRect(x: 152, y: top + 8, width: 64, height: 32)
+        exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
+        printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
         missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
         pickPdfButton.frame = CGRect(x: width - 140, y: top + 46, width: 128, height: 32)
         openingOverlay.frame = view.bounds
@@ -308,6 +312,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func configureChrome() {
         style(newPdfButton, title: "New from PDF", identifier: "new-from-pdf", action: #selector(newFromPdf))
         style(pickPdfButton, title: "Pick its PDF", identifier: "pick-pdf", action: #selector(pickPdf))
+        style(exportButton, title: "Export PDF", identifier: "export-pdf", action: #selector(exportPDF))
+        style(printButton, title: "Print", identifier: "print-pdf", action: #selector(printPDF))
         style(debugDrawButton, title: "Draw", identifier: "debug-draw", action: #selector(debugDraw))
         debugDrawButton.isHidden = !debug.uiTest
         missingLabel.accessibilityIdentifier = "missing-pdf"
@@ -327,6 +333,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         openingOverlay.addSubview(openingLabel)
         view.addSubview(newPdfButton)
         view.addSubview(debugDrawButton)
+        view.addSubview(exportButton)
+        view.addSubview(printButton)
         view.addSubview(missingLabel)
         view.addSubview(pickPdfButton)
         view.addSubview(openingOverlay)
@@ -507,6 +515,54 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 DispatchQueue.main.async { self.hideOpening() }
             }
         }
+    }
+
+    @objc private func exportPDF() {
+        preparePDF { [weak self] data in
+            self?.presentShare(data)
+        }
+    }
+
+    @objc private func printPDF() {
+        preparePDF { data in
+            let controller = UIPrintInteractionController.shared
+            let info = UIPrintInfo.printInfo()
+            info.outputType = .general
+            info.jobName = "Notebook"
+            controller.printInfo = info
+            controller.printingItem = data
+            controller.present(animated: true)
+        }
+    }
+
+    /// Builds the PDF off the main thread. The bytes stay in memory.
+    private func preparePDF(_ deliver: @escaping (Data) -> Void) {
+        showOpening("Preparing PDF…")
+        let document = self.document
+        let pdf = rasterizer.pdfDocument
+        let cache = rasterizer.images
+        let assets = rasterizer.assets
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let data = PdfExporter.makePDF(document: document, pdf: pdf, cache: cache, assets: assets)
+            DispatchQueue.main.async {
+                self?.hideOpening()
+                deliver(data)
+            }
+        }
+    }
+
+    private func presentShare(_ data: Data) {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { completion in
+            completion(data, nil)
+            return nil
+        }
+        let activity = UIActivityViewController(activityItems: [provider], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = exportButton
+            popover.sourceRect = exportButton.bounds
+        }
+        present(activity, animated: true)
     }
 
     @objc private func debugDraw() {
