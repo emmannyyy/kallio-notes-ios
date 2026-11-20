@@ -222,7 +222,7 @@ final class AppModel {
         pendingLeave = nil
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "The notebook could not be saved."
+        let detail = session?.lastError ?? "Could not save the file."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
@@ -723,7 +723,7 @@ final class AppModel {
         pendingLeave = retry
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "The notebook could not be saved."
+        let detail = session?.lastError ?? "Could not save the file."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
@@ -747,13 +747,20 @@ final class AppModel {
             case .refused(let message):
                 alertMessage = message
             default:
-                alertMessage = title.contains("PDF") ? "That PDF could not be opened." : "That file could not be opened."
+                alertMessage = Self.openFailureCopy(title)
             }
-        } else if title.contains("PDF") {
-            alertMessage = "That PDF could not be opened."
         } else {
-            alertMessage = "That file could not be opened."
+            alertMessage = Self.openFailureCopy(title)
         }
+    }
+
+    /// The same sentences as the web banners for a file or a notebook that would not open.
+    private static func openFailureCopy(_ title: String) -> String {
+        let lower = title.lowercased()
+        if lower.contains("open"), lower.contains("notebook") {
+            return "Could not open that notebook."
+        }
+        return "Could not open that file."
     }
 
     private func loadDroppedFileURL(_ provider: NSItemProvider) {

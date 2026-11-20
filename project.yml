@@ -76,7 +76,8 @@ targets:
         CFBundleName: Xournal
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: Xournal inserts a photo you pick into the notebook.
         NSPhotoLibraryAddUsageDescription: Xournal saves an image to your photo library only when you choose Save Image from the share sheet.

@@ -32,7 +32,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M5d Open, save, sync | done | `SyncControllerTests` 20 passed (relaunch updates the same row, unsent upload, deleted-elsewhere, pdf and page count). App build succeeded. UI tests not run (disk 2 GB). |
 | M4 review (canvas, gestures, layers) | done | Items 8–14, 16, 17 and should-fix 29–37, plus `\dfrac` / `\overrightarrow`. `scripts/test.sh`: 385 tests, 0 failures. App build and `build-for-testing` succeeded. UI suite not run (disk 2 GB). |
 | M6a Speed and memory | not started | |
-| M6b Look and small touches | not started | |
+| M6b Look and small touches | done | App icon from the web mark, launch screen `#1f2430`, Settings, and a one-time gesture sheet. Empty library copy matches the web. `scripts/test.sh`: 385 tests, 0 failures. App build succeeded. `ChromeTests` not run: `/System/Volumes/Data` had 2 GB free. |
 | M6c Release prep | done | Signing team comes from gitignored `Config/Signing.local.xcconfig` (team `VCHP3V7CQM`). Privacy manifest, photo usage strings, export compliance off, version 0.1.0 (1). `https://xournal.studyszn.com/?notebook=<id>` opens the notebook. `scripts/test.sh`: 385 tests, 0 failures. Simulator build succeeded. Archive did not sign: Apple PLA agreement, then no provisioning profile for `com.studyszn.xournal`. Not uploaded. |
 | M7 Optional extras | not started | Only if asked. |
 
@@ -678,3 +678,13 @@ Automatic signing. The team id is `VCHP3V7CQM` in gitignored `Config/Signing.loc
 `No profiles for 'com.studyszn.xournal' were found: Xcode couldn't find any iOS App Development provisioning profiles matching 'com.studyszn.xournal'.`
 
 Nothing was uploaded. The archive directory on the external volume stayed empty. UI tests were not part of this step.
+
+## M6b — Look and small touches
+
+The app icon is the web mark (dark `#1f2430`, paper, red stroke) at 1024. The launch screen is that same background. Settings gathers pen type, stabiliser, Finger draws, the latency HUD, Hide toolbar, the account, gesture tips, and the version. Pen type, stabiliser, Finger draws, and Hide toolbar use the keys the editor already reads. The latency HUD value is stored as `xournal-latency-hud`; the File menu still turns the live overlay on.
+
+Gesture tips list two-finger tap undo, three-finger tap redo, three-finger pinch in/out copy/paste, three-finger swipe undo/redo, hold to snap, scribble to erase, and double-tap Pencil. They show once. Settings opens them again. A UI-test launch does not show them unless `-xwShowTips`.
+
+An empty library says "Nothing here yet.", a search with no hits says "No documents match.", and Trash says "Trash is empty." A failed library load says "Could not load the library." A failed duplicate says "Could not duplicate that notebook." Open and save fallbacks use "Could not open that notebook.", "Could not open that file.", and "Could not save the file."
+
+`scripts/test.sh`: 385 tests, 0 failures, including `TouchCommandTests`. `scripts/build-app.sh` succeeded. `scripts/uitest.sh` was not run: `df -g /System/Volumes/Data` showed 2 GB free, and `scripts/sim-guard.sh` requires 3. `ChromeTests` covers Settings persistence and the one-time tips sheet.

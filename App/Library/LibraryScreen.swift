@@ -6,6 +6,7 @@ import XoppSync
 struct LibraryScreen: View {
     var model: AppModel
     var cloudChrome: LibraryCloudChrome?
+    var onSettings: () -> Void = {}
     @State private var store = LibraryStore.shared
     @State private var cloud = CloudSession.shared
     @State private var sidebarOpen = false
@@ -130,6 +131,8 @@ struct LibraryScreen: View {
                 }
                 crumbs
                 Spacer()
+                Button("Settings") { onSettings() }
+                    .accessibilityIdentifier("open-settings")
                 CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable) {
                     cloud.saveToCloud()
                 }
@@ -201,6 +204,11 @@ struct LibraryScreen: View {
         } else if let notice = cloudChrome?.notice {
             Text(notice).padding(.horizontal, 16)
         }
+        if let status = store.status, !status.isEmpty {
+            Text(status)
+                .padding(.horizontal, 16)
+                .accessibilityIdentifier("library-status")
+        }
     }
 
     @ViewBuilder
@@ -228,6 +236,20 @@ struct LibraryScreen: View {
             }
             .accessibilityIdentifier("library-list")
         }
+        if folders.isEmpty && notes.isEmpty {
+            Text(emptyCopy)
+                .foregroundStyle(LibraryPalette.muted(scheme))
+                .padding(.top, 24)
+                .accessibilityIdentifier("library-empty")
+        }
+    }
+
+    private var emptyCopy: String {
+        if store.section == .trash { return "Trash is empty." }
+        if !store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "No documents match."
+        }
+        return "Nothing here yet."
     }
 
     private func card(_ note: NotebookMeta) -> some View {

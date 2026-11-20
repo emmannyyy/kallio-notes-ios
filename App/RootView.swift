@@ -5,6 +5,9 @@ struct RootView: View {
     @State private var model = AppModel.shared
     @State private var access = AccessStore.shared
     @State private var cloud = CloudSession.shared
+    @State private var showSettings = false
+    @State private var showTips = GestureTips.shouldAutoPresent()
+    @State private var tipsAfterSettings = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -49,6 +52,33 @@ struct RootView: View {
             model.openPendingLink()
         }
         .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-xwDark") ? .dark : nil)
+        .sheet(isPresented: $showSettings, onDismiss: {
+            if tipsAfterSettings {
+                tipsAfterSettings = false
+                showTips = true
+            }
+        }) {
+            SettingsSheet(
+                email: accountEmail,
+                canSignIn: accessShowsSignIn(access.state),
+                canSignOut: accessShowsSignOut(access.state),
+                onSignIn: {
+                    showSettings = false
+                    Task { await access.signIn() }
+                },
+                onSignOut: {
+                    showSettings = false
+                    signOut()
+                },
+                onShowTips: {
+                    tipsAfterSettings = true
+                    showSettings = false
+                }
+            )
+        }
+        .sheet(isPresented: $showTips, onDismiss: { GestureTips.markSeen() }) {
+            GestureTipsSheet { showTips = false }
+        }
     }
 
     private var libraryOrEditor: some View {
@@ -58,7 +88,7 @@ struct RootView: View {
                 CanvasHost(session: nil)
                     .ignoresSafeArea()
             case .library:
-                LibraryScreen(model: model, cloudChrome: cloudChrome)
+                LibraryScreen(model: model, cloudChrome: cloudChrome) { showSettings = true }
             case .editor(let fromLibrary):
                 if let session = model.session {
                     ZStack(alignment: .top) {
@@ -73,6 +103,9 @@ struct RootView: View {
                                 .accessibilityIdentifier("back-to-library")
                             }
                             Spacer()
+                            Button("Settings") { showSettings = true }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("open-settings")
                             CloudStatusChip(
                                 label: cloud.label,
                                 title: cloud.title,
@@ -118,6 +151,19 @@ struct RootView: View {
             }
         } message: {
             Text(model.alertMessage ?? "")
+        }
+    }
+
+    private var accountEmail: String {
+        switch access.state {
+        case .member(_, let email, _):
+            return email
+        case .denied(let email):
+            return email
+        case .unavailable(let email, _):
+            return email
+        case .local, .checking:
+            return ""
         }
     }
 

@@ -18,6 +18,8 @@ final class LibraryStore {
     var viewMode: LibraryViewMode
     var selecting = false
     var selection: Set<String> = []
+    /// Web library status line: "Could not load the library." and the duplicate failure.
+    var status: String?
     private let viewKey = "xournal-library-view"
     private var reloadGeneration = 0
 
@@ -213,6 +215,9 @@ final class LibraryStore {
             } else if let cloud, !sourcePath.isEmpty, let data = try? cloud.download(path: sourcePath) {
                 bytes = data
             } else {
+                Task { @MainActor in
+                    LibraryStore.shared.status = "Could not duplicate that notebook."
+                }
                 return
             }
             let now = LocalLayout.timestamp()
@@ -220,9 +225,19 @@ final class LibraryStore {
                 id: newId, title: title, pageCount: note.pageCount,
                 createdAt: now, updatedAt: now, hasBackground: false, missingPdf: nil
             )
-            try? directory.makeNotebook(meta, xopp: bytes)
+            do {
+                try directory.makeNotebook(meta, xopp: bytes)
+            } catch {
+                Task { @MainActor in
+                    LibraryStore.shared.status = "Could not duplicate that notebook."
+                }
+                return
+            }
             let row = notebookMeta(fromLocal: meta, linked: false)
             Task { @MainActor in
+                if LibraryStore.shared.status == "Could not duplicate that notebook." {
+                    LibraryStore.shared.status = nil
+                }
                 LibraryStore.shared.notebooks.append(row)
             }
         }
@@ -251,6 +266,7 @@ final class LibraryStore {
         guard let store = Self.cloudDirectory(), space != LibrarySpace.local || PreviewLibrary.isOn else {
             notebooks = local.map { notebookMeta(fromLocal: $0, linked: false) }
             folders = Self.readFolders()
+            status = nil
             return
         }
         if let memory = store as? InMemoryStore {
@@ -260,13 +276,24 @@ final class LibraryStore {
                 local: local,
                 space: space
             )
+            status = nil
             return
         }
         reloadGeneration += 1
         let generation = reloadGeneration
         SyncEngine.shared.queue.async {
-            let rows = (try? store.list()) ?? []
-            let folderRows = (try? store.listFolders()) ?? []
+            var rows: [NotebookMeta]
+            var folderRows: [FolderMeta]
+            var loadFailed: Bool
+            do {
+                rows = try store.list()
+                folderRows = try store.listFolders()
+                loadFailed = false
+            } catch {
+                rows = []
+                folderRows = []
+                loadFailed = true
+            }
             let expired = expiredTrashIds(
                 rows.map { ($0.id, $0.trashedAt) },
                 nowMs: Date().timeIntervalSince1970 * 1000
@@ -286,6 +313,7 @@ final class LibraryStore {
             )) ?? []
             Task { @MainActor in
                 guard generation == self.reloadGeneration else { return }
+                self.status = loadFailed ? "Could not load the library." : nil
                 self.applyCloud(rows: visible, folderRows: folderRows, local: local, space: space)
                 self.cacheSignedCovers(signed, rows: visible)
             }

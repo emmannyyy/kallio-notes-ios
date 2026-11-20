@@ -398,7 +398,7 @@ final class DocumentSession {
         if ns.domain == NSCocoaErrorDomain && ns.code == NSFileWriteOutOfSpaceError {
             return "This iPad is out of storage."
         }
-        return (error as? LocalizedError)?.errorDescription ?? "The notebook could not be saved."
+        return (error as? LocalizedError)?.errorDescription ?? "Could not save the file."
     }
 
     static func coverPixelWidth() -> Int {
