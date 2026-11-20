@@ -109,6 +109,13 @@ final class PageRasterizer {
         if start { pump() }
     }
 
+    /// No queued tile or preview, and nothing waiting to land on the main thread.
+    var isIdle: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return pending.isEmpty && running.isEmpty && !pumping
+    }
+
     func hasCurrentJob(id: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }

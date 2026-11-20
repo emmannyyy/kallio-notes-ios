@@ -58,3 +58,8 @@ public func strokeToNode(_ stroke: Stroke) -> XmlElement {
     let text = stroke.points.map { "\(formatXoppNumber($0.x)) \(formatXoppNumber($0.y))" }.joined(separator: " ")
     return XmlElement(name: "stroke", attrs: attrs, children: [.text(XmlText(text))])
 }
+
+/// The `<stroke>` node as XML text, for the debug bridge.
+public func strokeXML(_ stroke: Stroke) -> String {
+    String(decoding: serializeElement(strokeToNode(stroke)), as: UTF8.self)
+}

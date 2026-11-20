@@ -24,14 +24,24 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var replayError: String?
     var replayStrokes: [ReplayStroke] = []
     var wetHold: (page: Int, tiles: Set<TileIndex>)?
+    /// The previous stroke, parked on `heldLayer`, because a new stroke started while its tiles were in flight.
+    var heldHold: (page: Int, tiles: Set<TileIndex>)?
+    /// Tiles were invalidated while the pen was down, so the next pen-up must sync even if the stroke appended.
+    var tilesStale = false
     var anchor: StrokeAnchor?
+    var lastStrokeXML = ""
+    var lastStrokePage = -1
+    var lastStrokeX = 0.0
+    var lastStrokeY = 0.0
     var drawingTool: DrawingTool = .pen
     var inkColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     var inkWidth = 1.41
-    var fingerDrawsLinked = false
     let fingerButton = UIButton(type: .system)
     let runReplayButton = UIButton(type: .system)
     let forceRerenderButton = UIButton(type: .system)
+    let ghostButton = UIButton(type: .system)
+    private var holdWork: DispatchWorkItem?
+    private var previewWork: DispatchWorkItem?
     private let indicator = UILabel()
     private let newPdfButton = UIButton(type: .system)
     private let pickPdfButton = UIButton(type: .system)
@@ -60,7 +70,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.insertSubview(wetView, aboveSubview: scrollView)
         scrollView.load(document)
         scrollView.onEvent = { [weak self] event in
-            self?.sync(event)
+            guard let self else { return }
+            if event == .scroll || event == .zooming, self.wetHold != nil || self.heldHold != nil {
+                self.dropHeldInk()
+            }
+            self.sync(event)
         }
 
         indicator.accessibilityIdentifier = "page-indicator"
@@ -95,6 +109,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let previousOffset = scrollView.contentOffset
         scrollView.frame = view.bounds
         wetView.frame = scrollView.frame
+        if penDown, previousBounds.size != scrollView.bounds.size {
+            // Rotation or a split-view resize: the anchor's canvas size is stale. Cancelling
+            // the recognizer delivers touchesCancelled.
+            strokeGesture.isEnabled = false
+            strokeGesture.isEnabled = true
+        }
         let scale = scrollView.screenScale
         let widthChanged = abs(scrollView.bounds.width - fittedWidth) > 0.5
         let heightChanged = abs(scrollView.bounds.height - fittedHeight) > 0.5
@@ -139,7 +159,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         var epoch: Int
     }
 
-    func sync(_ event: ViewportEvent) {
+    func sync(_ event: ViewportEvent, refreshPreviews: Bool = true) {
         // No new tiles while the nib is down. The page cannot move, and a re-tile would blink.
         if penDown { return }
         if event == .settled {
@@ -172,7 +192,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 pageView.setPreview(nil)
                 continue
             }
-            keep.formUnion(syncPreview(pageView))
+            if refreshPreviews {
+                keep.formUnion(syncPreview(pageView))
+            }
             guard allowTiles else { continue }
             if fast, isPDF(pageView.page) { continue }
             let specs = tileSpecs(for: pageView)
@@ -180,10 +202,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             pageView.tiles.apply(specs)
             keep.formUnion(syncTiles(pageView, specs: specs))
         }
-        keep.formUnion(prefetchPreviews(around: center, mounted: mounted))
+        if refreshPreviews {
+            keep.formUnion(prefetchPreviews(around: center, mounted: mounted))
+        }
         if allowTiles {
             tileLimit = wanted
-            rasterizer.cancel(idsNotIn: keep)
+            if refreshPreviews {
+                rasterizer.cancel(idsNotIn: keep)
+            }
             evictOverBudget()
         }
         let visible = Set(mounted.filter { scrollView.pageIntersectsViewport($0) })
@@ -329,17 +355,91 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         guard PageRasterizer.TileKey.scaleKey(for: record.scale) == key.scaleKey else { return }
         pageView.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop, revision: key.revision)
         tileEpoch += 1
-        if var hold = wetHold, hold.page == key.page {
+        noteHoldTile(page: key.page, index: index)
+        evictOverBudget()
+        publishDebug()
+    }
+
+    private func noteHoldTile(page: Int, index: TileIndex) {
+        if var hold = heldHold, hold.page == page {
+            hold.tiles.remove(index)
+            if hold.tiles.isEmpty {
+                heldHold = nil
+                wetView.clearHeld()
+            } else {
+                heldHold = hold
+            }
+        }
+        if var hold = wetHold, hold.page == page {
             hold.tiles.remove(index)
             if hold.tiles.isEmpty {
                 wetHold = nil
-                wetView.clearInk()
+                if !penDown {
+                    pipeline?.releaseOverlay(drawFinal: false)
+                }
             } else {
                 wetHold = hold
             }
         }
-        evictOverBudget()
-        publishDebug()
+        if wetHold == nil && heldHold == nil {
+            holdWork?.cancel()
+        }
+    }
+
+    /// Scroll, zoom, or the 1 s timeout: the held ink is no longer over the page it was drawn on.
+    func dropHeldInk() {
+        let pages = [wetHold?.page, heldHold?.page].compactMap { $0 }
+        wetHold = nil
+        heldHold = nil
+        holdWork?.cancel()
+        wetView.clearHeld()
+        if !penDown {
+            pipeline?.releaseOverlay(drawFinal: false)
+        } else {
+            tilesStale = true
+        }
+        for page in Set(pages) {
+            invalidatePageTiles(page)
+        }
+    }
+
+    func armHoldTimeout() {
+        holdWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.wetHold != nil || self.heldHold != nil else { return }
+            self.dropHeldInk()
+            if !self.penDown {
+                self.sync(.settled, refreshPreviews: false)
+            }
+        }
+        holdWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    /// The committed stroke is already in the tiles. Keep the old preview and refresh it
+    /// a second after the last pen-up, instead of rendering the whole page on every lift.
+    func schedulePreviewRefresh() {
+        previewWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.refreshPreviewsNow()
+        }
+        previewWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    private func refreshPreviewsNow() {
+        let mounted = scrollView.mountedPageIndexes()
+        for pageView in scrollView.pageViews where mounted.contains(pageView.index) {
+            _ = enqueuePreview(page: pageView.index, priority: 20, attach: true)
+        }
+    }
+
+    /// So the next scroll does not treat this page as changed and rebuild every tile layer.
+    func noteCommittedRevision(_ page: Int) {
+        guard var key = lastFrameKey, document.pages.indices.contains(page) else { return }
+        guard page < key.revisions.count else { return }
+        key.revisions[page] = document.pages[page].revision
+        lastFrameKey = key
     }
 
     /// Viewport grown by one tile, in this page's coordinates. The extra tile crosses the
@@ -460,6 +560,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         fingerButton.frame = CGRect(x: 224, y: top + 8, width: 118, height: 32)
         runReplayButton.frame = CGRect(x: 350, y: top + 8, width: 88, height: 32)
         forceRerenderButton.frame = CGRect(x: 446, y: top + 8, width: 108, height: 32)
+        ghostButton.frame = CGRect(x: 560, y: top + 8, width: 72, height: 32)
         exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
         missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
@@ -485,6 +586,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let tileCount = scrollView.pageViews.reduce(0) { $0 + $1.tiles.count }
         let scales = scrollView.pageViews.flatMap { $0.tiles.readyImageScales }
         let meter = wetView.meter
+        let visible = visibleStrokeRect()
         var payload: [String: Any] = [
             "strokes": strokeCounts(),
             "undoDepth": coordinator?.undoCount ?? 0,
@@ -515,6 +617,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "page": scrollView.pageNearestCenter + 1,
             "pageCount": document.pages.count,
             "replayDone": replayDone,
+            "rasterIdle": rasterizer.isIdle,
+            "pinchTrackerApplies": scrollView.pinchTrackerApplies,
+            "lastStrokePage": lastStrokePage,
+            "lastStrokeX": lastStrokeX,
+            "lastStrokeY": lastStrokeY,
+            "lastStrokeXML": lastStrokeXML,
+            "visibleMinX": visible.minX,
+            "visibleMinY": visible.minY,
+            "visibleMaxX": visible.maxX,
+            "visibleMaxY": visible.maxY,
             "wetDrawCount": meter.count,
             "wetDrawMean": meter.mean,
             "wetDrawP50": meter.percentile(0.50),
@@ -530,6 +642,24 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)
+    }
+
+    /// The visible part of the page that received the last stroke, in that page's points.
+    private func visibleStrokeRect() -> (minX: Double, minY: Double, maxX: Double, maxY: Double) {
+        guard lastStrokePage >= 0, scrollView.pageViews.indices.contains(lastStrokePage) else {
+            return (0, 0, 0, 0)
+        }
+        let frame = scrollView.pageViews[lastStrokePage].frame
+        let visible = scrollView.visibleContentRect().intersection(frame)
+        guard !visible.isNull, visible.width > 0, visible.height > 0 else {
+            return (0, 0, 0, 0)
+        }
+        return (
+            Double(visible.minX - frame.minX),
+            Double(visible.minY - frame.minY),
+            Double(visible.maxX - frame.minX),
+            Double(visible.maxY - frame.minY)
+        )
     }
 
     private func configureChrome() {
@@ -564,12 +694,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         style(fingerButton, title: "Finger draws", identifier: "finger-draws", action: #selector(toggleFingerDraws))
         style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
         style(forceRerenderButton, title: "Rerender", identifier: "force-rerender", action: #selector(forceRerender))
+        style(ghostButton, title: "Ghost", identifier: "ghost-check", action: #selector(runGhostCheck))
         fingerButton.isHidden = !debug.uiTest
         runReplayButton.isHidden = true
         forceRerenderButton.isHidden = !debug.uiTest
+        ghostButton.isHidden = !debug.uiTest
         view.addSubview(fingerButton)
         view.addSubview(runReplayButton)
         view.addSubview(forceRerenderButton)
+        view.addSubview(ghostButton)
         view.addSubview(toolbar)
         setupInk()
     }
@@ -622,6 +755,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         penDown = false
         anchor = nil
         wetHold = nil
+        heldHold = nil
+        tilesStale = false
+        wetView.clearHeld()
         pipeline?.cancel()
         coordinator?.reset(document: document)
         fittedWidth = -1

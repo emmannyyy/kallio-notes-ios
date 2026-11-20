@@ -69,10 +69,12 @@ final class TileLayerController {
         return record.backdrop == backdrop
     }
 
-    /// The bitmap is still valid at `revision` (the new stroke missed this tile, or it was just appended).
-    func stampRevision(_ revision: Int, except skipped: Set<TileIndex>) {
+    /// Stamp `revision` on tiles that still show `previous`. A tile from an older render is left
+    /// alone, so a later append cannot treat it as current.
+    func stampRevision(_ revision: Int, from previous: Int, except skipped: Set<TileIndex>) {
         for (index, record) in records where !skipped.contains(index) {
-            guard record.image != nil, let shown = record.imageScale, abs(shown - record.scale) < 0.0001 else { continue }
+            guard record.image != nil, record.imageRevision == previous else { continue }
+            guard let shown = record.imageScale, abs(shown - record.scale) < 0.0001 else { continue }
             record.imageRevision = revision
         }
     }

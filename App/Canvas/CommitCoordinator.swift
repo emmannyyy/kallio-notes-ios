@@ -32,30 +32,32 @@ final class CommitCoordinator {
         }
     }
 
-    func peekUndoStrokes() -> [(page: Int, stroke: Stroke)] {
+    func peekUndoStrokes() -> [(page: Int, layer: Int, stroke: Stroke)] {
         strokes(in: history.peekUndoEdits())
     }
 
-    func peekRedoStrokes() -> [(page: Int, stroke: Stroke)] {
+    func peekRedoStrokes() -> [(page: Int, layer: Int, stroke: Stroke)] {
         strokes(in: history.peekRedoEdits())
     }
 
-    /// `append` runs after the stroke is in the model. `renderNow` paints up to four tiles on this thread.
+    /// `append` runs after the stroke is in the model. The third value is the page revision
+    /// from before the insert. `renderNow` paints up to four tiles on this thread.
     /// `holdWet` keeps the overlay for tiles that will arrive later.
     func commit(
         pageIndex: Int,
         stroke: Stroke,
-        append: (Stroke, Int) -> AppendStrokeResult,
+        append: (Stroke, Int, Int) -> AppendStrokeResult,
         renderNow: (Int, [TileIndex]) -> [TileIndex],
         clearWet: () -> Void,
         holdWet: (Int, [TileIndex]) -> Void
     ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let before = pageIndex < document.pages.count ? document.pages[pageIndex].revision : 0
         do {
             let edit = try insertStroke(document, pageIndex: pageIndex, stroke: stroke)
             history.push([edit])
-            let result = append(stroke, edit.layerIndex)
+            let result = append(stroke, edit.layerIndex, before)
             if result.committed || result.missed.isEmpty {
                 clearWet()
             } else if result.missed.count <= 4 {
@@ -98,13 +100,13 @@ final class CommitCoordinator {
         onHistory?(undo, redo)
     }
 
-    private func strokes(in edits: [Edit]?) -> [(page: Int, stroke: Stroke)] {
+    private func strokes(in edits: [Edit]?) -> [(page: Int, layer: Int, stroke: Stroke)] {
         guard let edits else { return [] }
-        var found: [(page: Int, stroke: Stroke)] = []
+        var found: [(page: Int, layer: Int, stroke: Stroke)] = []
         for edit in edits {
             for piece in edit.inserted {
                 if let stroke = piece.model.stroke {
-                    found.append((edit.pageIndex, stroke))
+                    found.append((edit.pageIndex, edit.layerIndex, stroke))
                 }
             }
         }

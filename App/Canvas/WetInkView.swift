@@ -11,32 +11,45 @@ protocol WetInkSurface: AnyObject {
     /// One dirty rectangle, in overlay pixels. The pipeline calls this once per touch delivery.
     func invalidatePixels(_ rect: CGRect)
     func setHighlighterCompositing(_ on: Bool)
-    /// Drop the overlay in the current transaction. Tiles already show the stroke.
+    /// True when a dirty rectangle is still waiting to be cleared or is on screen.
+    var hasInk: Bool { get }
+    /// Drop the overlay's ink box. The backing store stays. Tiles already show the stroke.
     func clearInk()
+    /// Paint the current ink into a sibling layer so a new stroke can use a clean overlay.
+    func handOff(render: (CGContext, CGRect) -> Void)
+}
+
+/// `display()` covers the backing-store copy as well as `draw(_:)`.
+final class WetInkLayer: CALayer {
+    var onDisplay: ((Double) -> Void)?
+    private let signpostLog = OSLog(subsystem: "com.studyszn.xournal", category: "WetInk")
+
+    override func display() {
+        let started = CACurrentMediaTime()
+        let signpost = OSSignpostID(log: signpostLog)
+        os_signpost(.begin, log: signpostLog, name: "WetDraw", signpostID: signpost)
+        super.display()
+        let ms = (CACurrentMediaTime() - started) * 1000
+        onDisplay?(ms)
+        os_signpost(.end, log: signpostLog, name: "WetDraw", signpostID: signpost, "ms %.3f", ms)
+    }
 }
 
 /// Viewport-sized overlay above the scroll view, at the screen scale.
 /// It is never inside the zoomed content view: page points are mapped with the
 /// geometry captured at pen-down so wet pixels land on the same device pixels as the tiles.
+/// The backing store lives for the life of the view. A commit clears only the ink's box.
 final class WetInkView: UIView, WetInkSurface {
+    override class var layerClass: AnyClass { WetInkLayer.self }
+
     /// Called from `draw(_:)` only. The closure reads the live draft; this view does not keep the points.
     var render: ((CGContext, CGRect) -> Void)?
     let meter = WetDrawMeter()
-    private let signpostLog = OSLog(subsystem: "com.studyszn.xournal", category: "WetInk")
-    private static let clearPixel: CGImage? = {
-        let space = CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: nil,
-            width: 1,
-            height: 1,
-            bitsPerComponent: 8,
-            bytesPerRow: 4,
-            space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
-        return context.makeImage()
-    }()
+    /// Union of every dirty rectangle since the overlay last became clear, in points.
+    private var inkBounds: CGRect?
+    /// Stroke kept on screen while its tiles are still rendering and a new stroke has started.
+    let heldLayer = CALayer()
+    private static var loggedBits = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -48,6 +61,14 @@ final class WetInkView: UIView, WetInkSurface {
         layer.actions = NoAnimation.actions
         layer.isOpaque = false
         layer.contentsGravity = .resize
+        layer.contentsFormat = .RGBA8Uint
+        (layer as? WetInkLayer)?.onDisplay = { [weak self] ms in
+            self?.meter.add(ms)
+        }
+        heldLayer.actions = NoAnimation.actions
+        heldLayer.contentsFormat = .RGBA8Uint
+        heldLayer.isOpaque = false
+        heldLayer.contentsGravity = .resize
     }
 
     @available(*, unavailable)
@@ -60,7 +81,19 @@ final class WetInkView: UIView, WetInkSurface {
         let scale = window?.windowScene?.screen.scale ?? traitCollection.displayScale
         if scale > 0 {
             contentScaleFactor = scale
+            heldLayer.contentsScale = scale
         }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        guard heldLayer.superlayer == nil, let host = superview?.layer else { return }
+        host.insertSublayer(heldLayer, below: layer)
+    }
+
+    var hasInk: Bool {
+        guard let inkBounds, inkBounds.width > 0, inkBounds.height > 0 else { return false }
+        return true
     }
 
     var canvasWidth: Int {
@@ -80,6 +113,7 @@ final class WetInkView: UIView, WetInkSurface {
             width: rect.width / scale,
             height: rect.height / scale
         ).insetBy(dx: -1 / scale, dy: -1 / scale)
+        inkBounds = inkBounds?.union(points) ?? points
         setNeedsDisplay(points)
     }
 
@@ -97,22 +131,70 @@ final class WetInkView: UIView, WetInkSurface {
     }
 
     func clearInk() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer.compositingFilter = nil
         layer.opacity = 1
-        layer.contentsGravity = .resize
-        layer.contents = Self.clearPixel
+        CATransaction.commit()
+        guard let box = inkBounds, box.width > 0, box.height > 0 else {
+            inkBounds = nil
+            return
+        }
+        inkBounds = nil
+        setNeedsDisplay(box)
+    }
+
+    /// Copy the current ink into `heldLayer` and leave the overlay's backing store in place.
+    /// The next `clearInk` wipes only that box. The copy is the stroke whose tiles are still in flight.
+    func handOff(render: (CGContext, CGRect) -> Void) {
+        guard let box = inkBounds, box.width >= 1, box.height >= 1 else { return }
+        // `inkBounds` is in points. The renderer works in pixels, so the bitmap is the pixel box.
+        let scale = max(contentScaleFactor, 1)
+        let pixels = CGRect(x: box.minX * scale, y: box.minY * scale, width: box.width * scale, height: box.height * scale)
+        let pixelWidth = max(1, Int(ceil(pixels.width)))
+        let pixelHeight = max(1, Int(ceil(pixels.height)))
+        guard let context = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: pixelWidth * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        context.translateBy(x: 0, y: CGFloat(pixelHeight))
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: -pixels.minX, y: -pixels.minY)
+        context.setAllowsAntialiasing(true)
+        context.setShouldAntialias(true)
+        render(context, pixels)
+        let origin = superview.map { convert(box, to: $0) } ?? box
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        heldLayer.contentsScale = scale
+        heldLayer.frame = origin
+        heldLayer.contentsFormat = .RGBA8Uint
+        heldLayer.compositingFilter = layer.compositingFilter
+        heldLayer.opacity = layer.opacity
+        heldLayer.contents = context.makeImage()
+        CATransaction.commit()
+    }
+
+    func clearHeld() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        heldLayer.contents = nil
+        heldLayer.compositingFilter = nil
+        heldLayer.opacity = 1
+        CATransaction.commit()
     }
 
     override func draw(_ rect: CGRect) {
-        let started = CACurrentMediaTime()
-        let signpost = OSSignpostID(log: signpostLog)
-        os_signpost(.begin, log: signpostLog, name: "WetDraw", signpostID: signpost)
-        defer {
-            let ms = (CACurrentMediaTime() - started) * 1000
-            meter.add(ms)
-            os_signpost(.end, log: signpostLog, name: "WetDraw", signpostID: signpost, "ms %.3f", ms)
-        }
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        if !Self.loggedBits {
+            Self.loggedBits = true
+            NSLog("WETBITS bitsPerComponent=%d", context.bitsPerComponent)
+        }
         let scale = contentScaleFactor
         guard scale > 0 else { return }
         context.saveGState()

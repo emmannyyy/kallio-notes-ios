@@ -12,13 +12,19 @@ enum ViewportEvent {
 
 /// `UIScrollView` of one content view sized in page points at zoom 1.
 /// `zoomScale` is the document zoom. The system pans, flicks and pinches.
-final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
+final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     let contentView = UIView()
     private(set) var pageViews: [PageView] = []
     private(set) var placements: [PagePlacement] = []
     private(set) var isSettled = true
     var onEvent: ((ViewportEvent) -> Void)?
 
+    /// How many times the UI-test pinch tracker wrote `zoomScale`. A device session wants this at 0.
+    private(set) var pinchTrackerApplies = 0
+    /// Return false to ignore a finger on the scroll pan or pinch (palm, or just after the pen).
+    var rejectsTouch: ((UIGestureRecognizer, UITouch) -> Bool)?
+    /// Return true when `gesture` must wait for `other` to fail (finger-draws: pan waits for the stroke).
+    var requiresFailure: ((UIGestureRecognizer, UIGestureRecognizer) -> Bool)?
     private var tracksPinch = false
     private var pinchStartZoom: CGFloat = 1
 
@@ -223,9 +229,12 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        // The scroll view owns the zoomed frame while the pinch is active. Writing
-        // contentSize or contentInset from here snaps the zoom back to the start.
-        guard !isZooming else { return }
+        // Writing contentSize while the pinch is active snaps the zoom back to the start.
+        // The centring inset alone does not: below fit width the page stays centred.
+        if isZooming {
+            updateCentering()
+            return
+        }
         contentSize = contentView.frame.size
         updateCentering()
     }
@@ -241,14 +250,52 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
         guard abs(gesture.scale - 1) > 0.02, pinchStartZoom > 0 else { return }
         let zoom = min(maximumZoomScale, max(minimumZoomScale, pinchStartZoom * gesture.scale))
         guard abs(zoomScale - zoom) > 0.02 else { return }
+        pinchTrackerApplies += 1
         setZoomScale(zoom, animated: false)
         contentSize = contentView.frame.size
     }
 
+    /// XCUITest's pinch moves the recognizer scale and then the scroll view puts `zoomScale` back.
+    /// On a device the scroll view applies the pinch itself, and this tracker fights the bounce.
     private func attachPinchTracker() {
+        guard ProcessInfo.processInfo.arguments.contains("-xwUITest") else { return }
         guard !tracksPinch, let pinch = pinchGestureRecognizer else { return }
         tracksPinch = true
         pinch.addTarget(self, action: #selector(trackPinch(_:)))
+    }
+
+    /// Stop a flick or a rubber-band before the pen-down anchor is frozen.
+    func stopMotion() {
+        performWithoutEvents {
+            setContentOffset(clampedContentOffset(contentOffset), animated: false)
+            if isZoomBouncing {
+                let zoom = min(maximumZoomScale, max(minimumZoomScale, zoomScale))
+                setZoomScale(zoom, animated: false)
+            }
+        }
+    }
+
+    func clampedContentOffset(_ offset: CGPoint) -> CGPoint {
+        let minX = -contentInset.left
+        let maxX = max(minX, contentSize.width - bounds.width + contentInset.right)
+        let minY = -contentInset.top
+        let maxY = max(minY, contentSize.height - bounds.height + contentInset.bottom)
+        return CGPoint(
+            x: min(max(offset.x, minX), maxX),
+            y: min(max(offset.y, minY), maxY)
+        )
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if rejectsTouch?(gestureRecognizer, touch) == true { return false }
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        requiresFailure?(gestureRecognizer, otherGestureRecognizer) == true
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

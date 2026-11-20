@@ -11,6 +11,9 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
     var onEnd: ((UITouch, UIEvent) -> Void)?
     var onCancel: (() -> Void)?
     private var tracked: ObjectIdentifier?
+    private var beganAt: TimeInterval = 0
+    private var beganPoint: CGPoint = .zero
+    private var inkMoved: CGFloat = 0
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
@@ -32,10 +35,28 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
     override func reset() {
         super.reset()
         tracked = nil
+        inkMoved = 0
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard state == .possible, tracked == nil, let touch = touches.first else { return }
+        if tracked != nil, state == .began || state == .changed {
+            // A second finger, before the ink has moved, cancels the stroke so pan and pinch can run.
+            if fingerDraws, touches.contains(where: { $0.type == .direct && ObjectIdentifier($0) != tracked }) {
+                let age = (touches.first?.timestamp ?? beganAt) - beganAt
+                if age <= 0.15 && inkMoved < 8 {
+                    onCancel?()
+                    state = .failed
+                }
+            }
+            return
+        }
+        guard state == .possible, tracked == nil else { return }
+        let directs = touches.filter { $0.type == .direct }
+        if fingerDraws, touches.first(where: { $0.type == .pencil }) == nil, directs.count >= 2 {
+            state = .failed
+            return
+        }
+        guard let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { return }
         let pencil = touch.type == .pencil
         if !pencil && !fingerDraws {
             state = .failed
@@ -46,12 +67,16 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
             return
         }
         tracked = ObjectIdentifier(touch)
+        beganAt = touch.timestamp
+        beganPoint = touch.location(in: view)
         state = .began
         onBegin?(touch, event)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = trackedTouch(in: touches), state == .began || state == .changed else { return }
+        let point = touch.location(in: view)
+        inkMoved = max(inkMoved, hypot(point.x - beganPoint.x, point.y - beganPoint.y))
         state = .changed
         onMove?(touch, event)
     }

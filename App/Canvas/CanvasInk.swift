@@ -45,6 +45,10 @@ extension CanvasViewController {
         strokeGesture.onCancel = { [weak self] in
             self?.inkCancelled()
         }
+        scrollView.requiresFailure = { [weak self] gesture, other in
+            guard let self, self.fingerDraws, other === self.strokeGesture else { return false }
+            return gesture === self.scrollView.panGestureRecognizer || gesture === self.scrollView.pinchGestureRecognizer
+        }
         view.addGestureRecognizer(strokeGesture)
 
         let args = ProcessInfo.processInfo.arguments
@@ -72,11 +76,6 @@ extension CanvasViewController {
         fingerDraws = on
         strokeGesture.setFingerDraws(on)
         fingerButton.accessibilityValue = on ? "on" : "off"
-        if on && !fingerDrawsLinked {
-            scrollView.panGestureRecognizer.require(toFail: strokeGesture)
-            scrollView.pinchGestureRecognizer?.require(toFail: strokeGesture)
-            fingerDrawsLinked = true
-        }
         publishDebug()
     }
 
@@ -115,7 +114,8 @@ extension CanvasViewController {
                 color: stroke.color,
                 width: stroke.width,
                 sample: first,
-                view: InkGeometry.inkView(anchor: anchor)
+                view: InkGeometry.inkView(anchor: anchor),
+                clip: InkGeometry.pageClip(anchor: anchor)
             )
             wetView.layer.displayIfNeeded()
             if samples.count > 1 {
@@ -148,14 +148,17 @@ extension CanvasViewController {
     }
 
     func performUndo() {
+        guard !penDown else { return }
+        let before = document.pages.map(\.revision)
         let strokes = coordinator.peekUndoStrokes()
         let pages = coordinator.undo()
         cachedStrokeCounts = nil
         if strokes.isEmpty {
             for page in pages { invalidatePageTiles(page) }
         } else {
-            for (page, stroke) in strokes {
-                refreshTiles(page: page, stroke: stroke)
+            for item in strokes {
+                let from = item.page < before.count ? before[item.page] : 0
+                refreshTiles(page: item.page, stroke: item.stroke, fromRevision: from)
             }
         }
         markFrameDirty()
@@ -164,15 +167,23 @@ extension CanvasViewController {
     }
 
     func performRedo() {
+        guard !penDown else { return }
+        let before = document.pages.map(\.revision)
         let strokes = coordinator.peekRedoStrokes()
         _ = coordinator.redo()
         cachedStrokeCounts = nil
-        for (page, stroke) in strokes {
-            guard scrollView.pageViews.indices.contains(page) else { continue }
-            let pageView = scrollView.pageViews[page]
-            let result = pageView.appendStroke(stroke, layerIndex: editingLayer(pageView.page).index, counters: counters)
+        for item in strokes {
+            guard scrollView.pageViews.indices.contains(item.page) else { continue }
+            let from = item.page < before.count ? before[item.page] : 0
+            let pageView = scrollView.pageViews[item.page]
+            let result = pageView.appendStroke(
+                item.stroke,
+                layerIndex: item.layer,
+                fromRevision: from,
+                counters: counters
+            )
             if !result.committed {
-                refreshTiles(page: page, stroke: stroke)
+                refreshTiles(page: item.page, stroke: item.stroke, fromRevision: from)
             }
         }
         markFrameDirty()
@@ -199,7 +210,15 @@ extension CanvasViewController {
     }
 
     private func inkBegan(_ touch: UITouch, _ event: UIEvent) {
-        guard !penDown, let pageView = pageView(for: touch) else { return }
+        guard !penDown else { return }
+        scrollView.stopMotion()
+        scrollView.snapPageOrigins()
+        guard let pageView = pageView(for: touch) else { return }
+        if wetHold != nil {
+            heldHold = wetHold
+            wetHold = nil
+            pipeline.handOffHeldInk()
+        }
         let anchor = StrokeAnchor(
             pageIndex: pageView.index,
             pageFrame: pageView.frame,
@@ -220,13 +239,20 @@ extension CanvasViewController {
             color: inkColor,
             width: inkWidth,
             sample: sample,
-            view: InkGeometry.inkView(anchor: anchor)
+            view: InkGeometry.inkView(anchor: anchor),
+            clip: InkGeometry.pageClip(anchor: anchor)
         )
         _ = event
     }
 
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
         guard penDown, let anchor else { return }
+        if scrollView.contentOffset != anchor.contentOffset || abs(scrollView.zoomScale - anchor.zoom) > 0.0001 {
+            scrollView.performWithoutEvents {
+                scrollView.setZoomScale(anchor.zoom, animated: false)
+                scrollView.setContentOffset(anchor.contentOffset, animated: false)
+            }
+        }
         let coalesced = (event.coalescedTouches(for: touch) ?? [touch]).map { inkSample($0, anchor: anchor) }
         let predicted = (event.predictedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor) }
         pipeline.move(coalesced: coalesced, predicted: predicted)
@@ -238,13 +264,10 @@ extension CanvasViewController {
             return
         }
         let coalesced = (event.coalescedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor) }
-        if !coalesced.isEmpty {
-            pipeline.move(coalesced: coalesced, predicted: [])
-        }
         let sample = inkSample(touch, anchor: anchor)
         setPenDown(false)
         self.anchor = nil
-        guard let stroke = pipeline.end(sample: sample) else { return }
+        guard let stroke = pipeline.end(coalesced: coalesced, sample: sample) else { return }
         commit(stroke, pageIndex: anchor.pageIndex)
         publishDebug()
     }
@@ -257,38 +280,62 @@ extension CanvasViewController {
     }
 
     private func commit(_ stroke: Stroke, pageIndex: Int) {
+        if let first = stroke.points.first {
+            lastStrokeX = first.x
+            lastStrokeY = first.y
+        }
+        lastStrokePage = pageIndex
+        lastStrokeXML = strokeXML(stroke)
+        var appended = false
         coordinator.commit(
             pageIndex: pageIndex,
             stroke: stroke,
-            append: { [weak self] stroke, layer in
+            append: { [weak self] stroke, layer, fromRevision in
                 guard let self, self.scrollView.pageViews.indices.contains(pageIndex) else {
                     return AppendStrokeResult(committed: false, tileCount: 0, missed: [])
                 }
-                return self.scrollView.pageViews[pageIndex].appendStroke(stroke, layerIndex: layer, counters: self.counters)
+                return self.scrollView.pageViews[pageIndex].appendStroke(
+                    stroke,
+                    layerIndex: layer,
+                    fromRevision: fromRevision,
+                    counters: self.counters
+                )
             },
             renderNow: { [weak self] page, indexes in
                 self?.renderTilesNow(pageIndex: page, indexes: indexes) ?? indexes
             },
             clearWet: { [weak self] in
-                self?.wetView.clearInk()
+                appended = true
+                self?.pipeline.releaseOverlay(drawFinal: false)
             },
             holdWet: { [weak self] page, indexes in
+                self?.pipeline.releaseOverlay(drawFinal: true)
                 self?.wetHold = (page, Set(indexes))
+                self?.armHoldTimeout()
             }
         )
         cachedStrokeCounts = nil
-        markFrameDirty()
-        sync(.settled)
+        let stale = tilesStale
+        tilesStale = false
+        if stale || wetHold != nil || !appended {
+            markFrameDirty()
+            sync(.settled, refreshPreviews: false)
+        } else {
+            noteCommittedRevision(pageIndex)
+        }
+        schedulePreviewRefresh()
     }
 
+    /// Viewport point. The scroll view's own coordinate system already has its origin at
+    /// `contentOffset`, so a point read there must not have the offset added again.
     private func inkSample(_ touch: UITouch, anchor: StrokeAnchor) -> InkSample {
-        let screen = touch.preciseLocation(in: scrollView)
+        let screen = touch.preciseLocation(in: wetView)
         let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
         return InkSample(x: point.x, y: point.y, time: touch.timestamp * 1000)
     }
 
     private func pageView(for touch: UITouch) -> PageView? {
-        let screen = touch.preciseLocation(in: scrollView)
+        let screen = touch.preciseLocation(in: wetView)
         let zoom = max(scrollView.zoomScale, 0.0001)
         let content = CGPoint(
             x: (screen.x + scrollView.contentOffset.x) / zoom,
@@ -305,7 +352,7 @@ extension CanvasViewController {
     }
 
     /// Tiles the stroke crosses. Four or fewer are painted here; the rest wait for the raster queue.
-    private func refreshTiles(page: Int, stroke: Stroke) {
+    private func refreshTiles(page: Int, stroke: Stroke, fromRevision: Int) {
         guard scrollView.pageViews.indices.contains(page) else { return }
         let pageView = scrollView.pageViews[page]
         let revision = pageView.page.revision
@@ -313,13 +360,50 @@ extension CanvasViewController {
             record.scale > 0 && StrokeCull.intersects(stroke, region: record.region, scale: record.scale)
         }.map(\.index)
         let crossedSet = Set(crossed)
-        pageView.tiles.stampRevision(revision, except: crossedSet)
+        pageView.tiles.stampRevision(revision, from: fromRevision, except: crossedSet)
         if crossed.count <= 4 {
             _ = renderTilesNow(pageIndex: page, indexes: crossed)
         }
     }
 
-    private func invalidatePageTiles(_ page: Int) {
+    /// Undo, then a short stroke, in this turn. The long stroke's tiles are still the old bitmaps.
+    @objc func runGhostCheck() {
+        guard !penDown else { return }
+        performUndo()
+        guard let pageView = scrollView.pageViews.first else { return }
+        let anchor = StrokeAnchor(
+            pageIndex: pageView.index,
+            pageFrame: pageView.frame,
+            zoom: scrollView.zoomScale,
+            contentOffset: scrollView.contentOffset,
+            screenScale: scrollView.screenScale,
+            pageWidth: pageView.page.width,
+            pageHeight: pageView.page.height
+        )
+        let clock = ProcessInfo.processInfo.systemUptime * 1000
+        let first = InkSample(x: 80, y: 140, time: clock)
+        let next = InkSample(x: 220, y: 170, time: clock + 16)
+        setPenDown(true)
+        pipeline.begin(
+            pageIndex: anchor.pageIndex,
+            pageWidth: anchor.pageWidth,
+            pageHeight: anchor.pageHeight,
+            tool: .pen,
+            color: inkColor,
+            width: inkWidth,
+            sample: first,
+            view: InkGeometry.inkView(anchor: anchor),
+            clip: InkGeometry.pageClip(anchor: anchor)
+        )
+        pipeline.move(coalesced: [next], predicted: [])
+        setPenDown(false)
+        guard let stroke = pipeline.end(sample: next) else { return }
+        publishHashes = true
+        commit(stroke, pageIndex: anchor.pageIndex)
+        publishDebug()
+    }
+
+    func invalidatePageTiles(_ page: Int) {
         guard scrollView.pageViews.indices.contains(page) else { return }
         for record in scrollView.pageViews[page].tiles.records.values {
             record.imageRevision = nil

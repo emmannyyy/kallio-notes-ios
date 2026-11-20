@@ -34,7 +34,19 @@ enum InkGeometry {
         )
     }
 
-    /// Screen point in the scroll view → page point, clamped to the page the stroke began on.
+    /// Page rectangle in overlay pixels. Wet ink is clipped to it so a wide stroke
+    /// does not hang past the edge and then shrink when the tiles clip it.
+    static func pageClip(anchor: StrokeAnchor) -> CGRect {
+        let zoom = max(anchor.zoom, 0.0001)
+        let screen = max(anchor.screenScale, 1)
+        let x = (anchor.pageFrame.minX * zoom - anchor.contentOffset.x) * screen
+        let y = (anchor.pageFrame.minY * zoom - anchor.contentOffset.y) * screen
+        let width = anchor.pageFrame.width * zoom * screen
+        let height = anchor.pageFrame.height * zoom * screen
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// Viewport point (wet-view space, origin at the top left of the screen) → page point.
     static func pagePoint(screen: CGPoint, anchor: StrokeAnchor) -> CGPoint {
         let zoom = max(anchor.zoom, 0.0001)
         let x = Double((screen.x + anchor.contentOffset.x) / zoom) - Double(anchor.pageFrame.minX)
@@ -54,6 +66,7 @@ final class InkInputPipeline {
     private var planner: WetInkPlanner?
     private var predicted: [Sample] = []
     private var previousTime = 0.0
+    private var pageClip: CGRect?
     private(set) var pageIndex = 0
     private(set) var isDrawing = false
 
@@ -70,9 +83,19 @@ final class InkInputPipeline {
         color: Rgba,
         width: Double,
         sample: InkSample,
-        view: InkView
+        view: InkView,
+        clip: CGRect? = nil
     ) {
-        cancel()
+        // A fresh backing store on every pen-down is the first-dot cost. Clear only
+        // when the overlay still shows ink (a cancelled stroke, or a hold we did not hand off).
+        let dirty = surface?.hasInk == true
+        planner = nil
+        predicted = []
+        isDrawing = false
+        pageClip = clip
+        if dirty {
+            surface?.clearInk()
+        }
         guard let surface, surface.canvasWidth > 0, surface.canvasHeight > 0 else { return }
         let draft = beginStroke(
             tool,
@@ -109,19 +132,35 @@ final class InkInputPipeline {
         invalidate()
     }
 
-    /// Finish the stored stroke. The overlay stays until the commit clears it.
-    func end(sample: InkSample) -> Stroke? {
+    /// Finish the stored stroke. Coalesced samples are stored and not invalidated:
+    /// the tiles are about to show them. The planner stays until `releaseOverlay`,
+    /// so a hold can draw one last frame without the predicted tail.
+    func end(coalesced: [InkSample], sample: InkSample) -> Stroke? {
         guard let planner else { return nil }
+        for item in coalesced {
+            let time = sampleTime(timeStamp: item.time, previous: previousTime)
+            previousTime = time
+            _ = extendStroke(planner.draft, Sample(x: item.x, y: item.y, pressure: nil))
+        }
         let time = sampleTime(timeStamp: sample.time, previous: previousTime)
         previousTime = time
-        let stroke = finishStroke(planner.draft, Sample(x: sample.x, y: sample.y, pressure: nil))
-        self.planner = nil
         predicted = []
         isDrawing = false
-        return stroke
+        return finishStroke(planner.draft, Sample(x: sample.x, y: sample.y, pressure: nil))
     }
 
-    func cancel() {
+    func end(sample: InkSample) -> Stroke? {
+        end(coalesced: [], sample: sample)
+    }
+
+    /// `drawFinal` paints one frame with no predicted tail (the hold path).
+    /// Otherwise the planner is dropped and only the ink's box is cleared.
+    func releaseOverlay(drawFinal: Bool) {
+        if drawFinal {
+            predicted = []
+            invalidate()
+            return
+        }
         planner = nil
         predicted = []
         isDrawing = false
@@ -129,12 +168,37 @@ final class InkInputPipeline {
         surface?.clearInk()
     }
 
+    /// Copy the overlay into the held layer while this planner can still draw it.
+    func handOffHeldInk() {
+        surface?.handOff { [weak self] context, rect in
+            self?.render(in: context, mustCover: rect)
+        }
+    }
+
+    func cancel() {
+        planner = nil
+        predicted = []
+        isDrawing = false
+        pageClip = nil
+        surface?.setHighlighterCompositing(false)
+        if surface?.hasInk == true {
+            surface?.clearInk()
+        }
+    }
+
     /// From `WetInkView.draw(_:)`. `mustCover` is the rectangle UIKit may already have cleared.
     func render(in context: CGContext, mustCover: CGRect) {
-        guard let planner else { return }
+        guard let planner else {
+            context.clear(mustCover)
+            return
+        }
         let frame = planner.frame(predicted: predicted, mustCover: mustCover)
         counters.addWetTailDraw()
         let points = planner.draft.points
+        context.saveGState()
+        if let pageClip {
+            context.clip(to: pageClip)
+        }
         WetInkRenderer.draw(
             frame,
             confirmed: points,
@@ -146,6 +210,7 @@ final class InkInputPipeline {
             regionFill: nil,
             opaqueOverlay: true
         )
+        context.restoreGState()
     }
 
     private func invalidate() {
