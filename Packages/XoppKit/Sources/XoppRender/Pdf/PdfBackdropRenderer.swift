@@ -8,6 +8,9 @@ public struct PdfPaint: @unchecked Sendable {
         case page
         /// `image` is this tile's pixels. Draw it in pixel space.
         case tile
+        /// `image` covers this page-point rect (y down, origin at the top left).
+        /// Tiles copy their part of it instead of drawing the PDF again.
+        case region(CGRect)
     }
 
     public var image: CGImage
@@ -91,6 +94,36 @@ public enum PdfBackdropRenderer {
         return capped + 1e-6 < zoom
     }
 
+    /// The bitmap for `rect` at `scale` stays inside the canvas cap.
+    public static func regionFits(_ rect: CGRect, scale: Double) -> Bool {
+        guard scale > 0, rect.width > 0, rect.height > 0 else { return false }
+        let width = max(1, Int((Double(rect.width) * scale).rounded()))
+        let height = max(1, Int((Double(rect.height) * scale).rounded()))
+        return canvasIsDrawable(width: width, height: height)
+    }
+
+    /// `cover` is the visible rect plus one tile of margin, already snapped to the tile grid.
+    /// When that bitmap would pass the cap, grow out from `tile` until the next step would not fit.
+    /// The returned rect contains `tile` and stays inside `cover`.
+    public static func drawableRegion(cover: CGRect, tile: CGRect, scale: Double) -> CGRect {
+        guard tile.width > 0, tile.height > 0 else { return tile }
+        let bounds = cover.isNull || cover.width <= 0 || cover.height <= 0 ? tile : cover.union(tile)
+        if regionFits(bounds, scale: scale) { return bounds }
+        var grown = tile
+        let stepX = max(tile.width, 1)
+        let stepY = max(tile.height, 1)
+        var guardIndex = 0
+        while guardIndex < 64 {
+            let next = grown.insetBy(dx: -stepX, dy: -stepY).intersection(bounds)
+            if next.isNull || next.width <= 0 || next.height <= 0 { break }
+            if abs(next.width - grown.width) < 0.5, abs(next.height - grown.height) < 0.5 { break }
+            if !regionFits(next, scale: scale) { break }
+            grown = next
+            guardIndex += 1
+        }
+        return grown
+    }
+
     /// The whole page, capped so the bitmap stays drawable. `zoom` is pixels per point.
     public static func renderPage(_ handle: PdfDocumentHandle, pageIndex: Int, zoom: Double) -> PdfRenderedPage? {
         guard pageIndex >= 0, pageIndex < handle.pageCount else { return nil }
@@ -143,8 +176,12 @@ public enum PdfBackdropRenderer {
         pixelHeight: Int,
         dest: CGRect
     ) -> CGImage? {
-        handle.withPage(pageIndex) { page in
+        let bytes = pixelWidth * pixelHeight * 4
+        return handle.withPage(pageIndex, bytes: bytes) { page in
             guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            // The page is filled white first, so the bitmap does not need an alpha channel.
+            // `noneSkipLast` lets later tile draws skip blending.
+            let bitmapInfo = CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
             guard let context = CGContext(
                 data: nil,
                 width: pixelWidth,
@@ -152,18 +189,37 @@ public enum PdfBackdropRenderer {
                 bitsPerComponent: 8,
                 bytesPerRow: pixelWidth * 4,
                 space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                bitmapInfo: bitmapInfo
             ) else { return nil }
             context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
             context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
             context.interpolationQuality = .high
             context.setAllowsAntialiasing(true)
             context.setShouldAntialias(true)
-            let transform = page.getDrawingTransform(.cropBox, rect: dest, rotate: 0, preserveAspectRatio: true)
-            context.concatenate(transform)
+            let size = handle.pageSizes[pageIndex]
+            guard size.width > 0, size.height > 0 else { return nil }
+            // `getDrawingTransform` only shrinks a page into `rect`. Ask for it at the
+            // page's own point size, then scale that into `dest` ourselves so an iPad
+            // tile (about 2.7 px/pt) fills the bitmap instead of sitting in the middle.
+            context.translateBy(x: dest.minX, y: dest.minY)
+            context.scaleBy(x: dest.width / CGFloat(size.width), y: dest.height / CGFloat(size.height))
+            context.concatenate(page.getDrawingTransform(
+                .cropBox,
+                rect: CGRect(x: 0, y: 0, width: size.width, height: size.height),
+                rotate: 0,
+                preserveAspectRatio: true
+            ))
             context.drawPDFPage(page)
             return context.makeImage()
         }
+    }
+}
+
+/// Tile cache identity. The backdrop generation is part of the key so attaching a PDF
+/// cannot reuse the white tiles drawn while the file was missing.
+public enum TileCacheIdentity {
+    public static func id(page: Int, column: Int, row: Int, scaleKey: Int, revision: Int, backdrop: Int) -> String {
+        "t.\(page).\(column).\(row).\(scaleKey).\(revision).b\(backdrop)"
     }
 }
 

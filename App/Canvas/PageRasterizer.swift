@@ -16,8 +16,19 @@ final class PageRasterizer {
         var row: Int
         var scaleKey: Int
         var revision: Int
+        /// Backdrop generation. Changes when a PDF is attached or the store is cleared.
+        var backdrop: Int
 
-        var id: String { "t.\(page).\(column).\(row).\(scaleKey).\(revision)" }
+        var id: String {
+            TileCacheIdentity.id(
+                page: page,
+                column: column,
+                row: row,
+                scaleKey: scaleKey,
+                revision: revision,
+                backdrop: backdrop
+            )
+        }
 
         static func scaleKey(for scale: Double) -> Int {
             Int((scale * 1000).rounded())
@@ -56,9 +67,9 @@ final class PageRasterizer {
     /// `isCurrent` is false once a newer job for the same id, or a cancel, has landed.
     func enqueue(id: String, priority: Int, work: @escaping (_ isCurrent: @escaping () -> Bool) -> Void) {
         lock.lock()
-        let token = (tokens[id] ?? 0) + 1
-        tokens[id] = token
         sequence += 1
+        let token = sequence
+        tokens[id] = token
         let jobToken = token
         let job = Job(id: id, token: token, priority: priority, sequence: sequence) { [weak self] in
             work { self?.isCurrent(id: id, token: jobToken) ?? false }
@@ -82,12 +93,13 @@ final class PageRasterizer {
         return running[id] == token
     }
 
-    /// Drop queued work whose id is not in `keep`, and invalidate in-flight results for those ids.
+    /// Drop queued work whose id is not in `keep`, and forget those ids so the map cannot grow
+    /// with every tile a long PDF has ever asked for. An in-flight job's token no longer matches.
     func cancel(idsNotIn keep: Set<String>) {
         lock.lock()
         pending.removeAll { !keep.contains($0.id) }
         for id in tokens.keys where !keep.contains(id) {
-            tokens[id, default: 0] += 1
+            tokens.removeValue(forKey: id)
         }
         lock.unlock()
     }
@@ -95,9 +107,7 @@ final class PageRasterizer {
     func cancelAll() {
         lock.lock()
         pending.removeAll()
-        for id in tokens.keys {
-            tokens[id, default: 0] += 1
-        }
+        tokens.removeAll()
         lock.unlock()
     }
 
@@ -105,17 +115,29 @@ final class PageRasterizer {
         key: TileKey,
         snapshot: PageSnapshot,
         region: CGRect,
+        cover: CGRect,
         scale: Double,
         pixelWidth: Int,
         pixelHeight: Int,
         priority: Int,
+        handle: PdfDocumentHandle?,
+        epoch: Int,
         counters: PerfCounters,
         deliver: @escaping (TileKey, CGImage) -> Void
     ) {
         enqueue(id: key.id, priority: priority) { isCurrent in
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
-            let paint = self.pdfPaint(snapshot: snapshot, page: key.page, region: region, scale: scale, counters: counters)
+            let paint = self.pdfPaint(
+                handle: handle,
+                epoch: epoch,
+                snapshot: snapshot,
+                page: key.page,
+                region: region,
+                cover: cover,
+                scale: scale,
+                counters: counters
+            )
             PageRenderer.render(
                 snapshot: snapshot,
                 region: region,
@@ -140,17 +162,28 @@ final class PageRasterizer {
         pixelWidth: Int,
         pixelHeight: Int,
         priority: Int,
+        handle: PdfDocumentHandle?,
+        epoch: Int,
         counters: PerfCounters,
         deliver: @escaping (Int, Int, CGImage) -> Void
     ) {
-        let id = "p.\(page).\(snapshot.revision)"
+        let id = "p.\(page).\(snapshot.revision).b\(epoch)"
         let revision = snapshot.revision
         let scale = snapshot.width > 0 ? Double(pixelWidth) / snapshot.width : 1
+        let region = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
         enqueue(id: id, priority: priority) { isCurrent in
             guard isCurrent() else { return }
             guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return }
-            let region = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
-            let paint = self.pdfPaint(snapshot: snapshot, page: page, region: region, scale: scale, counters: counters)
+            let paint = self.pdfPaint(
+                handle: handle,
+                epoch: epoch,
+                snapshot: snapshot,
+                page: page,
+                region: region,
+                cover: region,
+                scale: scale,
+                counters: counters
+            )
             PageRenderer.render(
                 snapshot: snapshot,
                 region: region,
@@ -168,20 +201,25 @@ final class PageRasterizer {
         }
     }
 
-    func previewID(page: Int, revision: Int) -> String {
-        "p.\(page).\(revision)"
+    func previewID(page: Int, revision: Int, backdrop: Int) -> String {
+        "p.\(page).\(revision).b\(backdrop)"
     }
 
-    /// Whole-page backdrop under the cap, or a region render once the zoom passes it.
+    /// Whole-page backdrop under the cap, or one shared region once the zoom passes it.
+    /// `handle` and `epoch` were captured on the main thread. A late job whose epoch
+    /// no longer matches does not write its bitmap into the new document's store.
     /// A model page that does not match the PDF page stretches the backdrop.
     private func pdfPaint(
+        handle: PdfDocumentHandle?,
+        epoch: Int,
         snapshot: PageSnapshot,
         page: Int,
         region: CGRect,
+        cover: CGRect,
         scale: Double,
         counters: PerfCounters
     ) -> PdfPaint? {
-        guard let handle = pdfDocument else { return nil }
+        guard let handle else { return nil }
         guard case .pdf(let pageIndex, _, _) = snapshot.background else { return nil }
         guard pageIndex >= 0, pageIndex < handle.pageCount else { return nil }
         let pdfSize = handle.pageSizes[pageIndex]
@@ -192,11 +230,26 @@ final class PageRasterizer {
             modelWidth: snapshot.width,
             modelHeight: snapshot.height
         ) {
-            guard let image = PdfBackdropRenderer.renderRegion(handle, pageIndex: pageIndex, scale: scale, rect: region) else {
-                return nil
+            let scaleKey = BackdropStore.scaleKey(scale)
+            if let hit = backdrops.regionCovering(page: page, scaleKey: scaleKey, tile: region) {
+                return PdfPaint(image: hit.image, placement: .region(hit.rect))
             }
+            let drawRect = PdfBackdropRenderer.drawableRegion(cover: cover, tile: region, scale: scale)
+            guard let image = PdfBackdropRenderer.renderRegion(
+                handle,
+                pageIndex: pageIndex,
+                scale: scale,
+                rect: drawRect
+            ) else { return nil }
+            backdrops.store(
+                page: page,
+                scaleKey: scaleKey,
+                image: image,
+                region: BackdropRegion(drawRect),
+                epoch: epoch
+            )
             counters.addBackdropRender()
-            return PdfPaint(image: image, placement: .tile)
+            return PdfPaint(image: image, placement: .region(drawRect))
         }
         let capped = PdfBackdropRenderer.capBitmapScale(scale, widthPts: pdfSize.width, heightPts: pdfSize.height)
         let scaleKey = BackdropStore.scaleKey(capped)
@@ -206,7 +259,7 @@ final class PageRasterizer {
         guard let rendered = PdfBackdropRenderer.renderPage(handle, pageIndex: pageIndex, zoom: capped) else {
             return nil
         }
-        backdrops.store(page: page, scaleKey: scaleKey, image: rendered.image)
+        backdrops.store(page: page, scaleKey: scaleKey, image: rendered.image, epoch: epoch)
         counters.addBackdropRender()
         return PdfPaint(image: rendered.image, placement: .page)
     }

@@ -21,13 +21,21 @@ public final class XoppWriter {
     /// Pages copied from the cache on the last `xml` call.
     public private(set) var lastPageCacheHits = 0
     /// When set, a debug cache hit compares the stored bytes with a fresh walk.
-    /// The large-document perf test turns this off.
-    public var verifiesCache = true
+    /// Off by default so a Debug app does not serialise every page twice on each save.
+    /// The test bundle turns `verifiesCacheByDefault` on; the perf test sets the instance off.
+    public static var verifiesCacheByDefault = false
+    public var verifiesCache: Bool
 
     private var cache: [ObjectIdentifier: PageBytes] = [:]
     private var lastByteCount = 0
 
-    public init() {}
+    public init() {
+        // scripts/test.sh sets XOPP_VERIFY_CACHE. The app does not, so a Debug save
+        // walks each page once. The perf test turns the instance back off.
+        let tests = ProcessInfo.processInfo.environment["XOPP_VERIFY_CACHE"] == "1"
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        verifiesCache = Self.verifiesCacheByDefault || tests
+    }
 
     var cachedPageCount: Int { cache.count }
 

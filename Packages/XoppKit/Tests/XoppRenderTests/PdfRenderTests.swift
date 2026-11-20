@@ -113,6 +113,86 @@ final class PdfRenderTests: XCTestCase {
         }
         let fraction = Double(differ) / Double(total)
         XCTAssertLessThan(fraction, 0.005, "region mismatch \(fraction)")
+        let sample = regionBitmap.pixel(x: 8, y: 8)
+        let absolute = fullBitmap.pixel(x: originX + 8, y: originY + 8)
+        XCTAssertLessThan(abs(Int(sample.r) - Int(absolute.r)), 9)
+        XCTAssertLessThan(abs(Int(sample.g) - Int(absolute.g)), 9)
+        XCTAssertLessThan(abs(Int(sample.b) - Int(absolute.b)), 9)
+        XCTAssertFalse(sample.r > 240 && sample.g > 240 && sample.b > 240, "region pixel is white \(sample)")
+    }
+
+    func testPageCornersFillTheBitmapAtTileScales() throws {
+        let scales = [1.0, 2.0, 2.7, 4.0]
+        let rotations = [0, 90, 180, 270]
+        for scale in scales {
+            for rotation in rotations {
+                try assertCorners(scale: scale, rotation: rotation)
+            }
+        }
+        try assertCorners(scale: 3, rotation: 0, crop: (10, 20, 250, 180), media: (0, 0, 300, 200))
+    }
+
+    func testRegionPlacementMatchesADirectTileRender() throws {
+        let commands = "1 0 0 rg\n0 28 16 12 re f\n0 1 0 rg\n64 0 16 12 re f\n"
+        let url = try TestPDF.write([
+            TestPDF.Page(media: (0, 0, 80, 40), crop: nil, rotate: 0, commands: commands),
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let handle = try PdfDocumentHandle(url: url)
+        let scale = 2.0
+        let cover = CGRect(x: 0, y: 0, width: 80, height: 40)
+        let tile = CGRect(x: 0, y: 0, width: 40, height: 40)
+        let shared = try XCTUnwrap(PdfBackdropRenderer.renderRegion(handle, pageIndex: 0, scale: scale, rect: cover))
+        let direct = try XCTUnwrap(PdfBackdropRenderer.renderRegion(handle, pageIndex: 0, scale: scale, rect: tile))
+        let document = documentFromPdf(filename: "p.pdf", pages: [(width: 80, height: 40)])
+        let snapshot = PageSnapshot(page: document.pages[0])
+        let width = Int((tile.width * scale).rounded())
+        let height = Int((tile.height * scale).rounded())
+        let painted = try XCTUnwrap(BitmapContext(width: width, height: height))
+        PageRenderer.render(
+            snapshot: snapshot,
+            region: tile,
+            scale: scale,
+            into: painted,
+            cache: ImageCache(),
+            assets: PdfAssetBag(),
+            pdf: PdfPaint(image: shared, placement: .region(cover))
+        )
+        let directBitmap = bitmap(from: direct)
+        var differ = 0
+        let total = width * height
+        for y in 0..<height {
+            for x in 0..<width {
+                let left = painted.pixel(x: x, y: y)
+                let right = directBitmap.pixel(x: x, y: y)
+                if abs(Int(left.r) - Int(right.r)) > 8
+                    || abs(Int(left.g) - Int(right.g)) > 8
+                    || abs(Int(left.b) - Int(right.b)) > 8 {
+                    differ += 1
+                }
+            }
+        }
+        XCTAssertLessThan(Double(differ) / Double(total), 0.005)
+        let top = painted.pixel(x: 2, y: 2)
+        XCTAssertGreaterThan(top.r, 180, "shared region top \(top)")
+    }
+
+    func testDrawableRegionStaysUnderTheCapAndContainsTheTile() {
+        let tile = CGRect(x: 100, y: 200, width: 40, height: 40)
+        let cover = CGRect(x: 0, y: 0, width: 2000, height: 2000)
+        let region = PdfBackdropRenderer.drawableRegion(cover: cover, tile: tile, scale: 8)
+        XCTAssertTrue(region.contains(CGPoint(x: tile.midX, y: tile.midY)))
+        XCTAssertLessThanOrEqual(region.minX, tile.minX)
+        XCTAssertGreaterThanOrEqual(region.maxX, tile.maxX)
+        XCTAssertTrue(PdfBackdropRenderer.regionFits(region, scale: 8))
+        XCTAssertFalse(PdfBackdropRenderer.regionFits(cover, scale: 8))
+    }
+
+    func testTileKeyChangesWhenTheBackdropDoes() {
+        let plain = TileCacheIdentity.id(page: 1, column: 2, row: 3, scaleKey: 4, revision: 5, backdrop: 0)
+        let attached = TileCacheIdentity.id(page: 1, column: 2, row: 3, scaleKey: 4, revision: 5, backdrop: 1)
+        XCTAssertNotEqual(plain, attached)
+        XCTAssertTrue(attached.contains(".b1"))
     }
 
     func testSizeMismatchSkipsTheRegionPathAndTheStrokeSitsOnTheBackdrop() throws {
@@ -221,17 +301,26 @@ final class PdfRenderTests: XCTestCase {
     }
 
     func testScannedPagesStayWithinTheMemoryBudget() throws {
-        let jpeg = try solidJPEG(width: 2480, height: 3508)
+        let pageWidth = 595.2
+        let pageHeight = 841.9
+        var jpegs: [Data] = []
+        jpegs.reserveCapacity(20)
+        for index in 0..<20 {
+            jpegs.append(try pageJPEG(page: index, width: 2480, height: 3508))
+        }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("xournal-scan-\(UUID().uuidString).pdf")
-        try scannedPDF(pageCount: 20, jpeg: jpeg, pageWidth: 595.2, pageHeight: 841.9).write(to: url)
+        try scannedPDF(jpegs: jpegs, pageWidth: pageWidth, pageHeight: pageHeight).write(to: url)
+        jpegs.removeAll()
         defer { try? FileManager.default.removeItem(at: url) }
         let handle = try PdfDocumentHandle(url: url)
         XCTAssertEqual(handle.pageCount, 20)
+        let scale = PdfBackdropRenderer.capBitmapScale(2.75, widthPts: pageWidth, heightPts: pageHeight)
         let start = physFootprint()
-        var peak = start
+        let sampler = FootprintSampler()
+        sampler.start(baseline: start)
         for index in 0..<20 {
             autoreleasepool {
-                guard let rendered = PdfBackdropRenderer.renderPage(handle, pageIndex: index, zoom: 1) else {
+                guard let rendered = PdfBackdropRenderer.renderPage(handle, pageIndex: index, zoom: scale) else {
                     XCTFail("page \(index) did not render")
                     return
                 }
@@ -239,15 +328,143 @@ final class PdfRenderTests: XCTestCase {
                     let pixel = bitmap(from: rendered.image).pixel(x: rendered.pixelWidth / 2, y: rendered.pixelHeight / 2)
                     XCTAssertGreaterThan(pixel.b, pixel.r + 40, "scanned page pixel \(pixel)")
                 }
-                let now = physFootprint()
-                if now > peak { peak = now }
             }
-            if peak > start + 150 * 1024 * 1024 { break }
         }
+        let peak = sampler.stop()
         let growth = peak > start ? peak - start : 0
-        print(String(format: "m3a scanned 20 pages peak growth %.1f MB", Double(growth) / 1024 / 1024))
+        let after = physFootprint()
+        let residual = after > start ? after - start : 0
+        print(String(
+            format: "m3a scanned 20 pages peak growth %.1f MB, residual %.1f MB, reopenCount %d",
+            Double(growth) / 1024 / 1024,
+            Double(residual) / 1024 / 1024,
+            handle.reopenCount
+        ))
         XCTAssertLessThan(growth, 150 * 1024 * 1024)
+        XCTAssertLessThan(residual, 40 * 1024 * 1024)
         _ = handle
+    }
+
+    private func assertCorners(
+        scale: Double,
+        rotation: Int,
+        crop: (Double, Double, Double, Double)? = nil,
+        media: (Double, Double, Double, Double) = (0, 0, 100, 60),
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let box = crop ?? media
+        let width = box.2 - box.0
+        let height = box.3 - box.1
+        let side = min(width, height, 14)
+        let red = "1 0 0 rg\n\(trim(box.0)) \(trim(box.3 - side)) \(trim(side)) \(trim(side)) re f\n"
+        let green = "0 1 0 rg\n\(trim(box.2 - side)) \(trim(box.1)) \(trim(side)) \(trim(side)) re f\n"
+        let url = try TestPDF.write([
+            TestPDF.Page(media: media, crop: crop, rotate: rotation, commands: red + green),
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let handle = try PdfDocumentHandle(url: url)
+        let rendered = try XCTUnwrap(
+            PdfBackdropRenderer.renderPage(handle, pageIndex: 0, zoom: scale),
+            file: file,
+            line: line
+        )
+        let pixels = bitmap(from: rendered.image)
+        let redCorner: Corner
+        let greenCorner: Corner
+        switch rotation {
+        case 90:
+            redCorner = .topRight
+            greenCorner = .bottomLeft
+        case 180:
+            redCorner = .bottomRight
+            greenCorner = .topLeft
+        case 270:
+            redCorner = .bottomLeft
+            greenCorner = .topRight
+        default:
+            redCorner = .topLeft
+            greenCorner = .bottomRight
+        }
+        let redPixel = pixels.corner(redCorner)
+        let greenPixel = pixels.corner(greenCorner)
+        XCTAssertGreaterThan(redPixel.r, 180, "scale \(scale) rot \(rotation) red \(redPixel)", file: file, line: line)
+        XCTAssertLessThan(redPixel.g, 80, "scale \(scale) rot \(rotation) red \(redPixel)", file: file, line: line)
+        XCTAssertGreaterThan(greenPixel.g, 180, "scale \(scale) rot \(rotation) green \(greenPixel)", file: file, line: line)
+        XCTAssertLessThan(greenPixel.r, 80, "scale \(scale) rot \(rotation) green \(greenPixel)", file: file, line: line)
+    }
+}
+
+private enum Corner {
+    case topLeft
+    case topRight
+    case bottomLeft
+    case bottomRight
+}
+
+private extension BitmapContext {
+    func corner(_ corner: Corner) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        switch corner {
+        case .topLeft:
+            return pixel(x: 2, y: 2)
+        case .topRight:
+            return pixel(x: width - 3, y: 2)
+        case .bottomLeft:
+            return pixel(x: 2, y: height - 3)
+        case .bottomRight:
+            return pixel(x: width - 3, y: height - 3)
+        }
+    }
+}
+
+private func trim(_ value: Double) -> String {
+    var text = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), value)
+    while text.last == "0" { text.removeLast() }
+    if text.last == "." { text.removeLast() }
+    return text
+}
+
+private final class FootprintSampler {
+    private let lock = NSLock()
+    private var peak: UInt64 = 0
+    private var running = true
+    private var thread: Thread?
+
+    func start(baseline: UInt64) {
+        peak = baseline
+        let thread = Thread { [weak self] in
+            while let self, self.stillRunning {
+                let now = physFootprint()
+                self.note(now)
+                Thread.sleep(forTimeInterval: 0.002)
+            }
+        }
+        thread.stackSize = 64 * 1024
+        self.thread = thread
+        thread.start()
+    }
+
+    func stop() -> UInt64 {
+        lock.lock()
+        running = false
+        let value = peak
+        lock.unlock()
+        while thread?.isExecuting == true {
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        return max(value, peak)
+    }
+
+    private var stillRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running
+    }
+
+    private func note(_ value: UInt64) {
+        lock.lock()
+        if value > peak { peak = value }
+        lock.unlock()
     }
 }
 
@@ -273,7 +490,7 @@ private func physFootprint() -> UInt64 {
     return info.phys_footprint
 }
 
-private func solidJPEG(width: Int, height: Int) throws -> Data {
+private func pageJPEG(page: Int, width: Int, height: Int) throws -> Data {
     let data = NSMutableData()
     try autoreleasepool {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -286,41 +503,67 @@ private func solidJPEG(width: Int, height: Int) throws -> Data {
                 space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ) else { throw PdfOpenError.unreadable }
-        context.setFillColor(red: 0.15, green: 0.35, blue: 0.75, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let bands = 12
+        for band in 0..<bands {
+            let t = CGFloat(band) / CGFloat(bands - 1)
+            context.setFillColor(
+                red: t * 0.35,
+                green: 0.15 + 0.03 * CGFloat(page),
+                blue: 0.85 - t * 0.4,
+                alpha: 1
+            )
+            let y = CGFloat(band) * CGFloat(height) / CGFloat(bands)
+            let bandHeight = CGFloat(height) / CGFloat(bands) + 1
+            context.fill(CGRect(x: 0, y: y, width: CGFloat(width), height: bandHeight))
+        }
+        let block: CGFloat = 160
+        context.setFillColor(red: 0.1, green: 0.2, blue: 0.75 + 0.01 * CGFloat(page), alpha: 1)
+        context.fill(CGRect(
+            x: CGFloat(width) / 2 - block / 2,
+            y: CGFloat(height) / 2 - block / 2,
+            width: block,
+            height: block
+        ))
         guard let image = context.makeImage(),
               let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw PdfOpenError.unreadable }
         CGImageDestinationAddImage(
             destination,
             image,
-            [kCGImageDestinationLossyCompressionQuality: 0.4] as CFDictionary
+            [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary
         )
         guard CGImageDestinationFinalize(destination) else { throw PdfOpenError.unreadable }
     }
     return data as Data
 }
 
-/// One shared JPEG XObject, drawn on every page. The test does not keep a decoded copy.
-private func scannedPDF(pageCount: Int, jpeg: Data, pageWidth: Double, pageHeight: Double) -> Data {
+/// One JPEG XObject per page, so Core Graphics cannot share a single decode.
+private func scannedPDF(jpegs: [Data], pageWidth: Double, pageHeight: Double) -> Data {
+    let pageCount = jpegs.count
     let content = "q\n\(pageWidth) 0 0 \(pageHeight) 0 0 cm\n/Im0 Do\nQ\n"
     let contentBytes = Data(content.utf8)
-    let imageObject = 3 + pageCount
+    let pageStart = 3
+    let contentStart = pageStart + pageCount
+    let imageStart = contentStart + pageCount
     var objects: [Data] = [Data()]
     objects.append(Data("<< /Type /Catalog /Pages 2 0 R >>".utf8))
-    let kids = (0..<pageCount).map { "\(3 + $0) 0 R" }.joined(separator: " ")
+    let kids = (0..<pageCount).map { "\(pageStart + $0) 0 R" }.joined(separator: " ")
     objects.append(Data("<< /Type /Pages /Count \(pageCount) /Kids [\(kids)] >>".utf8))
-    for _ in 0..<pageCount {
+    for index in 0..<pageCount {
         let page = """
-        << /Type /Page /Parent 2 0 R /MediaBox [0 0 \(pageWidth) \(pageHeight)] /CropBox [0 0 \(pageWidth) \(pageHeight)] /Resources << /XObject << /Im0 \(imageObject) 0 R >> >> /Contents \(imageObject + 1) 0 R >>
+        << /Type /Page /Parent 2 0 R /MediaBox [0 0 \(pageWidth) \(pageHeight)] /CropBox [0 0 \(pageWidth) \(pageHeight)] /Resources << /XObject << /Im0 \(imageStart + index) 0 R >> >> /Contents \(contentStart + index) 0 R >>
         """
         objects.append(Data(page.utf8))
     }
-    var image = Data("<< /Type /XObject /Subtype /Image /Width 2480 /Height 3508 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length \(jpeg.count) >>\nstream\n".utf8)
-    image.append(jpeg)
-    image.append(Data("\nendstream".utf8))
-    objects.append(image)
-    objects.append(Data("<< /Length \(contentBytes.count) >>\nstream\n".utf8) + contentBytes + Data("endstream".utf8))
+    for _ in 0..<pageCount {
+        objects.append(Data("<< /Length \(contentBytes.count) >>\nstream\n".utf8) + contentBytes + Data("\nendstream".utf8))
+    }
+    for jpeg in jpegs {
+        var image = Data("<< /Type /XObject /Subtype /Image /Width 2480 /Height 3508 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length \(jpeg.count) >>\nstream\n".utf8)
+        image.append(jpeg)
+        image.append(Data("\nendstream".utf8))
+        objects.append(image)
+    }
 
     var file = Data("%PDF-1.4\n".utf8)
     var offsets: [Int] = [0]

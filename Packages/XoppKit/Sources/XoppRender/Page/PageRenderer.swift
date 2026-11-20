@@ -101,6 +101,8 @@ private func drawBackground(
                 context: ctx
             )
             ctx.restoreGState()
+        case .region(let rect):
+            ImagePainter.draw(pdf.image, in: rect, context: ctx)
         }
     case .pixmap(let filename, let domain):
         fill(white, width: width, height: height, in: ctx)

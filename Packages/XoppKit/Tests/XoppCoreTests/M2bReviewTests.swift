@@ -124,6 +124,13 @@ final class M2bReviewTests: XCTestCase {
         XCTAssertFalse(copy === node)
     }
 
+    func testCacheVerificationIsOnUnderXCTest() {
+        XCTAssertTrue(blankLinedDocument().saver.verifiesCache)
+        let writer = XoppWriter()
+        writer.verifiesCache = false
+        XCTAssertFalse(writer.verifiesCache)
+    }
+
     func testOwnedTextEscapesCleanRuns() {
         let raw = String(repeating: "A", count: 20_000) + " & <x>" + String(repeating: "B", count: 8)
         let root = XmlElement(name: "xournal", children: [

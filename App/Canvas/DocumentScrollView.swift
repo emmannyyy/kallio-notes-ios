@@ -45,6 +45,17 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func load(_ document: XoppDocument) {
+        // A second document is often installed while the scroll view is still at the
+        // fit zoom. Setting the content frame in that state shrinks the bounds by the
+        // zoom, so the next fit is too large and the old offset sticks. Back to zoom 1 first.
+        applyingFit = true
+        minimumZoomScale = min(minimumZoomScale, 1)
+        maximumZoomScale = max(maximumZoomScale, 1)
+        setZoomScale(1, animated: false)
+        contentInset.left = 0
+        contentInset.right = 0
+        contentOffset = .zero
+        applyingFit = false
         for view in pageViews { view.removeFromSuperview() }
         let sizes = document.pages.map { (width: $0.width, height: $0.height) }
         let layout = ZoomMath.layout(pageSizes: sizes)
@@ -138,6 +149,15 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
         Double(zoomScale * screenScale)
     }
 
+    /// Faster than about one viewport per second. Tile work waits; previews do not.
+    var isMovingFast: Bool {
+        guard isDragging || isDecelerating else { return false }
+        let velocity = panGestureRecognizer.velocity(in: self)
+        let speed = hypot(velocity.x, velocity.y)
+        let viewport = max(bounds.height, bounds.width, 1)
+        return speed > viewport
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         contentView
     }
@@ -152,6 +172,19 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         contentSize = contentView.frame.size
         updateCentering()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate, !holdingZoom {
+            isSettled = true
+            onEvent?(.settled)
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard !holdingZoom else { return }
+        isSettled = true
+        onEvent?(.settled)
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {

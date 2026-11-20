@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Debug saves in the app leave this off. Tests compare a cache hit with a fresh walk.
+export XOPP_VERIFY_CACHE=1
+
 volume="/Volumes/Regular Files"
 scratch="${volume}/XcodeStorage/xournal-ios/spm"
 

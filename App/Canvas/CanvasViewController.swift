@@ -24,6 +24,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var fittedScale: CGFloat = 0
     private var tileLimit = 0
     private var missingPdfName: String?
+    private var bannerText: String?
     private var pickingForExisting = false
 
     override func viewDidLoad() {
@@ -48,7 +49,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(indicator)
         view.addSubview(debug.view)
         configureChrome()
-        if ProcessInfo.processInfo.arguments.contains("-xwOpenLast") {
+        let args = ProcessInfo.processInfo.arguments
+        let uiTest = args.contains("-xwUITest")
+        let openLast = args.contains("-xwOpenLast")
+        if NotebookStore.hasNotebook, openLast || !uiTest {
             restoreSavedNotebook()
         }
 
@@ -89,14 +93,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         var keep: Set<String> = []
         var wanted = 0
         let allowTiles = event != .zooming
+        let flinging = event == .scroll && scrollView.isMovingFast
         for pageView in scrollView.pageViews {
             guard mounted.contains(pageView.index) else {
                 pageView.releaseTiles()
-                rasterizer.backdrops.release(page: pageView.index)
                 continue
             }
             keep.formUnion(syncPreview(pageView))
             guard allowTiles else { continue }
+            if flinging, isPDF(pageView.page) { continue }
             let specs = tileSpecs(for: pageView)
             wanted += specs.count
             pageView.tiles.apply(specs)
@@ -107,9 +112,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             rasterizer.cancel(idsNotIn: keep)
             evictOverBudget()
         }
-        rasterizer.backdrops.setPinnedPages(mounted)
+        let visible = Set(mounted.filter { scrollView.pageIntersectsViewport($0) })
+        rasterizer.backdrops.setPinnedPages(visible)
         indicator.text = "\(scrollView.pageNearestCenter + 1) / \(document.pages.count)"
         publishDebug()
+    }
+
+    private func isPDF(_ page: Page) -> Bool {
+        if case .pdf = page.background { return true }
+        return false
     }
 
     private func syncPreview(_ pageView: PageView) -> Set<String> {
@@ -118,7 +129,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             pageView.setPreview(image)
             return []
         }
-        let id = rasterizer.previewID(page: pageView.index, revision: revision)
+        let epoch = rasterizer.backdrops.epoch
+        let handle = rasterizer.pdfDocument
+        let id = rasterizer.previewID(page: pageView.index, revision: revision, backdrop: epoch)
         if rasterizer.hasCurrentJob(id: id) { return [id] }
         let snapshot = PageSnapshot(page: pageView.page)
         let pixelWidth = PagePreviewStore.pixelWidth
@@ -130,6 +143,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight,
             priority: onScreen ? 40 : 15,
+            handle: handle,
+            epoch: epoch,
             counters: counters
         ) { [weak self] page, revision, image in
             guard let self else { return }
@@ -143,26 +158,35 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func syncTiles(_ pageView: PageView, specs: [TileLayerController.Spec]) -> Set<String> {
         var keep: Set<String> = []
         let snapshot = PageSnapshot(page: pageView.page)
+        let backdrop = rasterizer.backdrops.epoch
+        let handle = rasterizer.pdfDocument
+        let cover = specs.reduce(CGRect.null) { partial, spec in
+            partial.isNull ? spec.region : partial.union(spec.region)
+        }
         for spec in specs {
             let key = PageRasterizer.TileKey(
                 page: pageView.index,
                 column: spec.index.column,
                 row: spec.index.row,
                 scaleKey: PageRasterizer.TileKey.scaleKey(for: spec.scale),
-                revision: snapshot.revision
+                revision: snapshot.revision,
+                backdrop: backdrop
             )
             keep.insert(key.id)
-            if pageView.tiles.imageScale(at: spec.index) == spec.scale { continue }
+            if pageView.tiles.matches(scale: spec.scale, backdrop: backdrop, at: spec.index) { continue }
             if rasterizer.hasCurrentJob(id: key.id) { continue }
             let priority = spec.inMargin ? 10 : 35
             rasterizer.renderTile(
                 key: key,
                 snapshot: snapshot,
                 region: spec.region,
+                cover: cover,
                 scale: spec.scale,
                 pixelWidth: spec.pixelWidth,
                 pixelHeight: spec.pixelHeight,
                 priority: priority,
+                handle: handle,
+                epoch: backdrop,
                 counters: counters
             ) { [weak self] key, image in
                 self?.install(key, image: image)
@@ -172,12 +196,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func install(_ key: PageRasterizer.TileKey, image: CGImage) {
+        guard key.backdrop == rasterizer.backdrops.epoch else { return }
         guard key.page < document.pages.count, document.pages[key.page].revision == key.revision else { return }
         let pageView = scrollView.pageViews[key.page]
         let index = TileIndex(column: key.column, row: key.row)
         guard let record = pageView.tiles.records[index] else { return }
         guard PageRasterizer.TileKey.scaleKey(for: record.scale) == key.scaleKey else { return }
-        pageView.tiles.setImage(image, scale: record.scale, at: index)
+        pageView.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop)
         evictOverBudget()
         publishDebug()
     }
@@ -360,7 +385,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func updateMissingBanner() {
-        if let missingPdfName {
+        if let bannerText {
+            missingLabel.text = bannerText
+            missingLabel.isHidden = false
+            pickPdfButton.isHidden = false
+        } else if let missingPdfName {
             missingLabel.text = "Background PDF “\(missingPdfName)” was not next to the file."
             missingLabel.isHidden = false
             pickPdfButton.isHidden = false
@@ -370,9 +399,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
     }
 
-    private func install(_ document: XoppDocument, pdf: PdfDocumentHandle?, missing: String?) {
+    private func install(_ document: XoppDocument, pdf: PdfDocumentHandle?, missing: String?, banner: String? = nil) {
         self.document = document
         missingPdfName = missing
+        bannerText = banner
         rasterizer.pdfDocument = pdf
         rasterizer.images.removeAll()
         rasterizer.assets = PdfAssetBag()
@@ -395,17 +425,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             guard let self else { return }
             do {
                 let loaded = try NotebookStore.load()
-                let handle: PdfDocumentHandle?
+                var handle: PdfDocumentHandle?
+                var banner: String?
                 if let url = loaded.pdfURL {
-                    handle = try PdfDocumentHandle(url: url)
-                } else {
-                    handle = nil
+                    do {
+                        handle = try PdfDocumentHandle(url: url)
+                    } catch PdfOpenError.locked {
+                        banner = "This PDF is password protected."
+                    } catch {
+                        handle = nil
+                    }
                 }
-                let missing = handle == nil
+                let missing = handle == nil && banner == nil
                     ? PdfLookup.resolve(loaded.document, bag: PdfAssetBag()).missingName
                     : nil
                 DispatchQueue.main.async {
-                    self.install(loaded.document, pdf: handle, missing: missing)
+                    self.install(loaded.document, pdf: handle, missing: missing, banner: banner)
                 }
             } catch {
                 DispatchQueue.main.async { self.hideOpening() }
@@ -432,7 +467,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func presentPdfPicker() {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.pdf])
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         present(picker, animated: true)
@@ -444,8 +479,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         if pickingForExisting {
             pickingForExisting = false
             attachPDF(url)
@@ -456,16 +489,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     private func openCopiedPDF(from url: URL, displayName: String) {
         showOpening("Opening the PDF…")
-        let stored: URL
-        do {
-            stored = try NotebookStore.importPDF(url)
-        } catch {
-            hideOpening()
-            return
-        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
+                _ = try NotebookStore.stagePDF(url)
+                let stored = try NotebookStore.commitStagedPDF()
                 let handle = try PdfDocumentHandle(url: stored) { index, count in
                     DispatchQueue.main.async { [weak self] in
                         self?.showOpening("Preparing page \(index) of \(count)…")
@@ -475,26 +503,36 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 let document = documentFromPdf(filename: displayName, pages: sizes)
                 DispatchQueue.main.async {
                     try? NotebookStore.save(document: document, pdfSource: stored)
-                    self.install(document, pdf: handle, missing: nil)
+                    self.install(document, pdf: handle, missing: nil, banner: nil)
                 }
             } catch {
-                DispatchQueue.main.async { self.hideOpening() }
+                NotebookStore.discardStagedPDF()
+                DispatchQueue.main.async {
+                    self.hideOpening()
+                    self.presentPDFError(error)
+                }
             }
         }
     }
 
     private func attachPDF(_ url: URL) {
         showOpening("Opening the PDF…")
-        let stored: URL
-        do {
-            stored = try NotebookStore.importPDF(url)
-        } catch {
-            hideOpening()
-            return
-        }
+        let needed = pdfPagesNeeded(document)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             do {
+                let staged = try NotebookStore.stagePDF(url)
+                if needed > staged.pageCount {
+                    NotebookStore.discardStagedPDF()
+                    let message = "That PDF has \(staged.pageCount) pages, this notebook needs \(needed)."
+                    DispatchQueue.main.async {
+                        self.hideOpening()
+                        self.bannerText = message
+                        self.updateMissingBanner()
+                    }
+                    return
+                }
+                let stored = try NotebookStore.commitStagedPDF()
                 let handle = try PdfDocumentHandle(url: stored) { index, count in
                     DispatchQueue.main.async { [weak self] in
                         self?.showOpening("Preparing page \(index) of \(count)…")
@@ -504,17 +542,50 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                     try? NotebookStore.save(document: self.document, pdfSource: stored)
                     self.rasterizer.pdfDocument = handle
                     self.missingPdfName = nil
+                    self.bannerText = nil
                     self.rasterizer.backdrops.removeAll()
                     self.rasterizer.cancelAll()
                     self.previews.drop(except: [])
+                    for pageView in self.scrollView.pageViews {
+                        pageView.releaseTiles()
+                        pageView.setPreview(nil)
+                    }
                     self.updateMissingBanner()
                     self.hideOpening()
                     self.sync(.settled)
                 }
             } catch {
-                DispatchQueue.main.async { self.hideOpening() }
+                NotebookStore.discardStagedPDF()
+                DispatchQueue.main.async {
+                    self.hideOpening()
+                    self.presentPDFError(error)
+                }
             }
         }
+    }
+
+    private func pdfPagesNeeded(_ document: XoppDocument) -> Int {
+        var needed = 0
+        for page in document.pages {
+            if case .pdf(let index, _, _) = page.background {
+                needed = max(needed, index + 1)
+            }
+        }
+        return needed
+    }
+
+    private func presentPDFError(_ error: Error) {
+        let message: String
+        if let pdf = error as? PdfOpenError, pdf == .locked {
+            message = "This PDF is password protected."
+        } else if let notebook = error as? NotebookStoreError, notebook == .locked {
+            message = "This PDF is password protected."
+        } else {
+            message = "That PDF could not be opened."
+        }
+        let alert = UIAlertController(title: "Couldn’t open the PDF", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 
     @objc private func exportPDF() {

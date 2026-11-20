@@ -14,7 +14,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
 | M2c Document session and local library | not started | |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
-| M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free, Playwright running). |
+| M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free, Playwright running). Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). App build and `build-for-testing` succeeded. UI test compiled, not run (1 GB free). |
 | M4a Eraser, squiggle, Pencil double-tap | not started | |
 | M4b Toolbar, presets, prefs, keyboard | not started | |
@@ -276,6 +276,19 @@ Not run:
 
 - `scripts/uitest.sh`. `df -g /System/Volumes/Data` shows 1 GB available, and Playwright's headless Chrome is running. The guard wants 3 GB and no browser. `PdfBackgroundTests` was not started.
 - No iPad check.
+
+M3a review fixes, applied at the start of M5a. `scripts/test.sh`: 169 tests, 0 failures (162 from M3b, 7 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` compiled `PdfBackgroundTests`. It was not run: `df -g /System/Volumes/Data` shows 1 GB available.
+
+- PDF pages scale up. `getDrawingTransform` is taken at the page's own point size and the destination scale is applied afterwards. Corners land on the bitmap at scales 1, 2, 2.7 and 4, rotations 0/90/180/270, and a crop box offset at scale 3.
+- Loading a document resets zoom to 1 and the content offset before the new frame is set. The UI test asserts fit zoom (viewport / 220 pt) within 1 % and page 1 after "New from PDF".
+- Tile and preview ids include the backdrop generation. Attaching a PDF drops the white tiles and previews, and a late job whose generation no longer matches does not store its bitmap. The handle is passed into the raster job from the main thread.
+- One backdrop bitmap per page. A smaller scale reuses a larger full-page image. Only pages that intersect the viewport are pinned, and the 96 MB budget drops the oldest unpinned page. Five scales of one pinned page stay one entry. Six 32 MB pages with two pinned stay at 96 MB with both pinned pages present.
+- The scanned-page test builds 20 distinct JPEGs (2480×3508, quality 0.6), renders at `capBitmapScale(2.75, …)`, and samples `phys_footprint` every 2 ms. Peak growth **82.9 MB** (limit 150). Residual after the loop **2.3 MB** (limit 40). `reopenCount` **20**.
+- A PDF that fails to open no longer hides a notebook that loaded. The copy goes to `incoming.pdf` off the main thread, the file is opened before it replaces `background.pdf`, and the picker asks the system for a local copy. A short PDF keeps the banner: "That PDF has N pages, this notebook needs M".
+- Deep zoom draws one region (visible rect plus a tile of margin, clipped under the pixel cap) and tiles copy from it. A fast fling asks only for previews on PDF pages; tiles wait until the speed drops or the scroll ends.
+- A normal launch restores `doc.xopp` when it exists. `-xwUITest` without `-xwOpenLast` does not. Raster tokens are removed when cancelled, so the map does not grow with every tile id. `verifiesCache` is off unless `scripts/test.sh` sets `XOPP_VERIFY_CACHE=1`. Backdrop bitmaps are opaque (`noneSkipLast`).
+
+The 40-render reopen is unchanged for tiny pages. A page bitmap over 12 MB reopens the file from a fresh data provider immediately, which is why the 20-page scan reports `reopenCount` 20 and the residual stays near the start. An encrypted PDF that rejects an empty password is `PdfOpenError.locked`.
 
 ## M3b — PDF export, print, covers
 

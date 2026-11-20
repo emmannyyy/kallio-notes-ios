@@ -17,11 +17,23 @@ final class PdfBackgroundTests: XCTestCase {
         expectation(for: threePages, evaluatedWith: nil)
         waitForExpectations(timeout: 20)
 
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 5))
+        let fitted = NSPredicate { _, _ in
+            guard let payload = jsonObject(debug.label),
+                  let zoom = payload["zoom"] as? Double,
+                  let page = payload["page"] as? Int,
+                  zoom > 0 else { return false }
+            // Widest page in three-pages.pdf. Fit zoom is the viewport over that width.
+            let expected = Double(app.frame.width) / 220
+            return page == 1 && abs(zoom - expected) / expected < 0.01
+        }
+        expectation(for: fitted, evaluatedWith: nil)
+        waitForExpectations(timeout: 10)
+
         let draw = app.buttons["debug-draw"]
         XCTAssertTrue(draw.waitForExistence(timeout: 5))
         draw.tap()
-        let debug = app.staticTexts["xw-debug"]
-        XCTAssertTrue(debug.waitForExistence(timeout: 5))
         let drawn = NSPredicate { _, _ in
             strokes(debug.label) == [0, 1, 0]
         }
@@ -38,6 +50,11 @@ final class PdfBackgroundTests: XCTestCase {
         expectation(for: restored, evaluatedWith: nil)
         waitForExpectations(timeout: 20)
     }
+}
+
+private func jsonObject(_ raw: String) -> [String: Any]? {
+    guard let data = raw.data(using: .utf8) else { return nil }
+    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
 }
 
 private func strokes(_ raw: String) -> [Int] {
