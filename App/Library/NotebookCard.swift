@@ -12,6 +12,8 @@ struct NotebookCard: View {
     var onMove: () -> Void
     var onTrash: () -> Void
     var onRestore: () -> Void
+    var onRename: () -> Void
+    var onDuplicate: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -19,7 +21,7 @@ struct NotebookCard: View {
                 Button(action: onOpen) {
                     VStack(alignment: .leading, spacing: 8) {
                         if layout == .grid {
-                            CoverLoader(id: notebook.id, title: notebook.title, refresh: refresh)
+                            CoverLoader(id: notebook.id, title: notebook.title, refresh: refresh, updatedAt: notebook.updatedAt)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 168)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -51,6 +53,8 @@ struct NotebookCard: View {
             }
             Menu("Actions for \(notebook.title)") {
                 if notebook.trashedAt == nil {
+                    Button("Rename", action: onRename)
+                    Button("Duplicate", action: onDuplicate)
                     Button("Move to…", action: onMove)
                     Button(notebook.starred ? "Remove from Favourites" : "Add to Favourites", action: onStar)
                     Button("Move to Trash", role: .destructive, action: onTrash)
@@ -60,6 +64,7 @@ struct NotebookCard: View {
                 }
             }
         }
+        .draggable(notebook.id)
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LibraryPalette.card(scheme), in: RoundedRectangle(cornerRadius: 14))

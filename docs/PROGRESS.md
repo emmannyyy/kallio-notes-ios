@@ -28,8 +28,8 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4j Page sidebar and paper templates | done | Thumbnails, reorder, templates. `PageSidebarTests` 2 passed. `movePages` / `deletePages` / template round-trip in `StructureTests`. |
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
 | M5b Supabase, sign-in, access | done | `scripts/test.sh`: 346 tests, 0 failures (330 after M4b, 16 new). App build succeeded with and without `Secrets.xcconfig`. Full UI suite on iPad Pro 11-inch (M5): 36 tests, 0 failures, including `AccessGateTests`. supabase-swift 2.55.7. |
-| M5c Library screen | done | `LibraryPreviewTests` 4 passed on iPad Pro 11-inch (M5). Screenshots in `docs/screenshots/COMPARE-library.md`. `scripts/test.sh`: 369 tests, 0 failures (suite includes later milestones). |
-| M5d Open, save, sync | done | `SyncControllerTests` 12 passed. Cloud cadence is the web's 25 s / 2 min. App build succeeded. The preview-library UI test is with M5c. |
+| M5c Library screen | done | Signed-in library lists the cloud directory (preview store in UI tests) merged with local-only notebooks. `LibraryPreviewTests` 4 passed earlier on iPad Pro 11-inch (M5). `LibraryCloudTests` not run (disk 2 GB). |
+| M5d Open, save, sync | done | `SyncControllerTests` 20 passed (relaunch updates the same row, unsent upload, deleted-elsewhere, pdf and page count). App build succeeded. UI tests not run (disk 2 GB). |
 | M6a Speed and memory | not started | |
 | M6b Look and small touches | not started | |
 | M6c Release prep | not started | |
@@ -546,6 +546,8 @@ Cloud autosave for an open notebook. `SyncControllerTests`: 12 passed (cadence, 
 
 Deviation: the plan's acceptance says "edit → 10 min → one save". The web and `SaveCadence` are 25 s / 2 min, so the test advances 25 s.
 
+Review fixes (20 Nov 2026): a successful save writes `cloudId`, `baseVersion` and `cloudPdfPath` back to `meta.json`, so the next session updates that row. `unsent` on `meta.json` is set on the first edit and cleared when the upload lands; launch and reconnect upload every closed notebook that still has it. `pageCount` and the background PDF go up with the save. A row deleted on another device is inserted once and the link moves to that new id. Covers upload only for a linked notebook, after the file is written. The library lists Supabase (or the preview directory) and downloads a missing notebook through `NotebookDownloader` (2 GB cap skips local-only and unsent notebooks). Account switch bumps `libraryEpoch` and clears the browse state. Delete forever asks first. A failed save retries once with `backoffDelay`. Upload object names can carry an 8-hex suffix. `scripts/build-app.sh` succeeded. `scripts/test.sh` ran 385 tests with 1 failure in the other lane's uncommitted `TouchCommandTests.testSlidingPalmDoesNotCommand`; `SyncControllerTests` 20 and `LibraryLogicTests` 10 passed. UI tests were not run: `/System/Volumes/Data` had 2 GB free.
+
 ## M5c — Library screen
 
 The library replaces the plain grid: sidebar (Documents, Recents, Favourites, folder tree, Trash), breadcrumb, search, grid/list (remembered in `xournal-library-view`), New folder, move dialog, star, trash/restore, and a "not in cloud" badge on local-only notebooks. Colours follow `library.css` (light and dark). `-xwLibraryPreview 1` seeds the same notebooks as the web's `?library=preview` onto the UI-test disk. `LibraryPreviewTests` ports the grid/folder/move/breadcrumb/layout checks and adds star, trash, search, and the M5d open-draw-back cover check.
@@ -554,7 +556,9 @@ The library replaces the plain grid: sidebar (Documents, Recents, Favourites, fo
 
 The full UI suite the same evening was 58 tests with 1 failure: `LibraryTests.testInEditorNewFromPdfKeepsTheStrokeAndShowsThePdf` tapped `notebook-<id>` and found the open button, the star, and the actions menu. The identifier now sits only on Open. The internal disk was then 2 GB free, under the 3 GB line, so that one test was not run again.
 
-iPad check: the same account shows the same notebooks, folders, stars and covers as xournal.studyszn.com; drag a notebook onto a folder; portrait collapses the sidebar; dark mode looks right.
+Sort, rename, duplicate, folder rename/colour/delete, drag onto a folder, and bulk star/move/trash are on the screen. Trash older than 30 days is removed on reload. A trashed notebook does not open on tap. Covers decode off the main thread.
+
+iPad check: the same account shows the same notebooks, folders, stars and covers as xournal.studyszn.com; drag a notebook onto a folder; portrait collapses the sidebar; dark mode looks right. Not run this pass (disk).
 
 iPad check: draw on the iPad, open the same notebook on the web; edit on the web, reopen on the iPad; edit both while the iPad is offline, reconnect, and a "(copy)" appears; background the app right after writing; open a large notebook and watch the progress. No sign-in has been run.
 

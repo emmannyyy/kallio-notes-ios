@@ -231,6 +231,50 @@ public func pageLabel(_ count: Int) -> String {
     count == 1 ? "1 page" : "\(count) pages"
 }
 
+/// Cloud rows win. A notebook that exists only on this iPad is added beside them.
+/// A local file whose `cloudId` is already in the cloud list is not shown twice.
+public func mergeLibraryRows(cloud: [NotebookMeta], local: [LocalNotebookMeta]) -> [NotebookMeta] {
+    var byId: [String: NotebookMeta] = [:]
+    for note in cloud {
+        byId[note.id] = note
+    }
+    for meta in local {
+        if let cloudId = meta.cloudId, byId[cloudId] != nil { continue }
+        if byId[meta.id] != nil { continue }
+        let linked = meta.cloudId != nil && (meta.baseVersion ?? 0) >= 1
+        byId[meta.id] = notebookMeta(fromLocal: meta, linked: linked)
+    }
+    return Array(byId.values)
+}
+
+public func notebookMeta(fromLocal meta: LocalNotebookMeta, linked: Bool) -> NotebookMeta {
+    NotebookMeta(
+        id: meta.id,
+        ownerId: meta.owner ?? "",
+        title: meta.title,
+        xoppPath: "",
+        pdfPath: linked ? meta.cloudPdfPath : (meta.hasBackground ? LocalNotebookName.background : nil),
+        pageCount: meta.pageCount,
+        updatedAt: meta.updatedAt,
+        createdAt: meta.createdAt,
+        version: linked ? (meta.baseVersion ?? 0) : 0,
+        folderId: meta.folderId,
+        starred: meta.starred ?? false,
+        thumbPath: nil,
+        openedAt: meta.lastOpenedAt,
+        trashedAt: meta.trashedAt
+    )
+}
+
+/// Which cloud rows belong on screen for this account. Preview on the local space shows the seeded account.
+public func libraryRowsForSpace(_ rows: [NotebookMeta], spaceId: String, previewOwnerId: String?) -> [NotebookMeta] {
+    if spaceId == LibrarySpace.local {
+        guard let previewOwnerId else { return [] }
+        return rows.filter { $0.ownerId == previewOwnerId }
+    }
+    return rows.filter { $0.ownerId == spaceId }
+}
+
 public func duplicateTitle(_ title: String, taken: Set<String>) -> String {
     let base = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let stem = base.isEmpty ? "Untitled" : base

@@ -190,6 +190,8 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
     public var lastOpenedAt: String?
     public var byteSize: Int?
     public var coverUpdatedAt: String?
+    /// Object path of the background PDF already stored in the cloud. Nil until that upload lands.
+    public var cloudPdfPath: String?
 
     public init(
         id: String,
@@ -209,7 +211,8 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         trashedAt: String? = nil,
         lastOpenedAt: String? = nil,
         byteSize: Int? = nil,
-        coverUpdatedAt: String? = nil
+        coverUpdatedAt: String? = nil,
+        cloudPdfPath: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -229,11 +232,12 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         self.lastOpenedAt = lastOpenedAt
         self.byteSize = byteSize
         self.coverUpdatedAt = coverUpdatedAt
+        self.cloudPdfPath = cloudPdfPath
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, pageCount, createdAt, updatedAt, hasBackground, missingPdf
-        case owner, cloudId, baseVersion, unsent, folderId, starred, trashedAt, lastOpenedAt, byteSize, coverUpdatedAt
+        case owner, cloudId, baseVersion, unsent, folderId, starred, trashedAt, lastOpenedAt, byteSize, coverUpdatedAt, cloudPdfPath
     }
 
     /// Everything after `id` is optional, so a later field never makes an older library disappear.
@@ -257,6 +261,7 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         lastOpenedAt = try container.decodeIfPresent(String.self, forKey: .lastOpenedAt)
         byteSize = try container.decodeIfPresent(Int.self, forKey: .byteSize)
         coverUpdatedAt = try container.decodeIfPresent(String.self, forKey: .coverUpdatedAt)
+        cloudPdfPath = try container.decodeIfPresent(String.self, forKey: .cloudPdfPath)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -279,6 +284,7 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         try container.encodeIfPresent(lastOpenedAt, forKey: .lastOpenedAt)
         try container.encodeIfPresent(byteSize, forKey: .byteSize)
         try container.encodeIfPresent(coverUpdatedAt, forKey: .coverUpdatedAt)
+        try container.encodeIfPresent(cloudPdfPath, forKey: .cloudPdfPath)
     }
 }
 
@@ -542,6 +548,13 @@ public final class LocalDirectory: @unchecked Sendable {
         }
         let data = try Data(contentsOf: url)
         return try LocalLayout.decodeMeta(data)
+    }
+
+    /// Read-modify-write of one `meta.json`. Callers that share the library use `writer`.
+    public func patchMeta(id: String, _ body: (inout LocalNotebookMeta) -> Void) throws {
+        var meta = try readMeta(id: id)
+        body(&meta)
+        try writeMeta(meta)
     }
 
     public func writeMeta(_ meta: LocalNotebookMeta) throws {

@@ -66,14 +66,21 @@ public final class CloudSyncController {
     public var pageCount = 1
     public var pdf: Data?
     public var pdfName: String?
+    /// Called on the sync queue when a save changes the cloud id or version.
+    public var onLink: ((CloudLink) -> Void)?
+    /// When set, each uploaded object is `v<version>-<8 hex>.xopp` instead of `<version>.xopp`.
+    public var objectSuffix: (() -> String)?
     /// Test hook. Runs after the generation is read and before the landed bytes are taken.
     public var beforeCapture: (() -> Void)?
+    public private(set) var noticeIsError = false
 
     private let store: CloudStore
     private let ownerId: String
     private let now: () -> Double
     private let isoNow: () -> String
     private let newId: () -> String
+    private let armTimer: ((@escaping () -> Void, Double) -> AnyObject)?
+    private let disarmTimer: ((AnyObject) -> Void)?
     private var scheduler: AutosaveScheduler?
     private var editGeneration = 0
     private var dirty = false
@@ -81,6 +88,8 @@ public final class CloudSyncController {
     private var awaitingLand = false
     private var sequence = 0
     private var saving = false
+    private var retryAttempt = 0
+    private var retryToken: AnyObject?
 
     public init(
         store: CloudStore,
@@ -98,6 +107,8 @@ public final class CloudSyncController {
         self.now = now
         self.isoNow = isoNow
         self.newId = newId
+        self.armTimer = setTimer
+        self.disarmTimer = clearTimer
         self.scheduler = AutosaveScheduler(
             idleMs: SaveCadence.cloudIdleMs,
             maxMs: SaveCadence.cloudMaxMs,
@@ -190,6 +201,25 @@ public final class CloudSyncController {
 
     public func dismissNotice() {
         notice = nil
+        noticeIsError = false
+    }
+
+    private func scheduleRetry() {
+        guard let armTimer else { return }
+        cancelRetry()
+        let delay = backoffDelay(attempt: retryAttempt)
+        retryAttempt += 1
+        retryToken = armTimer({ [weak self] in
+            self?.retryToken = nil
+            self?.performSave()
+        }, delay)
+    }
+
+    private func cancelRetry() {
+        if let retryToken, let disarmTimer {
+            disarmTimer(retryToken)
+        }
+        retryToken = nil
     }
 
     private func flushNow() {
@@ -221,7 +251,8 @@ public final class CloudSyncController {
                 queue: queue,
                 ownerId: ownerId,
                 newId: newId,
-                onLine: true
+                onLine: true,
+                objectSuffix: objectSuffix
             )
             queue = result.queue
             apply(result)
@@ -231,17 +262,27 @@ public final class CloudSyncController {
             }
             if let error = result.error {
                 notice = error
+                noticeIsError = true
                 phase = .idle
+                scheduleRetry()
                 return
             }
+            cancelRetry()
+            retryAttempt = 0
             if !dirty && queue.isEmpty {
                 let conflict = result.outcomes.contains { $0.status == .conflictCopy }
                 if conflict {
                     phase = .idle
+                    unsaved = false
+                    savedAtMs = now()
                 } else if !result.outcomes.isEmpty {
                     phase = .saved
                     savedAtMs = now()
                     unsaved = false
+                    if noticeIsError {
+                        notice = nil
+                        noticeIsError = false
+                    }
                 }
                 return
             }
@@ -295,18 +336,41 @@ public final class CloudSyncController {
             guard let current = link else { continue }
             let relevant = outcome.notebook.id == current.id || outcome.previousId == current.id
             guard relevant else { continue }
-            link = CloudLink(
+            let next = CloudLink(
                 id: outcome.notebook.id,
                 version: outcome.notebook.version,
                 title: outcome.notebook.title,
                 pdfPath: outcome.notebook.pdfPath,
                 linked: true
             )
+            let changed = link != next
+            link = next
+            if next.pdfPath != nil { pdf = nil }
             if outcome.status == .conflictCopy {
                 notice = outcome.message
+                noticeIsError = false
             }
+            if changed { onLink?(next) }
         }
     }
+}
+
+/// Writes the cloud id and version onto the notebook's `meta.json` fields.
+public func applyCloudLink(_ meta: inout LocalNotebookMeta, _ link: CloudLink) {
+    meta.cloudId = link.id
+    meta.baseVersion = link.version
+    meta.unsent = false
+    meta.cloudPdfPath = link.pdfPath
+}
+
+/// A local notebook is not uploaded, including its cover, until the user saves it to the cloud.
+public func coverMayUpload(linked: Bool) -> Bool {
+    linked
+}
+
+/// Local-only notebooks and ones with unsent edits stay on this iPad when the cache is trimmed.
+public func isEvictableCacheNotebook(cloudId: String?, unsent: Bool?) -> Bool {
+    cloudId != nil && unsent != true
 }
 
 public enum SyncClock {

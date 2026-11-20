@@ -30,7 +30,7 @@ final class DocumentSession {
     private var newestReserved = 0
     private var waiters: [() -> Void] = []
     /// Captured at open. A later account switch cannot move this notebook's writes.
-    private let store = LocalStore.directory.pinned()
+    private let store: LocalDirectory
     private var failureCount = 0
     private var retryWork: DispatchWorkItem?
     private let coverQueue = DispatchQueue(label: "xournal.cover", qos: .utility)
@@ -45,13 +45,15 @@ final class DocumentSession {
         history: History,
         title: String,
         missingPdf: String? = nil,
-        saved: Bool
+        saved: Bool,
+        store: LocalDirectory? = nil
     ) {
         self.notebookId = notebookId
         self.document = document
         self.history = history
         self.title = title
         self.missingPdf = missingPdf
+        self.store = store ?? LocalStore.directory.pinned()
         self.savedGeneration = saved ? document.generation : document.generation - 1
         self.dirty = !saved
     }
@@ -147,12 +149,24 @@ final class DocumentSession {
     }
 
     /// Page 1 as a cover. Off the save path: at most once a minute, and again when leaving.
-    func scheduleCover(force: Bool) {
+    func scheduleCover(force: Bool, done: (() -> Void)? = nil) {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard let page = document.pages.first else { return }
-        if page.revision == coveredRevision { return }
-        if coverPending && !force { return }
-        if !force, let lastCoverAt, Date().timeIntervalSince(lastCoverAt) < 60 { return }
+        guard let page = document.pages.first else {
+            done?()
+            return
+        }
+        if page.revision == coveredRevision {
+            done?()
+            return
+        }
+        if coverPending && !force {
+            done?()
+            return
+        }
+        if !force, let lastCoverAt, Date().timeIntervalSince(lastCoverAt) < 60 {
+            done?()
+            return
+        }
         let snapshot = PageSnapshot(page: page)
         let revision = page.revision
         let width = Self.coverPixelWidth()
@@ -171,11 +185,29 @@ final class DocumentSession {
                 try? writing.writeThumbnail(id: id, data: png)
             }
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self else {
+                    done?()
+                    return
+                }
                 self.coveredRevision = revision
                 self.lastCoverAt = Date()
                 self.coverPending = false
                 NotificationCenter.default.post(name: .xournalCoverUpdated, object: id)
+                done?()
+            }
+        }
+    }
+
+    /// Writes the cover, then returns. Used before the cloud cover upload.
+    @MainActor
+    func writeCover(force: Bool) async {
+        await withCheckedContinuation { continuation in
+            let gate = ResumeGate()
+            DispatchQueue.main.async {
+                self.scheduleCover(force: force) {
+                    guard gate.claim() else { return }
+                    continuation.resume()
+                }
             }
         }
     }

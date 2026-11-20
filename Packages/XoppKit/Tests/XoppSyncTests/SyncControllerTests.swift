@@ -170,6 +170,164 @@ final class SyncControllerTests: XCTestCase {
         XCTAssertNil(notebookDeepLink(URL(string: "file:///tmp/a.xopp")!))
     }
 
+    func testSaveThenANewSessionUpdatesTheSameRow() throws {
+        let harness = try Harness(linked: false)
+        var stored: CloudLink?
+        harness.controller.onLink = { stored = $0 }
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("one".utf8), generation: 1)
+        harness.controller.saveToCloud()
+        let link = try XCTUnwrap(stored)
+        XCTAssertEqual(link.id, notebook)
+        XCTAssertEqual(link.version, 1)
+        var meta = LocalNotebookMeta(
+            id: notebook, title: "Title", pageCount: 1,
+            createdAt: "2026-11-20T00:00:00.000Z", updatedAt: "2026-11-20T00:00:00.000Z",
+            hasBackground: false, missingPdf: nil
+        )
+        applyCloudLink(&meta, link)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("link-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = LocalDirectory(root: root)
+        try directory.makeNotebook(meta, xopp: Data("one".utf8))
+        let again = try directory.readMeta(id: notebook)
+        XCTAssertEqual(again.cloudId, notebook)
+        XCTAssertEqual(again.baseVersion, 1)
+        XCTAssertEqual(again.unsent, false)
+
+        let second = harness.makeController()
+        second.attachCloud(id: again.cloudId!, version: again.baseVersion!, title: again.title, pdfPath: again.cloudPdfPath)
+        second.noteEdit(generation: 2)
+        second.noteLanded(bytes: Data("two".utf8), generation: 2)
+        second.leave()
+        XCTAssertEqual(harness.store.notebooks.count, 1)
+        XCTAssertEqual(harness.store.notebooks[notebook]?.version, 2)
+        XCTAssertFalse(harness.store.notebooks.values.contains { $0.title.contains("(copy)") })
+        XCTAssertEqual(harness.store.files[harness.store.notebooks[notebook]!.xoppPath], Data("two".utf8))
+    }
+
+    func testUnsentFileUploadsOnceAfterRelaunch() throws {
+        let harness = try Harness()
+        harness.controller.setOnline(false)
+        let payload = Data("offline".utf8)
+        harness.controller.noteEdit(generation: 4)
+        harness.controller.noteLanded(bytes: payload, generation: 4)
+        harness.controller.background()
+        XCTAssertEqual(harness.store.notebooks[notebook]?.version, 1)
+        var meta = LocalNotebookMeta(
+            id: notebook, title: "Title", pageCount: 1,
+            createdAt: "2026-11-20T00:00:00.000Z", updatedAt: "2026-11-20T00:00:00.000Z",
+            hasBackground: false, missingPdf: nil,
+            cloudId: notebook, baseVersion: 1, unsent: true
+        )
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("unsent-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = LocalDirectory(root: root)
+        try directory.makeNotebook(meta, xopp: payload)
+        let stored = try directory.readMeta(id: notebook)
+        XCTAssertEqual(stored.unsent, true)
+
+        let second = harness.makeController()
+        second.onLink = { link in
+            applyCloudLink(&meta, link)
+            try? directory.writeMeta(meta)
+        }
+        second.attachCloud(id: stored.cloudId!, version: stored.baseVersion!, title: stored.title, pdfPath: nil)
+        if stored.unsent == true {
+            let bytes = try directory.readDocument(id: notebook)
+            second.noteEdit(generation: 4)
+            second.noteLanded(bytes: bytes, generation: 4)
+            second.setOnline(true)
+        }
+        XCTAssertEqual(harness.store.notebooks.count, 1)
+        XCTAssertEqual(harness.store.notebooks[notebook]?.version, 2)
+        XCTAssertEqual(harness.store.files.count, 1)
+        XCTAssertEqual(try directory.readMeta(id: notebook).unsent, false)
+    }
+
+    func testDeletedElsewhereDoesNotSpawnAnotherNotebook() throws {
+        let harness = try Harness()
+        harness.store.notebooks[notebook] = nil
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("kept".utf8), generation: 1)
+        harness.controller.leave()
+        XCTAssertEqual(harness.store.notebooks.count, 1)
+        let created = try XCTUnwrap(harness.store.notebooks.values.first)
+        XCTAssertEqual(created.version, 1)
+        XCTAssertNotEqual(created.id, notebook)
+        harness.controller.noteEdit(generation: 2)
+        harness.controller.noteLanded(bytes: Data("kept-2".utf8), generation: 2)
+        harness.controller.leave()
+        XCTAssertEqual(harness.store.notebooks.count, 1)
+        XCTAssertEqual(harness.store.notebooks[created.id]?.version, 2)
+        XCTAssertEqual(harness.store.files[harness.store.notebooks[created.id]!.xoppPath], Data("kept-2".utf8))
+    }
+
+    func testSaveWritesPageCountAndPdfOnce() throws {
+        let harness = try Harness(linked: false)
+        harness.controller.pageCount = 6
+        harness.controller.pdf = Data("%PDF".utf8)
+        harness.controller.pdfName = "paper.pdf"
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("x".utf8), generation: 1)
+        harness.controller.saveToCloud()
+        let row = try XCTUnwrap(harness.store.notebooks[notebook])
+        XCTAssertEqual(row.pageCount, 6)
+        let pdfPath = try pdfObjectPath(ownerId: owner, notebookId: notebook)
+        XCTAssertEqual(row.pdfPath, pdfPath)
+        XCTAssertEqual(harness.store.files[pdfPath], Data("%PDF".utf8))
+        harness.controller.noteEdit(generation: 2)
+        harness.controller.noteLanded(bytes: Data("y".utf8), generation: 2)
+        harness.controller.leave()
+        XCTAssertEqual(harness.store.files[pdfPath], Data("%PDF".utf8))
+        XCTAssertEqual(harness.store.notebooks[notebook]?.pageCount, 6)
+        XCTAssertNil(harness.controller.pdf)
+    }
+
+    func testUploadObjectNameCarriesASuffix() throws {
+        let harness = try Harness()
+        harness.controller.objectSuffix = { "abcd1234" }
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("suffixed".utf8), generation: 1)
+        harness.controller.leave()
+        let path = try XCTUnwrap(harness.store.notebooks[notebook]?.xoppPath)
+        XCTAssertTrue(path.hasSuffix("/v2-abcd1234.xopp"), path)
+        XCTAssertEqual(harness.store.files[path], Data("suffixed".utf8))
+    }
+
+    func testAFailedSaveRetriesOnce() throws {
+        let harness = try Harness()
+        harness.store.failUploads = 1
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("retry".utf8), generation: 1)
+        harness.controller.leave()
+        XCTAssertEqual(harness.store.notebooks[notebook]?.version, 1)
+        XCTAssertTrue(harness.controller.noticeIsError)
+        harness.clock.advance(backoffDelay(attempt: 0))
+        XCTAssertEqual(harness.store.notebooks[notebook]?.version, 2)
+        XCTAssertFalse(harness.controller.noticeIsError)
+    }
+
+    func testLocalOnlyCoverIsNotUploaded() {
+        XCTAssertFalse(coverMayUpload(linked: false))
+        XCTAssertTrue(coverMayUpload(linked: true))
+        XCTAssertFalse(isEvictableCacheNotebook(cloudId: nil, unsent: false))
+        XCTAssertFalse(isEvictableCacheNotebook(cloudId: notebook, unsent: true))
+        XCTAssertTrue(isEvictableCacheNotebook(cloudId: notebook, unsent: false))
+        XCTAssertTrue(isEvictableCacheNotebook(cloudId: notebook, unsent: nil))
+    }
+
+    func testConflictCopyClearsTheUnsavedFlag() throws {
+        let harness = try Harness(serverVersion: 5)
+        harness.controller.attachCloud(id: notebook, version: 4, title: "Title", pdfPath: nil)
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("mine".utf8), generation: 1)
+        harness.controller.leave()
+        XCTAssertFalse(harness.controller.unsaved)
+        XCTAssertNotNil(harness.controller.savedAtMs)
+        XCTAssertFalse(harness.controller.noticeIsError)
+    }
+
     func testPendingRecordRoundTripAndTitleNode() throws {
         let item = QueuedSave(
             localKey: notebook,
@@ -242,6 +400,23 @@ final class SyncControllerTests: XCTestCase {
                 controller.attachLocal(id: notebook, title: "Title")
             }
             self.clock = clock
+        }
+
+        func makeController() -> CloudSyncController {
+            let clock = clock
+            let owner = "11111111-1111-4111-8111-111111111111"
+            return CloudSyncController(
+                store: store,
+                ownerId: owner,
+                now: { [clock] in clock.now },
+                isoNow: { "2026-11-20T01:00:00.000Z" },
+                newId: {
+                    clock.issued += 1
+                    return String(format: "bbbbbbbb-bbbb-4bbb-8bbb-%012d", clock.issued)
+                },
+                setTimer: { [clock] fn, ms in clock.add(fn, ms) },
+                clearTimer: { [clock] token in clock.remove(token) }
+            )
         }
     }
 }

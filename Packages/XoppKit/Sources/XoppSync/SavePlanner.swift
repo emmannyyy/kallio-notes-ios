@@ -136,43 +136,50 @@ public func queuedToRequest(_ item: QueuedSave, ownerId: String) -> SaveRequest 
     )
 }
 
-public func saveCloudNotebook(store: CloudStore, request: SaveRequest, newId: () -> String) throws -> SaveOutcome {
+public func saveCloudNotebook(
+    store: CloudStore,
+    request: SaveRequest,
+    newId: () -> String,
+    objectSuffix: String? = nil
+) throws -> SaveOutcome {
     if request.xopp.count > maxUploadBytes || (request.pdf?.count ?? 0) > maxUploadBytes {
         throw CloudFailure(message: "That file is over the 100 MB cloud limit.")
     }
     let id = request.notebookId
     if id == nil || request.baseVersion < 1 {
-        let notebook = try insertNew(store: store, request: request, id: id ?? newId(), title: request.title)
+        let notebook = try insertNew(store: store, request: request, id: id ?? newId(), title: request.title, objectSuffix: objectSuffix)
         return SaveOutcome(status: .saved, notebook: notebook)
     }
     guard let id else {
-        let notebook = try insertNew(store: store, request: request, id: newId(), title: request.title)
+        let notebook = try insertNew(store: store, request: request, id: newId(), title: request.title, objectSuffix: objectSuffix)
         return SaveOutcome(status: .saved, notebook: notebook)
     }
 
     let existing = try store.getNotebook(id: id)
     if let existing, existing.ownerId != request.ownerId {
         let title = conflictCopyTitle(request.title)
-        let notebook = try insertNew(store: store, request: request, id: newId(), title: title)
+        let notebook = try insertNew(store: store, request: request, id: newId(), title: title, objectSuffix: objectSuffix)
         return SaveOutcome(status: .conflictCopy, notebook: notebook, previousId: id, message: conflictMessage(title))
     }
 
     let plan = planCloudSave(baseVersion: request.baseVersion, serverVersion: existing?.version)
     if plan == .insert || plan == .copy || existing == nil {
         let title = plan == .copy ? conflictCopyTitle(request.title) : request.title
-        let notebook = try insertNew(store: store, request: request, id: newId(), title: title)
+        let notebook = try insertNew(store: store, request: request, id: newId(), title: title, objectSuffix: objectSuffix)
         if plan == .copy {
             return SaveOutcome(status: .conflictCopy, notebook: notebook, previousId: id, message: conflictMessage(title))
         }
-        return SaveOutcome(status: .saved, notebook: notebook)
+        // The row we last synced is gone. Hand back its id so the next save updates this
+        // notebook instead of inserting another one on every autosave.
+        return SaveOutcome(status: .saved, notebook: notebook, previousId: id)
     }
 
     guard case .update(let nextVersion) = plan, let existing else {
-        let notebook = try insertNew(store: store, request: request, id: newId(), title: request.title)
+        let notebook = try insertNew(store: store, request: request, id: newId(), title: request.title, objectSuffix: objectSuffix)
         return SaveOutcome(status: .saved, notebook: notebook)
     }
     let when = request.now ?? isoNow()
-    let xoppPath = try xoppObjectPath(ownerId: request.ownerId, notebookId: existing.id, version: nextVersion)
+    let xoppPath = try xoppObjectPath(ownerId: request.ownerId, notebookId: existing.id, version: nextVersion, suffix: objectSuffix)
     try store.upload(path: xoppPath, body: request.xopp, contentType: xoppContentType)
     var pdfPath = existing.pdfPath
     if pdfPath == nil, let pdf = request.pdf, !pdf.isEmpty {
@@ -193,16 +200,22 @@ public func saveCloudNotebook(store: CloudStore, request: SaveRequest, newId: ()
     )
     if updated == nil {
         let title = conflictCopyTitle(request.title)
-        let notebook = try insertNew(store: store, request: request, id: newId(), title: title)
+        let notebook = try insertNew(store: store, request: request, id: newId(), title: title, objectSuffix: objectSuffix)
         return SaveOutcome(status: .conflictCopy, notebook: notebook, previousId: id, message: conflictMessage(title))
     }
     return SaveOutcome(status: .saved, notebook: updated!)
 }
 
-private func insertNew(store: CloudStore, request: SaveRequest, id: String, title: String) throws -> NotebookMeta {
+private func insertNew(
+    store: CloudStore,
+    request: SaveRequest,
+    id: String,
+    title: String,
+    objectSuffix: String? = nil
+) throws -> NotebookMeta {
     let when = request.now ?? isoNow()
     let version = 1
-    let xoppPath = try xoppObjectPath(ownerId: request.ownerId, notebookId: id, version: version)
+    let xoppPath = try xoppObjectPath(ownerId: request.ownerId, notebookId: id, version: version, suffix: objectSuffix)
     try store.upload(path: xoppPath, body: request.xopp, contentType: xoppContentType)
     var pdfPath: String?
     if let pdf = request.pdf, !pdf.isEmpty {

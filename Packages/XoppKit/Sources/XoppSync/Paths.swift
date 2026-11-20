@@ -11,11 +11,23 @@ func assertObjectId(_ id: String) throws {
     }
 }
 
-public func xoppObjectPath(ownerId: String, notebookId: String, version: Int) throws -> String {
+public func xoppObjectPath(ownerId: String, notebookId: String, version: Int, suffix: String? = nil) throws -> String {
     try assertObjectId(ownerId)
     try assertObjectId(notebookId)
     guard version >= 1 else { throw CloudFailure(message: "Version must be a positive integer.") }
+    if let suffix {
+        let token = suffix.lowercased()
+        guard token.count == 8, token.allSatisfy(\.isHexDigit) else {
+            throw CloudFailure(message: "Object suffix must be 8 hex characters.")
+        }
+        return "\(ownerId)/\(notebookId)/v\(version)-\(token).xopp"
+    }
     return "\(ownerId)/\(notebookId)/\(version).xopp"
+}
+
+/// Eight hex characters so two devices that both read the same version do not share one object name.
+public func randomObjectSuffix() -> String {
+    String(format: "%08x", UInt32.random(in: 0...UInt32.max))
 }
 
 public func pdfObjectPath(ownerId: String, notebookId: String) throws -> String {

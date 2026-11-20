@@ -32,7 +32,8 @@ enum NotebookDownloader {
             starred: meta.starred,
             trashedAt: meta.trashedAt,
             lastOpenedAt: meta.openedAt,
-            byteSize: data.count
+            byteSize: data.count,
+            cloudPdfPath: meta.pdfPath
         )
         if directory.fileURL(id: meta.id, name: LocalNotebookName.document) != nil,
            FileManager.default.fileExists(atPath: directory.fileURL(id: meta.id, name: LocalNotebookName.document)?.path ?? "") {
@@ -55,7 +56,8 @@ enum NotebookDownloader {
 
     static func enforceCap(directory: LocalDirectory, protecting: String?) {
         let metas = (try? directory.list()) ?? []
-        let entries = metas.map { meta -> DownloadCacheEntry in
+        let entries = metas.compactMap { meta -> DownloadCacheEntry? in
+            guard isEvictableCacheNotebook(cloudId: meta.cloudId, unsent: meta.unsent) else { return nil }
             let bytes = meta.byteSize ?? ((try? directory.readDocument(id: meta.id).count) ?? 0)
             let opened = LocalLayout.parseTimestamp(meta.lastOpenedAt ?? meta.updatedAt)?.timeIntervalSince1970 ?? 0
             return DownloadCacheEntry(id: meta.id, bytes: bytes, openedAt: opened)

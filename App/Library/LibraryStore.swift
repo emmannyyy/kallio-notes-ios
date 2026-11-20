@@ -19,6 +19,7 @@ final class LibraryStore {
     var selecting = false
     var selection: Set<String> = []
     private let viewKey = "xournal-library-view"
+    private var reloadGeneration = 0
 
     private init() {
         let stored = UserDefaults.standard.string(forKey: viewKey)
@@ -70,6 +71,16 @@ final class LibraryStore {
         query = ""
     }
 
+    func resetForAccount() {
+        section = .browse
+        folderId = nil
+        query = ""
+        selecting = false
+        selection.removeAll()
+        notebooks = []
+        folders = []
+    }
+
     @discardableResult
     func createFolder(name: String, parentId: String? = nil) -> FolderMeta? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -85,86 +96,278 @@ final class LibraryStore {
             updatedAt: now
         )
         folders.append(folder)
+        if let memory = Self.cloudDirectory() as? InMemoryStore {
+            memory.folders[folder.id] = folder
+        } else if let store = Self.cloudDirectory() {
+            let parent = folder.parentId
+            let color = folder.color
+            let now = folder.createdAt
+            SyncEngine.shared.queue.async {
+                _ = try? store.createFolder(name: trimmed, parentId: parent, color: color, now: now)
+            }
+        }
         Self.writeFolders(folders)
         return folder
     }
 
+    func renameFolder(_ id: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[index].name = trimmed
+        folders[index].updatedAt = LocalLayout.timestamp()
+        let now = folders[index].updatedAt
+        persistFolder(id, FolderPatch(name: .set(trimmed), updatedAt: .set(now)))
+    }
+
+    func recolorFolder(_ id: String, color: String) {
+        guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders[index].color = color
+        folders[index].updatedAt = LocalLayout.timestamp()
+        persistFolder(id, FolderPatch(color: .set(color), updatedAt: .set(folders[index].updatedAt)))
+    }
+
+    func deleteFolder(_ id: String) {
+        let plan = planFolderDelete(folders, notebooks, folderId: id)
+        if !plan.notebookIds.isEmpty { moveNotebooks(plan.notebookIds, to: plan.parentId) }
+        for child in plan.folderIds {
+            guard let index = folders.firstIndex(where: { $0.id == child }) else { continue }
+            folders[index].parentId = plan.parentId
+            persistFolder(child, FolderPatch(parentId: .set(plan.parentId), updatedAt: .set(LocalLayout.timestamp())))
+        }
+        folders.removeAll { $0.id == id }
+        if let memory = Self.cloudDirectory() as? InMemoryStore {
+            memory.folders[id] = nil
+        } else if let store = Self.cloudDirectory() {
+            SyncEngine.shared.queue.async { try? store.deleteFolder(id: id) }
+        }
+        Self.writeFolders(folders)
+    }
+
     func moveNotebooks(_ ids: [String], to folderId: String?) {
+        let now = LocalLayout.timestamp()
         for id in ids {
-            update(id) { meta in
+            patchRow(id) { $0.folderId = folderId; $0.updatedAt = now }
+            persistNotebook(id, NotebookLibraryPatch(folderId: .set(folderId), updatedAt: .set(now))) { meta in
                 meta.folderId = folderId
-                meta.updatedAt = LocalLayout.timestamp()
+                meta.updatedAt = now
             }
         }
-        reload()
     }
 
     func setStarred(_ ids: [String], _ starred: Bool) {
         for id in ids {
-            update(id) { $0.starred = starred }
+            patchRow(id) { $0.starred = starred }
+            persistNotebook(id, NotebookLibraryPatch(starred: .set(starred))) { $0.starred = starred }
         }
-        reload()
     }
 
     func trash(_ ids: [String]) {
         let now = LocalLayout.timestamp()
         for id in ids {
-            update(id) { $0.trashedAt = now }
+            patchRow(id) { $0.trashedAt = now }
+            persistNotebook(id, NotebookLibraryPatch(trashedAt: .set(now))) { $0.trashedAt = now }
         }
         selection.subtract(ids)
-        reload()
     }
 
     func restore(_ ids: [String]) {
         for id in ids {
-            update(id) { $0.trashedAt = nil }
+            patchRow(id) { $0.trashedAt = nil }
+            persistNotebook(id, NotebookLibraryPatch(trashedAt: .set(nil))) { $0.trashedAt = nil }
         }
-        reload()
     }
 
     func rename(_ id: String, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let directory = LocalStore.directory
-        if let data = try? directory.readDocument(id: id),
-           let document = try? read(data: data) {
-            replaceDocumentTitle(document, title: trimmed)
-            if let xml = try? encodeXopp(document.saver.xml(document)) {
-                try? directory.writeDocument(id: id, data: xml)
+        let now = LocalLayout.timestamp()
+        let directory = LocalStore.directory.pinned()
+        directory.writer.async {
+            if let data = try? directory.readDocument(id: id),
+               let document = try? read(data: data) {
+                replaceDocumentTitle(document, title: trimmed)
+                if let xml = try? encodeXopp(document.saver.xml(document)) {
+                    try? directory.writeDocument(id: id, data: xml)
+                }
+            }
+            try? directory.patchMeta(id: id) { meta in
+                meta.title = trimmed
+                meta.updatedAt = now
             }
         }
-        update(id) {
-            $0.title = trimmed
-            $0.updatedAt = LocalLayout.timestamp()
+        patchRow(id) { $0.title = trimmed; $0.updatedAt = now }
+        persistNotebook(id, NotebookLibraryPatch(title: .set(trimmed), updatedAt: .set(now)), local: nil)
+    }
+
+    func duplicate(_ id: String) {
+        guard let note = notebooks.first(where: { $0.id == id }) else { return }
+        let title = duplicateTitle(note.title, taken: Set(notebooks.map(\.title)))
+        let newId = LocalLayout.newNotebookId()
+        let directory = LocalStore.directory.pinned()
+        let cloud = Self.cloudDirectory()
+        let sourcePath = note.xoppPath
+        directory.writer.async {
+            let bytes: Data
+            if let data = try? directory.readDocument(id: id), !data.isEmpty {
+                bytes = data
+            } else if let cloud, !sourcePath.isEmpty, let data = try? cloud.download(path: sourcePath) {
+                bytes = data
+            } else {
+                return
+            }
+            let now = LocalLayout.timestamp()
+            let meta = LocalNotebookMeta(
+                id: newId, title: title, pageCount: note.pageCount,
+                createdAt: now, updatedAt: now, hasBackground: false, missingPdf: nil
+            )
+            try? directory.makeNotebook(meta, xopp: bytes)
+            let row = notebookMeta(fromLocal: meta, linked: false)
+            Task { @MainActor in
+                LibraryStore.shared.notebooks.append(row)
+            }
         }
-        reload()
     }
 
     func deleteForever(_ ids: [String]) {
-        for id in ids {
-            LocalStore.directory.removeNotebook(id)
+        let doomed = notebooks.filter { ids.contains($0.id) }
+        notebooks.removeAll { ids.contains($0.id) }
+        selection.subtract(ids)
+        let directory = LocalStore.directory.pinned()
+        let store = Self.cloudDirectory()
+        for note in doomed {
+            directory.removeNotebook(note.id)
         }
-        reload()
-    }
-
-    func reload() {
-        notebooks = Self.readNotebooks()
-        folders = Self.readFolders()
-        if PreviewLibrary.isOn {
-            for note in notebooks where note.version >= 1 {
-                CloudSession.shared.previewStore.notebooks[note.id] = note
+        guard let store else { return }
+        SyncEngine.shared.queue.async {
+            for note in doomed where note.version >= 1 {
+                try? store.remove(meta: note)
             }
         }
     }
 
-    private func update(_ id: String, _ body: (inout LocalNotebookMeta) -> Void) {
-        guard var meta = try? LocalStore.directory.readMeta(id: id) else { return }
-        body(&meta)
-        try? LocalStore.directory.writeMeta(meta)
+    func reload() {
+        let local = LocalStore.list()
+        let space = LocalStore.directory.spaceId
+        guard let store = Self.cloudDirectory(), space != LibrarySpace.local || PreviewLibrary.isOn else {
+            notebooks = local.map { notebookMeta(fromLocal: $0, linked: false) }
+            folders = Self.readFolders()
+            return
+        }
+        if let memory = store as? InMemoryStore {
+            applyCloud(
+                rows: (try? memory.list()) ?? [],
+                folderRows: Array(memory.folders.values),
+                local: local,
+                space: space
+            )
+            return
+        }
+        reloadGeneration += 1
+        let generation = reloadGeneration
+        SyncEngine.shared.queue.async {
+            let rows = (try? store.list()) ?? []
+            let folderRows = (try? store.listFolders()) ?? []
+            let expired = expiredTrashIds(
+                rows.map { ($0.id, $0.trashedAt) },
+                nowMs: Date().timeIntervalSince1970 * 1000
+            )
+            var visible = rows
+            if !expired.isEmpty {
+                for id in expired {
+                    if let meta = rows.first(where: { $0.id == id }) {
+                        try? store.remove(meta: meta)
+                    }
+                }
+                visible = (try? store.list()) ?? rows.filter { !expired.contains($0.id) }
+            }
+            let signed = (try? store.createSignedUrls(
+                paths: visible.compactMap(\.thumbPath),
+                expiresIn: 3600
+            )) ?? []
+            Task { @MainActor in
+                guard generation == self.reloadGeneration else { return }
+                self.applyCloud(rows: visible, folderRows: folderRows, local: local, space: space)
+                self.cacheSignedCovers(signed, rows: visible)
+            }
+        }
     }
 
-    private static func readNotebooks() -> [NotebookMeta] {
-        LocalStore.list().map(cloudMeta)
+    private func applyCloud(rows: [NotebookMeta], folderRows: [FolderMeta], local: [LocalNotebookMeta], space: String) {
+        let owner = PreviewLibrary.isOn && space == LibrarySpace.local ? PreviewLibrary.ownerId : nil
+        let cloud = libraryRowsForSpace(rows, spaceId: space, previewOwnerId: owner)
+        notebooks = mergeLibraryRows(cloud: cloud, local: local)
+        if folderRows.isEmpty && !PreviewLibrary.isOn && space == LibrarySpace.local {
+            folders = Self.readFolders()
+        } else if PreviewLibrary.isOn && space == LibrarySpace.local {
+            folders = folderRows
+        } else if space == LibrarySpace.local {
+            folders = Self.readFolders()
+        } else {
+            folders = folderRows.filter { $0.ownerId == space }
+        }
+        if folders.isEmpty, space == LibrarySpace.local, !PreviewLibrary.isOn {
+            folders = Self.readFolders()
+        }
+    }
+
+    private func cacheSignedCovers(_ signed: [(path: String, signedUrl: String?)], rows: [NotebookMeta]) {
+        let byPath = Dictionary(uniqueKeysWithValues: signed.compactMap { item -> (String, String)? in
+            guard let url = item.signedUrl else { return nil }
+            return (item.path, url)
+        })
+        for note in rows {
+            guard let path = note.thumbPath, let urlString = byPath[path], let url = URL(string: urlString),
+                  url.scheme == "https" || url.scheme == "http" else { continue }
+            let id = note.id
+            let stamp = note.updatedAt
+            Task.detached {
+                guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+                CoverMemory.storeDownloaded(data, id: id, updatedAt: stamp)
+            }
+        }
+    }
+
+    private func patchRow(_ id: String, _ body: (inout NotebookMeta) -> Void) {
+        guard let index = notebooks.firstIndex(where: { $0.id == id }) else { return }
+        body(&notebooks[index])
+    }
+
+    private func persistNotebook(
+        _ id: String,
+        _ patch: NotebookLibraryPatch,
+        local: ((inout LocalNotebookMeta) -> Void)?
+    ) {
+        let directory = LocalStore.directory.pinned()
+        let online = CloudSession.shared.online
+        let version = notebooks.first { $0.id == id }?.version ?? 0
+        if let local {
+            directory.writer.async {
+                guard (try? directory.readMeta(id: id)) != nil else { return }
+                try? directory.patchMeta(id: id) { meta in
+                    local(&meta)
+                    if !online && (meta.baseVersion ?? 0) >= 1 { meta.unsent = true }
+                }
+            }
+        }
+        guard version >= 1, online, let store = Self.cloudDirectory() else { return }
+        SyncEngine.shared.queue.async {
+            _ = try? store.patchMeta(id: id, patch: patch)
+        }
+    }
+
+    private func persistFolder(_ id: String, _ patch: FolderPatch) {
+        if let memory = Self.cloudDirectory() as? InMemoryStore {
+            _ = try? memory.updateFolder(id: id, patch: patch)
+        } else if let store = Self.cloudDirectory() {
+            SyncEngine.shared.queue.async { _ = try? store.updateFolder(id: id, patch: patch) }
+        }
+        Self.writeFolders(folders)
+    }
+
+    static func cloudDirectory() -> NotebookDirectory? {
+        if PreviewLibrary.isOn { return CloudSession.shared.previewStore }
+        if LocalStore.directory.spaceId != LibrarySpace.local { return AccessStore.shared.directory }
+        return nil
     }
 
     private static func readFolders() -> [FolderMeta] {
@@ -189,45 +392,6 @@ final class LibraryStore {
             .appendingPathComponent("folders.json")
     }
 
-    private static func cloudMeta(_ local: LocalNotebookMeta) -> NotebookMeta {
-        NotebookMeta(
-            id: local.id,
-            ownerId: local.owner ?? "",
-            title: local.title,
-            xoppPath: "",
-            pdfPath: local.hasBackground ? LocalNotebookName.background : nil,
-            pageCount: local.pageCount,
-            updatedAt: local.updatedAt,
-            createdAt: local.createdAt,
-            version: local.baseVersion ?? 0,
-            folderId: local.folderId,
-            starred: local.starred ?? false,
-            thumbPath: nil,
-            openedAt: local.lastOpenedAt,
-            trashedAt: local.trashedAt
-        )
-    }
-
-    private static func localMeta(_ note: NotebookMeta) -> LocalNotebookMeta {
-        LocalNotebookMeta(
-            id: note.id,
-            title: note.title,
-            pageCount: note.pageCount,
-            createdAt: note.createdAt,
-            updatedAt: note.updatedAt,
-            hasBackground: false,
-            missingPdf: nil,
-            owner: note.ownerId,
-            cloudId: note.version > 0 ? note.id : nil,
-            baseVersion: note.version > 0 ? note.version : nil,
-            unsent: false,
-            folderId: note.folderId,
-            starred: note.starred,
-            trashedAt: note.trashedAt,
-            lastOpenedAt: note.openedAt,
-            byteSize: nil
-        )
-    }
 }
 
 private struct StoredFolder: Codable {
@@ -276,7 +440,17 @@ func installPreviewLibrary() {
     if let data = try? JSONEncoder().encode(seed.folders.map(StoredFolder.init)) {
         try? data.write(to: folderURL, options: [.atomic])
     }
+    let memory = CloudSession.shared.previewStore
+    for folder in seed.folders {
+        memory.folders[folder.id] = folder
+    }
     for note in seed.notebooks {
+        var stored = note
+        let path = "\(PreviewLibrary.ownerId)/\(note.id)/1.xopp"
+        stored.xoppPath = path
+        memory.notebooks[note.id] = stored
+        if !bytes.isEmpty { memory.files[path] = bytes }
+        if note.id == PreviewLibrarySeed.remote { continue }
         let meta = LocalNotebookMeta(
             id: note.id,
             title: note.title,
@@ -313,6 +487,8 @@ enum PreviewLibrarySeed {
     static let graph = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6"
     static let draft = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb7"
     static let practical = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb8"
+    /// In the preview directory only. Opening it downloads onto this iPad.
+    static let remote = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9"
 }
 
 extension PreviewLibrary {
@@ -345,6 +521,7 @@ extension PreviewLibrary {
             note(PreviewLibrarySeed.practical, "Practical planning", pages: 3, folder: PreviewLibrarySeed.physics, updated: at(-6, 12, 0), created: at(-12, 9, 0)),
             note(PreviewLibrarySeed.organic, "Organic mechanisms", pages: 9, folder: PreviewLibrarySeed.chemistry, updated: at(-4, 15, 0), created: at(-18, 9, 0)),
             note(PreviewLibrarySeed.draft, "Old draft", pages: 1, folder: nil, updated: at(-2, 8, 0), created: at(-2, 8, 0), trashed: at(-1, 8, 0)),
+            note(PreviewLibrarySeed.remote, "Remote lecture", pages: 1, folder: nil, updated: at(0, 8, 0), created: at(-1, 8, 0)),
         ]
         return (folders, notebooks)
     }

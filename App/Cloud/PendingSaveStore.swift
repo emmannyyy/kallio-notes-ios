@@ -1,12 +1,13 @@
 import Foundation
 import XoppSync
 
-/// One queued cloud save beside the notebook (`pending.json`). Deleting the folder deletes the queue entry.
+/// Notebooks whose latest local save has not reached the cloud.
+/// The flag lives on `meta.json` (`unsent`). The file itself is the bytes, so a kill
+/// does not need a second copy in `pending.json`.
 enum PendingSaveStore {
-    static func write(_ queue: [QueuedSave], directory: LocalDirectory) {
-        for item in queue {
-            let id = item.notebookId ?? item.localKey
-            try? directory.writePending(id: id, record: pendingRecord(from: item))
+    static func loadUnsent(directory: LocalDirectory) -> [LocalNotebookMeta] {
+        ((try? directory.list()) ?? []).filter { meta in
+            meta.unsent == true && meta.cloudId != nil && (meta.baseVersion ?? 0) >= 1
         }
     }
 
@@ -14,10 +15,5 @@ enum PendingSaveStore {
         for id in ids {
             directory.clearPending(id: id)
         }
-    }
-
-    static func load(id: String, directory: LocalDirectory) -> QueuedSave? {
-        guard let record = try? directory.readPending(id: id) else { return nil }
-        return queuedSave(from: record)
     }
 }

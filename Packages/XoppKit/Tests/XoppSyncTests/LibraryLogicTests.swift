@@ -106,6 +106,28 @@ final class LibraryLogicTests: XCTestCase {
         XCTAssertEqual(formatLibraryDate(iso(local(2026, 11, 12, 9, 0)), now: now), "12 Nov")
         XCTAssertEqual(formatLibraryDate("not-a-date", now: now), "")
     }
+
+    func testMergeKeepsCloudRowsAndLocalOnlyNotebooks() {
+        let cloud = [note(id: "cloud", title: "Cloud")]
+        let localOnly = LocalNotebookMeta(
+            id: "local", title: "On this iPad", pageCount: 2,
+            createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-02T00:00:00.000Z",
+            hasBackground: false, missingPdf: nil
+        )
+        let same = LocalNotebookMeta(
+            id: "cloud", title: "stale local title", pageCount: 1,
+            createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-01T00:00:00.000Z",
+            hasBackground: false, missingPdf: nil,
+            cloudId: "cloud", baseVersion: 3
+        )
+        let merged = mergeLibraryRows(cloud: cloud, local: [localOnly, same])
+        XCTAssertEqual(Set(merged.map(\.id)), ["cloud", "local"])
+        XCTAssertEqual(merged.first { $0.id == "cloud" }?.title, "Cloud")
+        XCTAssertEqual(merged.first { $0.id == "local" }?.version, 0)
+        let preview = libraryRowsForSpace(cloud + [note(id: "other", title: "Other")], spaceId: "local", previewOwnerId: "owner")
+        XCTAssertEqual(preview.map(\.id).sorted(), ["cloud", "other"])
+        XCTAssertEqual(libraryRowsForSpace(cloud, spaceId: "someone", previewOwnerId: "owner").count, 0)
+    }
 }
 
 private func folder(id: String, name: String, parentId: String? = nil, color: String? = nil) -> FolderMeta {

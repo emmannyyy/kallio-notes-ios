@@ -20,7 +20,8 @@ struct RootView: View {
         }
         .onOpenURL { url in
             if let id = notebookDeepLink(url) {
-                model.open(id)
+                model.noteDeepLink(id)
+                model.openPendingLink()
                 return
             }
             if url.scheme == "xournal" { return }
@@ -30,17 +31,24 @@ struct RootView: View {
             model.receiveDrop(providers)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .inactive || phase == .background {
+            if phase == .inactive {
+                model.saveLocalForInactive()
+            } else if phase == .background {
                 model.saveForBackground()
             } else if phase == .active {
                 access.noteSceneActive()
             }
         }
         .onAppear {
+            model.linkSettled = accessSurface(access.state) != .checking
             model.applyAccount(access.libraryOwnerId)
         }
         .onChange(of: access.libraryOwnerId) { _, owner in
             model.applyAccount(owner)
+        }
+        .onChange(of: access.state) { _, state in
+            model.linkSettled = accessSurface(state) != .checking
+            model.openPendingLink()
         }
         .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-xwDark") ? .dark : nil)
     }
@@ -94,7 +102,7 @@ struct RootView: View {
                 }
             }
         }
-        .alert("Saved on another device", isPresented: cloudNoticeIsPresented) {
+        .alert(cloud.noticeIsError ? "Couldn’t save to the cloud" : "Saved on another device", isPresented: cloudNoticeIsPresented) {
             Button("OK", role: .cancel) { cloud.dismissNotice() }
         } message: {
             Text(cloud.notice ?? "")
@@ -139,7 +147,10 @@ struct RootView: View {
     }
 
     private func signOut() {
-        Task { await access.signOut() }
+        Task {
+            await model.flushBeforeSignOut()
+            await access.signOut()
+        }
     }
 
     private var cloudNoticeIsPresented: Binding<Bool> {

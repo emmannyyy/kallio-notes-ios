@@ -13,6 +13,10 @@ struct LibraryScreen: View {
     @State private var folderName = ""
     @State private var moving: [String] = []
     @State private var coverRefresh = 0
+    @State private var renamingNotebook: NotebookMeta?
+    @State private var notebookTitle = ""
+    @State private var renamingFolder: FolderMeta?
+    @State private var pendingDelete: (ids: [String], title: String)?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -42,6 +46,7 @@ struct LibraryScreen: View {
         }
         .onAppear { store.reload() }
         .onChange(of: model.notebooks.count) { _, _ in store.reload() }
+        .onChange(of: model.libraryEpoch) { _, _ in store.reload() }
         .onReceive(NotificationCenter.default.publisher(for: .xournalCoverUpdated)) { _ in
             coverRefresh += 1
         }
@@ -54,6 +59,44 @@ struct LibraryScreen: View {
                 moving = []
             }, onCancel: { moving = [] })
         }
+        .sheet(item: $renamingNotebook) { note in
+            renameSheet(title: "Rename notebook", name: $notebookTitle) {
+                store.rename(note.id, title: notebookTitle)
+            }
+        }
+        .sheet(item: $renamingFolder) { folder in
+            renameSheet(title: "Rename folder", name: $folderName) {
+                store.renameFolder(folder.id, name: folderName)
+            }
+        }
+        .confirmationDialog(
+            "Delete “\(pendingDelete?.title ?? "this notebook")” forever?",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete forever", role: .destructive) {
+                if let ids = pendingDelete?.ids { store.deleteForever(ids) }
+                pendingDelete = nil
+            }
+            .accessibilityIdentifier("confirm-delete-forever")
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        }
+    }
+
+    private func folderCard(_ folder: FolderMeta) -> some View {
+        FolderCard(
+            folder: folder,
+            count: folderItemCount(folderId: folder.id, folders: store.folders, notebooks: store.notebooks),
+            scheme: scheme,
+            onOpen: { store.openFolder(folder.id) },
+            onRename: {
+                folderName = folder.name
+                renamingFolder = folder
+            },
+            onDelete: { store.deleteFolder(folder.id) },
+            onRecolor: { store.recolorFolder(folder.id, color: $0) },
+            onDropNotebooks: { store.moveNotebooks($0, to: folder.id) }
+        )
     }
 
     private var createRow: some View {
@@ -95,6 +138,12 @@ struct LibraryScreen: View {
                 TextField("Search", text: Binding(get: { store.query }, set: { store.query = $0 }))
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Search")
+                Menu("Sort") {
+                    Button("Modified") { store.sort = .modified }
+                    Button("Name") { store.sort = .name }
+                    Button("Created") { store.sort = .created }
+                }
+                .accessibilityIdentifier("sort-menu")
                 Button(store.viewMode == .grid ? "List view" : "Grid view") {
                     store.setView(store.viewMode == .grid ? .list : .grid)
                 }
@@ -102,6 +151,20 @@ struct LibraryScreen: View {
                 Button(store.selecting ? "Done" : "Select") {
                     store.selecting.toggle()
                     store.selection.removeAll()
+                }
+                if store.selecting, !store.selection.isEmpty {
+                    Button("Star") { store.setStarred(Array(store.selection), true) }
+                        .accessibilityIdentifier("bulk-star")
+                    Button("Move") { moving = Array(store.selection) }
+                        .accessibilityIdentifier("bulk-move")
+                    Button("Trash") { store.trash(Array(store.selection)) }
+                        .accessibilityIdentifier("bulk-trash")
+                }
+                if ProcessInfo.processInfo.arguments.contains("-xwAccountSwitch") {
+                    Button("Switch account") {
+                        model.applyAccount("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+                    }
+                    .accessibilityIdentifier("switch-preview-account")
                 }
             }
         }
@@ -147,13 +210,7 @@ struct LibraryScreen: View {
         if store.viewMode == .grid {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 16)], spacing: 16) {
                 ForEach(folders, id: \.id) { folder in
-                    FolderCard(
-                        folder: folder,
-                        count: folderItemCount(folderId: folder.id, folders: store.folders, notebooks: store.notebooks),
-                        scheme: scheme
-                    ) {
-                        store.openFolder(folder.id)
-                    }
+                    folderCard(folder)
                 }
                 ForEach(notes, id: \.id) { note in
                     card(note)
@@ -163,13 +220,7 @@ struct LibraryScreen: View {
         } else {
             LazyVStack(spacing: 8) {
                 ForEach(folders, id: \.id) { folder in
-                    FolderCard(
-                        folder: folder,
-                        count: folderItemCount(folderId: folder.id, folders: store.folders, notebooks: store.notebooks),
-                        scheme: scheme
-                    ) {
-                        store.openFolder(folder.id)
-                    }
+                    folderCard(folder)
                 }
                 ForEach(notes, id: \.id) { note in
                     card(note)
@@ -187,6 +238,7 @@ struct LibraryScreen: View {
             refresh: coverRefresh,
             selected: store.selection.contains(note.id),
             onOpen: {
+                if note.trashedAt != nil { return }
                 if store.selecting {
                     if store.selection.contains(note.id) { store.selection.remove(note.id) }
                     else { store.selection.insert(note.id) }
@@ -198,10 +250,40 @@ struct LibraryScreen: View {
             onMove: { moving = [note.id] },
             onTrash: {
                 if note.trashedAt == nil { store.trash([note.id]) }
-                else { store.deleteForever([note.id]) }
+                else { pendingDelete = ([note.id], note.title) }
             },
-            onRestore: { store.restore([note.id]) }
+            onRestore: { store.restore([note.id]) },
+            onRename: {
+                notebookTitle = note.title
+                renamingNotebook = note
+            },
+            onDuplicate: { store.duplicate(note.id) }
         )
+    }
+
+    private func renameSheet(title: String, name: Binding<String>, save: @escaping () -> Void) -> some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: name)
+                    .accessibilityLabel("Name")
+            }
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        renamingNotebook = nil
+                        renamingFolder = nil
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        save()
+                        renamingNotebook = nil
+                        renamingFolder = nil
+                    }
+                }
+            }
+        }
     }
 
     private var newFolderSheet: some View {

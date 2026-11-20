@@ -6,8 +6,13 @@ struct FolderCard: View {
     var count: Int
     var scheme: ColorScheme
     var onOpen: () -> Void
+    var onRename: () -> Void = {}
+    var onDelete: () -> Void = {}
+    var onRecolor: (String) -> Void = { _ in }
+    var onDropNotebooks: ([String]) -> Void = { _ in }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
                 Image(systemName: "folder.fill")
@@ -28,6 +33,20 @@ struct FolderCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open \(folder.name)")
+        .dropDestination(for: String.self) { items, _ in
+            guard !items.isEmpty else { return false }
+            onDropNotebooks(items)
+            return true
+        }
+        Menu("Folder actions for \(folder.name)") {
+            Button("Rename", action: onRename)
+            Button("Blue") { onRecolor("#4c8dff") }
+            Button("Green") { onRecolor("#34c759") }
+            Button("Orange") { onRecolor("#ff9f0a") }
+            Button("Delete folder", role: .destructive, action: onDelete)
+        }
+        .accessibilityIdentifier("folder-actions-\(folder.name)")
+        }
     }
 
     private var color: Color {

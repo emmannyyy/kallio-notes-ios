@@ -161,7 +161,8 @@ public func runQueuedSaves(
     queue: [QueuedSave],
     ownerId: String,
     newId: () -> String,
-    onLine: Bool = true
+    onLine: Bool = true,
+    objectSuffix: (() -> String)? = nil
 ) -> DrainResult {
     if !onLine {
         return DrainResult(queue: queue, outcomes: [], offline: true, error: nil)
@@ -171,7 +172,12 @@ public func runQueuedSaves(
     while !current.isEmpty {
         let sent = current[0]
         do {
-            let outcome = try saveCloudNotebook(store: store, request: queuedToRequest(sent, ownerId: ownerId), newId: newId)
+            let outcome = try saveCloudNotebook(
+                store: store,
+                request: queuedToRequest(sent, ownerId: ownerId),
+                newId: newId,
+                objectSuffix: objectSuffix?()
+            )
             outcomes.append(outcome)
             current = settleQueue(current, sent: sent, outcome: outcome)
         } catch {

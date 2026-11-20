@@ -1,6 +1,6 @@
 import Foundation
 
-public struct NotebookMeta: Equatable, Sendable {
+public struct NotebookMeta: Equatable, Sendable, Identifiable {
     public var id: String
     public var ownerId: String
     public var title: String
@@ -49,7 +49,7 @@ public struct NotebookMeta: Equatable, Sendable {
     }
 }
 
-public struct FolderMeta: Equatable, Sendable {
+public struct FolderMeta: Equatable, Sendable, Identifiable {
     public var id: String
     public var ownerId: String
     public var parentId: String?

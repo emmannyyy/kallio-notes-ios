@@ -36,11 +36,16 @@ final class AppModel {
     var alertTitle = "Couldn’t open the notebook"
     var alertMessage: String?
     var alertKind: AlertKind = .message
+    /// Bumped after the account folder changes so the library reloads even when the counts match.
+    var libraryEpoch = 0
+    var pendingLink: String?
+    var linkSettled = false
     private var restoredPDF: PdfDocumentHandle?
     private var restoredBanner: String?
     private var openToken = 0
     private var pendingLeave: PendingLeave?
     private var accountSwitch = 0
+    private var accountBusy = false
     private let importer = ImportController()
 
     private init() {
@@ -66,22 +71,57 @@ final class AppModel {
         } else {
             route = .library
         }
+        let owner = LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId
+        let preview = PreviewLibrary.isOn
+        Task { @MainActor in
+            CloudSession.shared.prepare(ownerId: owner, preview: preview)
+            CloudSession.shared.drainUnsent()
+        }
     }
 
     /// Signed-in notebooks live under the user id. Nil keeps the local space.
     /// An open notebook is saved and closed first, so its queued write stays in the space it was opened from.
     func applyAccount(_ userId: String?) {
         let next = LocalLayout.isSafeId(userId ?? "") ? userId! : LibrarySpace.local
-        if next == LocalStore.directory.spaceId { return }
+        if next == LocalStore.directory.spaceId {
+            openPendingLink()
+            return
+        }
         accountSwitch += 1
+        openToken += 1
         let token = accountSwitch
+        accountBusy = true
         Task { @MainActor in
             if self.session != nil {
                 await self.leaveEditor()
             }
             guard token == self.accountSwitch else { return }
             LocalStore.useAccount(userId)
+            let owner = LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId
+            CloudSession.shared.prepare(ownerId: owner, preview: PreviewLibrary.isOn)
             self.notebooks = LocalStore.list()
+            self.libraryEpoch += 1
+            LibraryStore.shared.resetForAccount()
+            self.accountBusy = false
+            CloudSession.shared.drainUnsent()
+            self.openPendingLink()
+        }
+    }
+
+    func noteDeepLink(_ id: String) {
+        pendingLink = id
+    }
+
+    func openPendingLink() {
+        guard linkSettled, !accountBusy, let id = pendingLink else { return }
+        pendingLink = nil
+        open(id)
+    }
+
+    /// Saves and uploads the open notebook before the account changes.
+    func flushBeforeSignOut() async {
+        if session != nil {
+            await leaveEditor()
         }
     }
 
@@ -265,6 +305,11 @@ final class AppModel {
         }
     }
 
+    /// Control Centre and the app switcher. The file is saved; the cloud upload waits for background.
+    func saveLocalForInactive() {
+        session?.saveForBackground { }
+    }
+
     func saveForBackground() {
         guard let session else { return }
         let application = UIApplication.shared
@@ -353,16 +398,84 @@ final class AppModel {
 
     @MainActor
     private func openNotebook(_ id: String) async {
+        if session?.notebookId == id {
+            route = .editor(fromLibrary: true)
+            openingText = nil
+            return
+        }
         guard await requireSave(.open(id)) else { return }
-        route = .editor(fromLibrary: true)
-        openExisting(id, fromLibrary: true)
+        if fileIsOnDisk(id) {
+            openExisting(id, fromLibrary: true)
+            return
+        }
+        guard let cloud = libraryCloudStore() else {
+            fail(LocalStoreError.unreadable, title: "Couldn’t open the notebook")
+            return
+        }
+        let token = beginOpening("Downloading…")
+        let directory = LocalStore.directory.pinned()
+        let instant = cloud is InMemoryStore
+        Task { @MainActor in
+            if instant {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+            guard self.openToken == token else { return }
+            self.downloadCloudNotebook(id, token: token, cloud: cloud, directory: directory)
+        }
+    }
+
+    private func downloadCloudNotebook(
+        _ id: String,
+        token: Int,
+        cloud: NotebookDirectory,
+        directory: LocalDirectory
+    ) {
+        SyncEngine.shared.queue.async { [weak self] in
+            do {
+                guard let meta = try cloud.getNotebook(id: id) else {
+                    throw LocalStoreError.unreadable
+                }
+                _ = try NotebookDownloader.download(
+                    meta: meta,
+                    store: cloud,
+                    directory: directory,
+                    protecting: id
+                ) { sent, expected in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        if expected > 0 {
+                            self.openingText = "Downloading… \(sent) / \(expected)"
+                        } else {
+                            self.openingText = "Downloading…"
+                        }
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = "Opening…"
+                    self.openExisting(id, fromLibrary: true)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.route = .library
+                    self.fail(error, title: "Couldn’t open the notebook")
+                }
+            }
+        }
     }
 
     @MainActor
     private func leaveEditor() async {
         guard await requireSave(.close) else { return }
+        openingText = "Saving to the cloud…"
+        let closing = session
         await CloudSession.shared.leave()
-        session?.scheduleCover(force: true)
+        if let closing {
+            await closing.writeCover(force: true)
+            CloudSession.shared.uploadCover(notebookId: closing.notebookId, reason: "leave")
+        }
         session = nil
         restoredPDF = nil
         restoredBanner = nil
@@ -373,14 +486,14 @@ final class AppModel {
 
     private func openExisting(_ id: String, fromLibrary: Bool) {
         let token = beginOpening("Opening…")
-        let store = LocalStore.directory
+        let store = LocalStore.directory.pinned()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let data = try store.readDocument(id: id)
                 let document = try read(data: data)
                 _ = document.saver.xml(document)
                 let meta = try? store.readMeta(id: id)
-                let pdfFile = LocalStore.pdfURL(id: id)
+                let pdfFile: URL? = store.hasBackground(id: id) ? store.fileURL(id: id, name: LocalNotebookName.background) : nil
                 var handle: PdfDocumentHandle?
                 var banner: String?
                 if let pdfFile {
@@ -403,7 +516,8 @@ final class AppModel {
                         history: History(),
                         title: meta?.title ?? "Notebook",
                         missingPdf: missing,
-                        saved: true
+                        saved: true,
+                        store: store
                     )
                     Task { @MainActor in
                         await self.present(session, fromLibrary: fromLibrary, pdf: handle, banner: banner)
@@ -555,14 +669,30 @@ final class AppModel {
                 showSaveFailed(.close)
                 return
             }
-            old.scheduleCover(force: true)
+            openingText = "Saving to the cloud…"
+            await CloudSession.shared.leave()
+            await old.writeCover(force: true)
+            CloudSession.shared.uploadCover(notebookId: old.notebookId, reason: "leave")
         }
         restoredPDF = pdf
         restoredBanner = banner
         self.session = session
         CloudSession.shared.prepare(ownerId: LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId, preview: PreviewLibrary.isOn)
-        CloudSession.shared.attach(session)
+        CloudSession.shared.attach(session, pdfName: Self.pdfReference(session.document)?.name)
         LocalStore.rememberOpen(session.notebookId)
+        let openedId = session.notebookId
+        let stamp = LocalLayout.timestamp()
+        let directory = LocalStore.directory.pinned()
+        let cloud = libraryCloudStore()
+        directory.writer.async {
+            guard var meta = try? directory.readMeta(id: openedId) else { return }
+            meta.lastOpenedAt = stamp
+            try? directory.writeMeta(meta)
+            guard let cloudId = meta.cloudId, (meta.baseVersion ?? 0) >= 1, let cloud else { return }
+            SyncEngine.shared.queue.async {
+                _ = try? cloud.patchMeta(id: cloudId, patch: NotebookLibraryPatch(openedAt: .set(stamp)))
+            }
+        }
         if let meta = try? LocalStore.directory.readMeta(id: session.notebookId),
            meta.pageCount != session.document.pages.count || meta.missingPdf != session.missingPdf {
             session.refreshListing()
@@ -693,6 +823,17 @@ final class AppModel {
             let name = filename.map { PdfLookup.basename($0) } ?? "background.pdf"
             return PDFReference(filename: filename, domain: domain, name: name)
         }
+        return nil
+    }
+
+    private func fileIsOnDisk(_ id: String) -> Bool {
+        guard let url = LocalStore.documentURL(id: id) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    private func libraryCloudStore() -> NotebookDirectory? {
+        if PreviewLibrary.isOn { return CloudSession.shared.previewStore }
+        if LocalStore.directory.spaceId != LibrarySpace.local { return AccessStore.shared.directory }
         return nil
     }
 

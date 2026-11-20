@@ -4,6 +4,8 @@ public final class InMemoryStore: NotebookDirectory {
     public var notebooks: [String: NotebookMeta]
     public var folders: [String: FolderMeta] = [:]
     public var files: [String: Data]
+    /// Throws this many uploads, then stores the bytes. Tests use it for the retry.
+    public var failUploads = 0
 
     public init(notebooks: [NotebookMeta] = []) {
         self.notebooks = Dictionary(uniqueKeysWithValues: notebooks.map { ($0.id, $0) })
@@ -39,6 +41,10 @@ public final class InMemoryStore: NotebookDirectory {
     }
 
     public func upload(path: String, body: Data, contentType: String) throws {
+        if failUploads > 0 {
+            failUploads -= 1
+            throw CloudFailure(message: "Save failed")
+        }
         files[path] = body
     }
 
