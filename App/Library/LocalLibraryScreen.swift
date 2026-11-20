@@ -1,9 +1,21 @@
 import SwiftUI
 import UIKit
 
+/// What the local library shows for sign-in. The cloud grid replaces this screen in M5c.
+struct LibraryCloudChrome {
+    var showSignIn: Bool
+    var showSignOut: Bool
+    var notice: String?
+    var unavailable: String?
+    var onSignIn: () -> Void
+    var onSignOut: () -> Void
+    var onRetry: () -> Void
+}
+
 /// Plain grid of notebooks on this iPad. The cloud library replaces this screen later.
 struct LocalLibraryScreen: View {
     var model: AppModel
+    var cloud: LibraryCloudChrome?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -19,6 +31,34 @@ struct LocalLibraryScreen: View {
                 Button("Import") { model.importFile() }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("import-xopp")
+            }
+            HStack(spacing: 12) {
+                Button("Open a file") { model.importFile() }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("open-a-file")
+                if cloud?.showSignIn == true {
+                    Button("Sign in with Google") { cloud?.onSignIn() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("sign-in-google")
+                }
+                if cloud?.showSignOut == true {
+                    Button("Sign out") { cloud?.onSignOut() }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("sign-out")
+                }
+            }
+            if let unavailable = cloud?.unavailable {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(unavailable)
+                    if let notice = cloud?.notice {
+                        Text(notice)
+                    }
+                    Button("Retry") { cloud?.onRetry() }
+                        .accessibilityIdentifier("access-retry")
+                }
+                .accessibilityIdentifier("access-unavailable")
+            } else if let notice = cloud?.notice {
+                Text(notice)
             }
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 16)], spacing: 16) {

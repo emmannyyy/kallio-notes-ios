@@ -214,6 +214,8 @@ public protocol CloudStore: AnyObject {
 }
 
 public protocol NotebookDirectory: CloudStore {
+    /// The row's current version, or nil when the row is gone.
+    func getVersion(id: String) throws -> Int?
     func list() throws -> [NotebookMeta]
     func listFolders() throws -> [FolderMeta]
     func createFolder(name: String, parentId: String?, color: String?, now: String) throws -> FolderMeta

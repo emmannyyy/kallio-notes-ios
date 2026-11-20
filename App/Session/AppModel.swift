@@ -64,6 +64,12 @@ final class AppModel {
         }
     }
 
+    /// Signed-in notebooks live under the user id. Nil keeps the local space.
+    func applyAccount(_ userId: String?) {
+        LocalStore.useAccount(userId)
+        notebooks = LocalStore.list()
+    }
+
     func adopt(_ session: DocumentSession) {
         self.session = session
     }

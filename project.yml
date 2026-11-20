@@ -23,6 +23,9 @@ settings:
 packages:
   XoppKit:
     path: Packages/XoppKit
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    exactVersion: 2.55.7
 targets:
   Xournal:
     type: application
@@ -40,6 +43,8 @@ targets:
         product: XoppLatex
       - package: XoppKit
         product: XoppSync
+      - package: Supabase
+        product: Supabase
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.studyszn.xournal

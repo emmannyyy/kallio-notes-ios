@@ -1,17 +1,50 @@
 import SwiftUI
+import XoppSync
 
 struct RootView: View {
     @State private var model = AppModel.shared
+    @State private var access = AccessStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        ZStack {
+            switch accessSurface(access.state) {
+            case .checking:
+                AccessGateView(checking: true, email: "", onSignOut: signOut)
+            case .denied:
+                AccessGateView(checking: false, email: deniedEmail, onSignOut: signOut)
+            case .localLibrary:
+                libraryOrEditor
+            }
+        }
+        .onOpenURL { url in
+            if url.scheme == "xournal" { return }
+            model.importExternal(url)
+        }
+        .onDrop(of: [.fileURL, .pdf], isTargeted: nil) { providers in
+            model.receiveDrop(providers)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .inactive || phase == .background {
+                model.saveForBackground()
+            }
+        }
+        .onAppear {
+            model.applyAccount(access.libraryOwnerId)
+        }
+        .onChange(of: access.libraryOwnerId) { _, owner in
+            model.applyAccount(owner)
+        }
+    }
+
+    private var libraryOrEditor: some View {
         ZStack {
             switch model.route {
             case .legacy:
                 CanvasHost(session: nil)
                     .ignoresSafeArea()
             case .library:
-                LocalLibraryScreen(model: model)
+                LocalLibraryScreen(model: model, cloud: cloudChrome)
             case .editor(let fromLibrary):
                 if let session = model.session {
                     ZStack(alignment: .top) {
@@ -56,17 +89,33 @@ struct RootView: View {
         } message: {
             Text(model.alertMessage ?? "")
         }
-        .onOpenURL { url in
-            model.importExternal(url)
+    }
+
+    private var deniedEmail: String {
+        if case .denied(let email) = access.state { return email }
+        return ""
+    }
+
+    private var cloudChrome: LibraryCloudChrome {
+        let unavailable: String?
+        if case .unavailable(let email, let message) = access.state {
+            unavailable = accessUnavailableCopy(email: email) + " " + message
+        } else {
+            unavailable = nil
         }
-        .onDrop(of: [.fileURL, .pdf], isTargeted: nil) { providers in
-            model.receiveDrop(providers)
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .inactive || phase == .background {
-                model.saveForBackground()
-            }
-        }
+        return LibraryCloudChrome(
+            showSignIn: accessShowsSignIn(access.state),
+            showSignOut: accessShowsSignOut(access.state),
+            notice: access.notice,
+            unavailable: unavailable,
+            onSignIn: { Task { await access.signIn() } },
+            onSignOut: signOut,
+            onRetry: { Task { await access.retry() } }
+        )
+    }
+
+    private func signOut() {
+        Task { await access.signOut() }
     }
 
     private var alertIsPresented: Binding<Bool> {

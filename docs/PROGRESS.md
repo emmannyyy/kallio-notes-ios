@@ -27,7 +27,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4i Layers and page actions | logic done | Layers and single-page edits. The panel and menus are not built. |
 | M4j Page sidebar and paper templates | not started | |
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
-| M5b Supabase, sign-in, access | not started | |
+| M5b Supabase, sign-in, access | done | `scripts/test.sh`: 346 tests, 0 failures (330 after M4b, 16 new). App build succeeded with and without `Secrets.xcconfig`. Full UI suite on iPad Pro 11-inch (M5): 36 tests, 0 failures, including `AccessGateTests`. supabase-swift 2.55.7. |
 | M5c Library screen | not started | |
 | M5d Open, save, sync | not started | |
 | M6a Speed and memory | not started | |
@@ -512,3 +512,24 @@ A flattened PDF and a page thumbnail. `scripts/test.sh`: 162 tests, 0 failures (
 - The editor has Export PDF and Print. Both show "Preparing PDF…" and build the file off the main thread. Export presents the share sheet from the PDF bytes in memory. Print uses `UIPrintInteractionController`.
 
 `ExportPdfTests` passed on 20 Nov 2026. No iPad check.
+
+## M5b — Supabase client, sign-in, access gate
+
+Google sign-in and the access check, with the local library still usable. `scripts/test.sh`: 346 tests, 0 failures (16 new: row mapping and the access state machine). `scripts/build-app.sh` succeeded with `Config/Secrets.xcconfig` and again with that file moved aside. On 20 Nov 2026 the full UI suite passed on iPad Pro 11-inch (M5): 36 tests, 0 failures, including both `AccessGateTests`. No sign-in was started. supabase-swift **2.55.7** (app target only).
+
+- `SupabaseClientProvider` reads `SupabaseHost` / `SupabaseAnonKey`. Empty, unresolved `$(…)`, or placeholder values leave the client nil. The session is stored in the keychain by the SDK (PKCE, `xournal://auth-callback`).
+- Access states match `useAccess.ts`: no session → local; role string → member; null or empty → denied; RPC error → unavailable. Airplane mode is `unavailable` and stays on the local library. It does not show "Checking access…". A stored session calls `LocalStore.useAccount` with the lower-case user id, including when the role check cannot run.
+- `SupabaseStore` implements `NotebookDirectory`: the same selects, inserts, versioned updates, folder writes, storage list/remove, and signed URLs as `supabaseStore.ts`. Upload and download go to the storage object URL with `x-upsert` and report byte counts. UI-test launches (`-xwUITest`) do not create a client, so they never call Supabase. `-xwUnconfigured` is the no-secrets landing.
+- Denied accounts see the not-authorised screen with Sign out. Signed-out and configured launches show "Sign in with Google" and "Open a file".
+
+Deviations:
+
+- `unavailable` keeps the local library (with the message and Retry) instead of the web's full-screen gate. That is the airplane-mode rule.
+- The no-secrets UI case is the `-xwUnconfigured` launch. The binary built for UI tests includes secrets, so the sign-in button can be asserted in the same run. The compile without `Secrets.xcconfig` is a separate `scripts/build-app.sh`.
+- supabase-swift 2.55.7 does not report upload progress. Upload and download use `URLSession` against the storage object URL (the same raw body the web client sends) so byte counts are real.
+- `xournal://` URLs are ignored by import. The auth callback is consumed by `ASWebAuthenticationSession`. Notebook deep links stay with M5d.
+- `getVersion` was added to `NotebookDirectory`. It is the web's stale-tab read.
+
+Owner step before the iPad check: add `xournal://auth-callback` to the Supabase Auth redirect allow-list. Do not change any other Auth setting.
+
+iPad check: Google sign-in returns to the app; an approved account lands in the library and notebooks are stored under that user id; an unapproved account sees the not-authorised screen with Sign out; airplane mode at launch shows the local library, not "Checking access…".

@@ -14,6 +14,10 @@ public final class InMemoryStore: NotebookDirectory {
         notebooks[id]
     }
 
+    public func getVersion(id: String) throws -> Int? {
+        notebooks[id]?.version
+    }
+
     public func insertNotebook(_ row: NotebookMeta) throws -> NotebookMeta {
         if notebooks[row.id] != nil {
             throw CloudFailure(message: "duplicate \(row.id)")
