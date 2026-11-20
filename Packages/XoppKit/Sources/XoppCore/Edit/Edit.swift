@@ -40,6 +40,7 @@ public func applyEdit(_ document: XoppDocument, _ edit: Edit) {
           let layer = item(page.layers, edit.layerIndex) else { return }
     spliceContent(layer, index: edit.index, removeCount: edit.removed.count, inserted: edit.inserted)
     page.touch()
+    document.bumpGeneration()
 }
 
 public func revertEdit(_ document: XoppDocument, _ edit: Edit) {
@@ -47,6 +48,7 @@ public func revertEdit(_ document: XoppDocument, _ edit: Edit) {
           let layer = item(page.layers, edit.layerIndex) else { return }
     spliceContent(layer, index: edit.index, removeCount: edit.inserted.count, inserted: edit.removed)
     page.touch()
+    document.bumpGeneration()
 }
 
 /// The layer ink edits. An omitted index follows the page's active layer, else the top one.

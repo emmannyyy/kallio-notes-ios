@@ -26,7 +26,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4h LaTeX | not started | |
 | M4i Layers and page actions | not started | |
 | M4j Page sidebar and paper templates | not started | |
-| M5a Sync rules | not started | |
+| M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
 | M5b Supabase, sign-in, access | not started | |
 | M5c Library screen | not started | |
 | M5d Open, save, sync | not started | |
@@ -289,6 +289,17 @@ M3a review fixes, applied at the start of M5a. `scripts/test.sh`: 169 tests, 0 f
 - A normal launch restores `doc.xopp` when it exists. `-xwUITest` without `-xwOpenLast` does not. Raster tokens are removed when cancelled, so the map does not grow with every tile id. `verifiesCache` is off unless `scripts/test.sh` sets `XOPP_VERIFY_CACHE=1`. Backdrop bitmaps are opaque (`noneSkipLast`).
 
 The 40-render reopen is unchanged for tiny pages. A page bitmap over 12 MB reopens the file from a fresh data provider immediately, which is why the 20-page scan reports `reopenCount` 20 and the residual stays near the start. An encrypted PDF that rejects an empty password is `PdfOpenError.locked`.
+
+## M5a — Sync rules
+
+Cloud save rules, the offline queue, the autosave clock, and the library rules. Pure Swift. No network and no `supabase-swift`. `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). `scripts/build-app.sh` succeeded. `xcodebuild build-for-testing` compiled. There is no UI test for this milestone.
+
+- `XoppSync` ports `types`, `paths`, `sync`, `queue`, `scheduler`, `libraryPatch`, `savedAgo`, and `library/logic`. `InMemoryStore` is the test double and implements `NotebookDirectory`.
+- XCTest covers `sync.test.ts`, `libraryPatch.test.ts`, `savedAgo.test.ts`, `library/logic.test.ts`, `scheduler.test.ts`, and the non-browser half of `saveSnapshot.test.ts`: the queued `.xopp` is the exact `Data` that was encoded, a stroke added after that capture is not in the uploaded bytes, and a decode of those bytes has the page sizes that were written.
+- A document `generation` counter increments on each edit, undo, and redo, and on `pushStructure` (that method now takes the document). `SaveSequencer` gives each capture a sequence number and drops one that finishes after a newer sequence has landed. Gzip bytes are not compared across clients.
+- Autosave timing matches the web tunables: 25 s after the last edit, and at most 2 minutes from the first unsaved edit. The 10-minute backup described in the plan is the M5d wiring, not this clock.
+
+The browser half of `saveSnapshot.test.ts` (waiting on pdf.js page sizing) is not ported. A later queued save with a nil folder keeps the previous folder. `pushStructure` callers must pass the document.
 
 ## M3b — PDF export, print, covers
 

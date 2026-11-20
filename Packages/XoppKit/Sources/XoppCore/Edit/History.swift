@@ -44,8 +44,9 @@ public final class History {
         pushStep(.elements(edits))
     }
 
-    public func pushStructure(_ step: StructureStep, pages: [Int]) {
+    public func pushStructure(_ step: StructureStep, document: XoppDocument, pages: [Int]) {
         pushStep(.structure(step, pages: pages))
+        document.bumpGeneration()
     }
 
     public func undo(_ document: XoppDocument) -> [Int] {
@@ -82,6 +83,7 @@ public final class History {
             return pagesOf(edits)
         case .structure(let structure, let pages):
             structure.redo(document)
+            document.bumpGeneration()
             return pages
         }
     }
@@ -93,6 +95,7 @@ public final class History {
             return pagesOf(edits)
         case .structure(let structure, let pages):
             structure.undo(document)
+            document.bumpGeneration()
             return pages
         }
     }

@@ -87,7 +87,7 @@ final class HistoryTests: XCTestCase {
         history.push([try insertStroke(document, pageIndex: 0, stroke: sampleStroke())])
         XCTAssertFalse(history.undoIsStructural)
         _ = history.undo(document)
-        history.pushStructure(NoopStructure(), pages: [0])
+        history.pushStructure(NoopStructure(), document: document, pages: [0])
         XCTAssertTrue(history.undoIsStructural)
         XCTAssertFalse(history.redoIsStructural)
         _ = history.undo(document)
@@ -141,6 +141,22 @@ final class HistoryTests: XCTestCase {
         } else {
             XCTFail("expected lined paper")
         }
+    }
+
+    func testGenerationCountsEditsAndStructure() throws {
+        let document = blankLinedDocument()
+        let history = History()
+        XCTAssertEqual(document.generation, 0)
+        history.push([try insertStroke(document, pageIndex: 0, stroke: sampleStroke())])
+        XCTAssertEqual(document.generation, 1)
+        _ = history.undo(document)
+        XCTAssertEqual(document.generation, 2)
+        history.pushStructure(NoopStructure(), document: document, pages: [0])
+        XCTAssertEqual(document.generation, 3)
+        _ = history.undo(document)
+        XCTAssertEqual(document.generation, 4)
+        _ = history.redo(document)
+        XCTAssertEqual(document.generation, 5)
     }
 }
 

@@ -58,7 +58,7 @@ let package = Package(
         ),
         .testTarget(
             name: "XoppSyncTests",
-            dependencies: ["XoppSync"],
+            dependencies: ["XoppSync", "XoppCore"],
             path: "Tests/XoppSyncTests"
         ),
     ],
