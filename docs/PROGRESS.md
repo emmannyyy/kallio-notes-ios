@@ -12,7 +12,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1e Pen feel and latency numbers | done | `scripts/test.sh`: 215 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5). Device compile succeeds; signing waits on the Apple developer agreement. |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
-| M2c Document session and local library | not started | |
+| M2c Document session and local library | done | `scripts/test.sh`: 219 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5), including `LibraryTests`. |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
@@ -253,6 +253,26 @@ Deviations:
 - Replacing or deleting an element and undoing it follows the web splice: a trailing newline that sat after the element ends up before the restored node, so that undo is not the original pretty-printed bytes. The saved undo matches `replace-text-undo.xml` and `remove-text-undo.xml`. Appending does restore the original bytes.
 - `imageToNode` shares one source-range payload instead of copying it into a `String`. The written bytes are the same.
 - The page cache lives on `XoppDocument.saver`, keyed by the page object and `page.revision`.
+
+## M2c — Document session and local library
+
+Open, edit, autosave, and share notebooks on the device. `scripts/test.sh`: 219 tests, 0 failures (215 from M1e, 4 new). `scripts/build-app.sh` succeeded. On 20 Nov 2026 the full UI suite passed on iPad Pro 11-inch (M5): `SmokeTests`, `CanvasShellTests`, `InkTests`, `ExportPdfTests`, `PdfBackgroundTests`, and `LibraryTests`.
+
+- Notebooks live in `Application Support/Notebooks/<id>/{doc.xopp, background.pdf, meta.json, thumb.png}`. A leftover `Xournal/current/` notebook is moved in on launch. Reads are plain `Data` loads. Writes go to a temp file in the same folder, then `FileManager.replaceItemAt`.
+- `DocumentSession` keeps the model, the history, and the generation that is on disk. `saver.xml` runs on the main thread. Gzip and the write run on one queue. A save that is no longer the newest is dropped. Dirty clears only when the generation is still the one that was written. A file that failed to parse is never opened into a session, so nothing autosaves over it.
+- Autosave is the web clock already in `XoppSync`: 25 s after the last edit, and at most 2 minutes. Leaving the notebook saves immediately. Backgrounding starts a `beginBackgroundTask` and saves immediately. UI tests pass `-xwAutosaveMs 600`.
+- The home screen is a grid: New blank, New from PDF, Import, thumbnails, tap to open, Library to go back. "Open in" and drops copy the file in. A missing PDF background still shows "Pick its PDF". Opening shows "Opening…". `-xwUITest` without `-xwLibrary` still opens the canvas directly, so the earlier tests do not go through the grid. `-xwOpenLast` reopens the last notebook.
+- M0 had already declared `com.studyszn.xopp`. The public `strokes` fixture is bundled as `doc.xopp` for the import test.
+
+`LibraryTests`: a finger stroke is still there after leaving and reopening; the strokes fixture opens with 1 page and 12 strokes; Share's file matches the open model (`fileMatchesModel`); an edit, the autosave, then terminate and relaunch keeps the stroke.
+
+Deviations:
+
+- Plan section 4.4 says 2 s. The clock is the 25 s / 2 min pair from M5a. Backgrounding and leaving still save at once, so a kill from the app switcher is not limited to that idle wait.
+- Covers are the first page without the PDF backdrop painted in. The strokes are there; a PDF page's thumbnail is the paper until the backdrop is passed in.
+- The smoke test now taps New blank, then checks the page indicator, because a normal launch shows the library.
+
+iPad check: AirDrop a `.xopp` from the Mac and open it in Xournal; edit; share it back; open that file in desktop Xournal++ and confirm the new strokes; kill the app mid-edit and reopen. Nothing should be missing except edits newer than the last autosave (25 s after the last stroke, or sooner if the app was backgrounded or the notebook was closed).
 
 ## M2d — Draw text, images, formulas, paper
 

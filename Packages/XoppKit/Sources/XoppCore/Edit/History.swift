@@ -24,6 +24,13 @@ public final class History {
         self.limit = limit
     }
 
+    /// Drops both stacks. Used when a session replaces the open document.
+    public func clear() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        structural = false
+    }
+
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
     public var undoCount: Int { undoStack.count }

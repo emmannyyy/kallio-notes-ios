@@ -5,14 +5,16 @@ import XoppRender
 /// Pen-up: model edit (revision + 1) → append into tiles → clear the wet overlay, one transaction.
 /// If the stroke cannot be appended, the caller re-renders the crossed tiles and keeps the overlay until they land.
 final class CommitCoordinator {
-    private(set) var history = History()
+    private(set) var history: History
     private var document: XoppDocument
     private var publishedUndo = false
     private var publishedRedo = false
     var onHistory: ((Bool, Bool) -> Void)?
+    var onEdit: (() -> Void)?
 
-    init(document: XoppDocument) {
+    init(document: XoppDocument, history: History? = nil) {
         self.document = document
+        self.history = history ?? History()
     }
 
     var undoCount: Int { history.undoCount }
@@ -24,7 +26,7 @@ final class CommitCoordinator {
         self.document = document
         let wasUndo = publishedUndo
         let wasRedo = publishedRedo
-        history = History()
+        history.clear()
         publishedUndo = false
         publishedRedo = false
         if wasUndo || wasRedo {
@@ -75,12 +77,14 @@ final class CommitCoordinator {
         }
         CATransaction.commit()
         publishHistory()
+        onEdit?()
     }
 
     @discardableResult
     func undo() -> [Int] {
         let pages = history.undo(document)
         publishHistory()
+        onEdit?()
         return pages
     }
 
@@ -88,6 +92,7 @@ final class CommitCoordinator {
     func redo() -> [Int] {
         let pages = history.redo(document)
         publishHistory()
+        onEdit?()
         return pages
     }
 

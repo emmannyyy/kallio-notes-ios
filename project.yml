@@ -28,7 +28,9 @@ targets:
     type: application
     platform: iOS
     sources:
-      - App
+      - path: App
+      - path: Packages/XoppKit/Tests/Fixtures/public/strokes/doc.xopp
+        buildPhase: resources
     dependencies:
       - package: XoppKit
         product: XoppCore

@@ -5,7 +5,12 @@ import XoppRender
 extension CanvasViewController {
     func setupInk() {
         pipeline = InkInputPipeline(surface: wetView, counters: counters)
-        coordinator = CommitCoordinator(document: document)
+        coordinator = CommitCoordinator(document: document, history: session?.history)
+        coordinator.onEdit = { [weak self] in
+            self?.cachedStrokeCounts = nil
+            self?.session?.noteEdit()
+            self?.publishDebug()
+        }
         wetView.render = { [weak self] context, rect in
             self?.pipeline?.render(in: context, mustCover: rect)
         }

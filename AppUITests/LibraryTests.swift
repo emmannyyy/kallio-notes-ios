@@ -1,0 +1,123 @@
+import XCTest
+
+/// Open, autosave, and share notebooks kept in the local library.
+final class LibraryTests: XCTestCase {
+    func testNewBlankStrokeSurvivesLeavingAndReopening() {
+        let app = launchLibrary()
+        app.buttons["new-blank"].tap()
+        let debug = debugLabel(app)
+        drawOneStroke(app, debug: debug)
+
+        app.buttons["back-to-library"].tap()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notebook-'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+
+        let reopened = debugLabel(app)
+        XCTAssertTrue(waitUntil(reopened) { report in
+            strokes(report) == [1] && number(report, "pageCount") == 1
+        }, reopened.label)
+    }
+
+    func testImportStrokesFixtureMatchesPageCount() {
+        let app = launchLibrary()
+        app.buttons["import-xopp"].tap()
+        let debug = debugLabel(app)
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            number(report, "pageCount") == 1 && strokes(report) == [12]
+        }, debug.label)
+    }
+
+    func testShareReadsBackEqual() {
+        let app = launchLibrary()
+        app.buttons["new-blank"].tap()
+        let debug = debugLabel(app)
+        XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
+        app.buttons["debug-draw"].tap()
+        XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] }, debug.label)
+
+        app.buttons["share-xopp"].tap()
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["fileMatchesModel"] as? Bool == true
+        }, debug.label)
+    }
+
+    func testAutosaveSurvivesTerminate() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1", "-xwAutosaveMs", "600",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        app.buttons["new-blank"].tap()
+        let debug = debugLabel(app)
+        drawOneStroke(app, debug: debug)
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            strokes(report) == [1] && report["dirty"] as? Bool == false
+        }, debug.label)
+
+        app.terminate()
+        app.launchArguments = ["-xwUITest", "1", "-xwOpenLast", "1"]
+        app.launch()
+        let restored = debugLabel(app)
+        XCTAssertTrue(waitUntil(restored, timeout: 20) { strokes($0) == [1] }, restored.label)
+    }
+
+    private func launchLibrary() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1"]
+        app.launch()
+        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        return app
+    }
+
+    private func debugLabel(_ app: XCUIApplication) -> XCUIElement {
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        return debug
+    }
+
+    private func drawOneStroke(_ app: XCUIApplication, debug: XCUIElement) {
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["settled"] as? Bool == true && number(report, "tilesReady") > 0
+        }, debug.label)
+        let finger = app.buttons["finger-draws"]
+        XCTAssertTrue(finger.waitForExistence(timeout: 10))
+        finger.tap()
+        XCTAssertTrue(waitUntil(debug) { $0["fingerDraws"] as? Bool == true }, debug.label)
+        let scroll = app.scrollViews["document-scroll"]
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.46))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] }, debug.label)
+    }
+
+    private func waitUntil(
+        _ debug: XCUIElement,
+        timeout: TimeInterval = 15,
+        _ match: @escaping ([String: Any]) -> Bool
+    ) -> Bool {
+        let predicate = NSPredicate { _, _ in
+            match(json(debug.label))
+        }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+}
+
+private func json(_ raw: String) -> [String: Any] {
+    guard let data = raw.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        return [:]
+    }
+    return object
+}
+
+private func number(_ object: [String: Any], _ key: String) -> Double {
+    (object[key] as? NSNumber)?.doubleValue ?? -1
+}
+
+private func strokes(_ object: [String: Any]) -> [Int] {
+    (object["strokes"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+}

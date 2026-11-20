@@ -5,7 +5,8 @@ import XoppRender
 
 /// The editor canvas. Builds page snapshots on the main thread and hands only those to the raster queue.
 final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
-    var document = CanvasViewController.openingDocument()
+    var session: DocumentSession?
+    var document: XoppDocument
     let scrollView = DocumentScrollView()
     let rasterizer = PageRasterizer()
     let previews = PagePreviewStore()
@@ -56,6 +57,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private let exportButton = UIButton(type: .system)
     private let printButton = UIButton(type: .system)
     private let debugDrawButton = UIButton(type: .system)
+    private let shareButton = UIButton(type: .system)
     private let missingLabel = UILabel()
     private let openingOverlay = UIView()
     private let openingLabel = UILabel()
@@ -69,6 +71,18 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var missingPdfName: String?
     private var bannerText: String?
     private var pickingForExisting = false
+    private var autosaveSession: DocumentSession?
+
+    init(session: DocumentSession? = nil) {
+        self.session = session
+        self.document = session?.document ?? CanvasViewController.openingDocument()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        document = CanvasViewController.openingDocument()
+        super.init(coder: coder)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -102,11 +116,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         hud.install(in: view)
         hud.displayMilliseconds = { [weak self] in self?.wetView.meter.last ?? 0 }
         configureChrome()
-        let args = ProcessInfo.processInfo.arguments
-        let uiTest = args.contains("-xwUITest")
-        let openLast = args.contains("-xwOpenLast")
-        if NotebookStore.hasNotebook, openLast || !uiTest {
-            restoreSavedNotebook()
+        if session != nil {
+            missingPdfName = session?.missingPdf
+            if let handle = AppModel.shared.takePDF() {
+                rasterizer.pdfDocument = handle
+            }
+            if let banner = AppModel.shared.takeBanner() {
+                bannerText = banner
+            }
+            updateMissingBanner()
+            startAutosaveIfNeeded()
         }
 
         NotificationCenter.default.addObserver(
@@ -587,6 +606,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         hud.label.frame = CGRect(x: 12, y: top + 44, width: min(420, width - 24), height: 48)
         exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
+        shareButton.frame = CGRect(x: 12, y: view.bounds.height - bottom - 48, width: 88, height: 32)
         missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
         pickPdfButton.frame = CGRect(x: width - 140, y: top + 46, width: 128, height: 32)
         openingOverlay.frame = view.bounds
@@ -643,6 +663,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "settled": scrollView.isSettled,
             "page": scrollView.pageNearestCenter + 1,
             "pageCount": document.pages.count,
+            "dirty": session?.dirty ?? false,
+            "fileMatchesModel": session?.fileMatchesModel ?? false,
+            "generation": document.generation,
+            "savedGeneration": session?.savedGeneration ?? -1,
+            "notebookId": session?.notebookId ?? "",
             "replayDone": replayDone,
             "rasterIdle": rasterizer.isIdle,
             "pinchTrackerApplies": scrollView.pinchTrackerApplies,
@@ -694,6 +719,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         style(pickPdfButton, title: "Pick its PDF", identifier: "pick-pdf", action: #selector(pickPdf))
         style(exportButton, title: "Export PDF", identifier: "export-pdf", action: #selector(exportPDF))
         style(printButton, title: "Print", identifier: "print-pdf", action: #selector(printPDF))
+        style(shareButton, title: "Share", identifier: "share-xopp", action: #selector(shareNotebook))
         style(debugDrawButton, title: "Draw", identifier: "debug-draw", action: #selector(debugDraw))
         debugDrawButton.isHidden = !debug.uiTest
         missingLabel.accessibilityIdentifier = "missing-pdf"
@@ -715,6 +741,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(debugDrawButton)
         view.addSubview(exportButton)
         view.addSubview(printButton)
+        view.addSubview(shareButton)
         view.addSubview(missingLabel)
         view.addSubview(pickPdfButton)
         view.addSubview(openingOverlay)
@@ -786,6 +813,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         tilesStale = false
         wetView.clearHeld()
         pipeline?.cancel()
+        session?.missingPdf = missing
         coordinator?.reset(document: document)
         fittedWidth = -1
         fittedHeight = -1
@@ -799,33 +827,34 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         publishDebug()
     }
 
-    private func restoreSavedNotebook() {
-        showOpening("Opening the notebook…")
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            do {
-                let loaded = try NotebookStore.load()
-                var handle: PdfDocumentHandle?
-                var banner: String?
-                if let url = loaded.pdfURL {
-                    do {
-                        handle = try PdfDocumentHandle(url: url)
-                    } catch PdfOpenError.locked {
-                        banner = "This PDF is password protected."
-                    } catch {
-                        handle = nil
-                    }
-                }
-                let missing = handle == nil && banner == nil
-                    ? PdfLookup.resolve(loaded.document, bag: PdfAssetBag()).missingName
-                    : nil
-                DispatchQueue.main.async {
-                    self.install(loaded.document, pdf: handle, missing: missing, banner: banner)
-                }
-            } catch {
-                DispatchQueue.main.async { self.hideOpening() }
-            }
+    private func startAutosaveIfNeeded() {
+        guard let session, autosaveSession !== session else { return }
+        autosaveSession = session
+        session.onChange = { [weak self] in
+            self?.publishDebug()
         }
+        session.startAutosave { [weak self] in
+            self?.penDown ?? false
+        }
+    }
+
+    /// The legacy canvas (UI tests that open straight onto a page) saves into the library
+    /// the first time something asks for a file.
+    private func ensureSession() {
+        if session != nil { return }
+        let created = DocumentSession(
+            notebookId: UUID().uuidString,
+            document: document,
+            history: coordinator?.history ?? History(),
+            title: "Notebook",
+            missingPdf: missingPdfName,
+            saved: false
+        )
+        session = created
+        AppModel.shared.adopt(created)
+        LocalStore.rememberOpen(created.notebookId)
+        startAutosaveIfNeeded()
+        created.saveAndWait()
     }
 
     @objc private func newFromPdf() {
@@ -870,59 +899,73 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func openCopiedPDF(from url: URL, displayName: String) {
         showOpening("Opening the PDF…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
             do {
-                _ = try NotebookStore.stagePDF(url)
-                let stored = try NotebookStore.commitStagedPDF()
-                let handle = try PdfDocumentHandle(url: stored) { index, count in
+                let opened = try LocalStore.createFromPDF(source: url, displayName: displayName) { index, count in
                     DispatchQueue.main.async { [weak self] in
                         self?.showOpening("Preparing page \(index) of \(count)…")
                     }
                 }
-                let sizes = handle.pageSizes.map { (width: $0.width, height: $0.height) }
-                let document = documentFromPdf(filename: displayName, pages: sizes)
                 DispatchQueue.main.async {
-                    try? NotebookStore.save(document: document, pdfSource: stored)
-                    self.install(document, pdf: handle, missing: nil, banner: nil)
+                    self?.installOpenedPDF(opened)
                 }
             } catch {
-                NotebookStore.discardStagedPDF()
                 DispatchQueue.main.async {
-                    self.hideOpening()
-                    self.presentPDFError(error)
+                    self?.hideOpening()
+                    self?.presentPDFError(error)
                 }
             }
         }
     }
 
+    private func installOpenedPDF(_ opened: LocalStore.OpenedPDF) {
+        let created = DocumentSession(
+            notebookId: opened.id,
+            document: opened.document,
+            history: coordinator?.history ?? History(),
+            title: opened.title,
+            saved: true
+        )
+        session = created
+        AppModel.shared.adopt(created)
+        install(opened.document, pdf: opened.handle, missing: nil, banner: nil)
+        startAutosaveIfNeeded()
+    }
+
     private func attachPDF(_ url: URL) {
         showOpening("Opening the PDF…")
+        ensureSession()
+        guard let id = session?.notebookId else {
+            hideOpening()
+            return
+        }
         let needed = pdfPagesNeeded(document)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
             do {
-                let staged = try NotebookStore.stagePDF(url)
+                let staged = try LocalStore.stagePDF(url, notebook: id)
                 if needed > staged.pageCount {
-                    NotebookStore.discardStagedPDF()
+                    LocalStore.discardStagedPDF(id)
                     let message = "That PDF has \(staged.pageCount) pages, this notebook needs \(needed)."
                     DispatchQueue.main.async {
+                        guard let self else { return }
                         self.hideOpening()
                         self.bannerText = message
                         self.updateMissingBanner()
                     }
                     return
                 }
-                let stored = try NotebookStore.commitStagedPDF()
+                let stored = try LocalStore.commitStagedPDF(id)
                 let handle = try PdfDocumentHandle(url: stored) { index, count in
                     DispatchQueue.main.async { [weak self] in
                         self?.showOpening("Preparing page \(index) of \(count)…")
                     }
                 }
                 DispatchQueue.main.async {
-                    try? NotebookStore.save(document: self.document, pdfSource: stored)
+                    guard let self else { return }
                     self.rasterizer.pdfDocument = handle
                     self.missingPdfName = nil
                     self.bannerText = nil
+                    self.session?.missingPdf = nil
+                    self.session?.refreshListing()
                     self.rasterizer.backdrops.removeAll()
                     self.rasterizer.cancelAll()
                     self.previews.drop(except: [])
@@ -935,10 +978,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                     self.sync(.settled)
                 }
             } catch {
-                NotebookStore.discardStagedPDF()
+                LocalStore.discardStagedPDF(id)
                 DispatchQueue.main.async {
-                    self.hideOpening()
-                    self.presentPDFError(error)
+                    self?.hideOpening()
+                    self?.presentPDFError(error)
                 }
             }
         }
@@ -958,7 +1001,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let message: String
         if let pdf = error as? PdfOpenError, pdf == .locked {
             message = "This PDF is password protected."
-        } else if let notebook = error as? NotebookStoreError, notebook == .locked {
+        } else if let notebook = error as? LocalStoreError, notebook == .locked {
             message = "This PDF is password protected."
         } else {
             message = "That PDF could not be opened."
@@ -1029,8 +1072,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         )
         guard (try? insertStroke(document, pageIndex: pageIndex, stroke: stroke)) != nil else { return }
         cachedStrokeCounts = nil
-        try? NotebookStore.save(document: document, pdfSource: rasterizer.pdfDocument?.url)
+        ensureSession()
+        session?.noteEdit()
+        session?.saveAndWait()
+        publishDebug()
         sync(.settled)
+    }
+
+    @objc private func shareNotebook() {
+        ensureSession()
+        session?.noteEdit()
+        session?.saveAndWait()
+        session?.verifyRoundTrip { [weak self] _ in
+            guard let self, let id = self.session?.notebookId, let url = LocalStore.documentURL(id: id) else { return }
+            self.publishDebug()
+            ShareController.present(url: url, from: self, source: self.shareButton)
+        }
     }
 
     func markFrameDirty() {
