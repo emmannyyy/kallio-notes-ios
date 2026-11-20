@@ -26,6 +26,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var replayDone = false
     var replayError: String?
     var replayStrokes: [ReplayStroke] = []
+    var replayScript: String?
     var wetHold: (page: Int, tiles: Set<TileIndex>)?
     /// The previous stroke, parked on `heldLayer`, because a new stroke started while its tiles were in flight.
     var heldHold: (page: Int, tiles: Set<TileIndex>)?
@@ -69,6 +70,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var holdSnap: HoldToSnapController!
     var shapeTool: ShapeToolController!
     var rulerController: RulerController!
+    var selection: SelectionController!
     var holdShape = true
     var inkGesture: CanvasInkGesture = .draw
     var edgeSide: Int?
@@ -680,6 +682,33 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return strokes
     }
 
+    private func elementCount() -> Int {
+        document.pages.reduce(0) { pages, page in
+            pages + page.layers.reduce(0) { $0 + $1.elements.count }
+        }
+    }
+
+    private func imageCount() -> Int {
+        document.pages.reduce(0) { pages, page in
+            pages + page.layers.reduce(0) { count, layer in
+                count + layer.elements.reduce(0) { $0 + ($1.kind == "image" ? 1 : 0) }
+            }
+        }
+    }
+
+    private func firstStrokePoint() -> (x: Double, y: Double)? {
+        for page in document.pages {
+            for layer in page.layers {
+                for element in layer.elements {
+                    if let stroke = element.stroke, let point = stroke.points.first {
+                        return (point.x, point.y)
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
     func publishDebug() {
         guard debug.uiTest else { return }
         let values = counters.snapshot
@@ -764,6 +793,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "estimatesApplied": values.estimatesApplied,
             "wetTailReversals": values.wetTailReversals,
             "latencyHUD": hud.shown,
+            "selectionPasses": selection?.passes ?? 0,
+            "tileRendersDuringDrag": selection?.rendersDuringDrag ?? 0,
+            "moveSamples": selection?.moveSamples ?? 0,
+            "lassoMs": selection?.lassoMilliseconds ?? 0,
+            "selected": selection?.selection?.indexes.count ?? 0,
+            "elementCount": elementCount(),
+            "imageCount": imageCount(),
+            "strokeX": firstStrokePoint()?.x ?? -1,
+            "strokeY": firstStrokePoint()?.y ?? -1,
+            "replayScript": replayScript ?? "",
         ]
         if let replayError {
             payload["replayError"] = replayError

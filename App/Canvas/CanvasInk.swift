@@ -164,17 +164,29 @@ extension CanvasViewController {
             return gesture === self.scrollView.panGestureRecognizer || gesture === self.scrollView.pinchGestureRecognizer
         }
         view.addGestureRecognizer(strokeGesture)
+        selection = SelectionController()
+        selection.attach(self)
+        selection.setEnabled(false)
+        toolbar.onSelectMode = { [weak self] lasso in
+            self?.selection.mode = lasso ? .lasso : .rect
+            self?.toolbar.selectLasso = lasso
+            self?.toolbar.reflect(tool: .select, mode: self?.eraser.mode ?? .stroke)
+        }
 
         let args = ProcessInfo.processInfo.arguments
         if let index = args.firstIndex(of: "-xwReplay"), args.index(after: index) < args.endIndex {
             let name = args[args.index(after: index)]
             if !name.hasPrefix("-") {
-                let file = StrokeReplay.load(named: name)
-                replayStrokes = file?.strokes ?? []
-                replayPan = file?.panPoints
-                if let age = file?.panAgeMs { replayPanAgeMs = age }
-                if replayStrokes.isEmpty {
-                    replayError = "missing \(name)"
+                if SelectionReplay.isScript(name) {
+                    replayScript = name
+                } else {
+                    let file = StrokeReplay.load(named: name)
+                    replayStrokes = file?.strokes ?? []
+                    replayPan = file?.panPoints
+                    if let age = file?.panAgeMs { replayPanAgeMs = age }
+                    if replayStrokes.isEmpty {
+                        replayError = "missing \(name)"
+                    }
                 }
                 runReplayButton.isHidden = !debug.uiTest
             }
@@ -222,7 +234,15 @@ extension CanvasViewController {
     }
 
     @objc func runReplay() {
-        guard !penDown, !replayStrokes.isEmpty else { return }
+        guard !penDown else { return }
+        if let script = replayScript {
+            replayDone = false
+            SelectionReplay.run(script, on: self)
+            replayDone = true
+            publishDebug()
+            return
+        }
+        guard !replayStrokes.isEmpty else { return }
         replayDone = false
         wetView.meter.reset()
         publishHashes = false
@@ -493,7 +513,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is SelectionActionBar { return true }
             if item === self.view { break }
             current = item.superview
         }
@@ -767,6 +787,10 @@ extension CanvasViewController {
         setFingerDraws(false, save: false)
     }
 
+    func commitStroke(_ stroke: Stroke, pageIndex: Int) {
+        commit(stroke, pageIndex: pageIndex)
+    }
+
     private func commit(_ stroke: Stroke, pageIndex: Int) {
         if debug.uiTest {
             if let first = stroke.points.first {
@@ -866,6 +890,22 @@ extension CanvasViewController {
 
     private func pageView(for touch: UITouch) -> PageView? {
         pageView(at: touch.preciseLocation(in: wetView))
+    }
+
+    func pageView(atScreen screen: CGPoint) -> PageView? {
+        pageView(at: screen)
+    }
+
+    func pagePointOnPage(_ screen: CGPoint, _ pageView: PageView) -> CGPoint {
+        pagePoint(screen, on: pageView)
+    }
+
+    func lockPage(_ down: Bool) {
+        setPenDown(down)
+    }
+
+    func touchIsChrome(_ view: UIView) -> Bool {
+        isChrome(view)
     }
 
     private func pageView(at screen: CGPoint) -> PageView? {
@@ -1036,10 +1076,10 @@ extension CanvasViewController {
         }
     }
 
-    private func renderTilesNow(pageIndex: Int, indexes: [TileIndex]) -> [TileIndex] {
+    func renderTilesNow(pageIndex: Int, indexes: [TileIndex], snapshot: PageSnapshot? = nil) -> [TileIndex] {
         guard scrollView.pageViews.indices.contains(pageIndex) else { return indexes }
         let pageView = scrollView.pageViews[pageIndex]
-        let snapshot = PageSnapshot(page: pageView.page)
+        let shot = snapshot ?? PageSnapshot(page: pageView.page)
         var cover = CGRect.null
         for index in indexes {
             guard let region = pageView.tiles.records[index]?.region else { continue }
@@ -1052,7 +1092,7 @@ extension CanvasViewController {
                 continue
             }
             guard let image = rasterizer.renderTileImage(
-                snapshot: snapshot,
+                snapshot: shot,
                 page: pageIndex,
                 region: record.region,
                 cover: cover.isNull ? record.region : cover,
@@ -1069,7 +1109,7 @@ extension CanvasViewController {
                 scale: record.scale,
                 at: index,
                 backdrop: rasterizer.backdrops.epoch,
-                revision: snapshot.revision,
+                revision: shot.revision,
                 transaction: false
             )
         }
@@ -1158,6 +1198,7 @@ extension CanvasViewController {
         let width = tool == .highlighter ? highlighterWidth : penWidth
         toolbar.setInk(color: color, width: width)
         toolbar.reflect(tool: tool, mode: eraser?.mode ?? .stroke)
+        selection?.setEnabled(tool == .select)
         publishDebug()
     }
 

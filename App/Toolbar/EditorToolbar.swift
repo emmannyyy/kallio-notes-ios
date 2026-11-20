@@ -8,6 +8,8 @@ final class EditorToolbar: UIView {
     static let widePresets: CGFloat = 1024
 
     var onTool: ((CanvasTool) -> Void)?
+    var onSelectMode: ((Bool) -> Void)?
+    var selectLasso = false
     var onWidth: ((Double) -> Void)?
     var onColor: ((Rgba) -> Void)?
     var onEraserMode: ((EraserMode) -> Void)?
@@ -100,6 +102,11 @@ final class EditorToolbar: UIView {
             self?.pill.showEraser(mode: mode)
             self?.onEraserMode?(mode)
         }
+        pill.onSelectMode = { [weak self] lasso in
+            self?.selectLasso = lasso
+            self?.pill.showSelect(lasso: lasso)
+            self?.onSelectMode?(lasso)
+        }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
         presets.onEndEditing = { [weak self] in self?.onEndEditing?() }
@@ -136,6 +143,11 @@ final class EditorToolbar: UIView {
             popover.isHidden = true
             parkPresets()
             pill.showEraser(mode: mode)
+        } else if tool == .select {
+            optionsOpen = true
+            popover.isHidden = true
+            parkPresets()
+            pill.showSelect(lasso: selectLasso)
         } else {
             optionsOpen = false
             popover.isHidden = true
@@ -273,7 +285,11 @@ final class EditorToolbar: UIView {
             popover.showHighlighter()
         case .shape:
             popover.showShapes()
-        case .select, .text:
+        case .select:
+            popover.isHidden = true
+            pill.showSelect(lasso: selectLasso)
+            return
+        case .text:
             popover.isHidden = true
             pill.showNote(placeholder(tool))
             return
@@ -398,7 +414,6 @@ final class EditorToolbar: UIView {
 
     private func placeholder(_ tool: CanvasTool) -> String {
         switch tool {
-        case .select: return "Select arrives with the next update."
         case .text: return "Text arrives with the next update."
         case .shape: return "Shapes arrive with the next update."
         default: return ""

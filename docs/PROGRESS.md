@@ -20,7 +20,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4b Toolbar, presets, prefs, keyboard | done | Look pass plus the M4b review fixes. `scripts/test.sh`: 362 tests, 0 failures (suite includes later milestones). Toolbar screenshots in `docs/screenshots/` and `COMPARE.md`. |
 | M4c Hold-to-snap and shapes | done | Hold 550 ms and the shapes tool. UI: 600 ms rest snaps to 73 points; 300 ms keeps the raw stroke; a rectangle drag is a 5-point closed stroke. |
 | M4d Ruler | done | On-page ruler, body move, knob turn, edge lock. UI: a stroke 5 pt above the edge becomes a 2-point line; one 40 pt away stays freehand. |
-| M4e Select | logic done | Hit tests, move, scale, rotate. The action bar and sprite are not built. |
+| M4e Select | done | Rectangle and lasso, sprite drag, action bar. `SelectionTests` 3 passed on iPad Pro 11-inch (M5). |
 | M4f Multi-finger commands, clipboard, images | not started | |
 | M4g Text tool | not started | |
 | M4h LaTeX | not started | |
@@ -583,3 +583,13 @@ The ruler is 15 cm (or 90% of the page) across the page in view, with centimetre
 `RulerTests` passed: the stroke 5 pt above the edge is that line; the stroke 40 pt away stays freehand.
 
 iPad check: the ruler spans about 71% of an A4 width and the ticks match the page; turning snaps at 15°; lines hug both edges.
+
+## M4e — Select
+
+Rectangle and lasso on the active layer, with corner and edge handles and a rotate knob 34 pt under the box. A drag lifts the ink into one sprite, paints the tiles without it once, and writes one history step on release. The action bar is Copy, Cut, Paste, Duplicate, Rotate 90°, Recolour, and Delete.
+
+`SelectionTests` on iPad Pro 11-inch (M5): a rectangle drag of 50 pt moves the stroke's points by that amount, `selectionPasses` is 2 and `tileRendersDuringDrag` is 0; Duplicate adds one stroke and Delete then undo restores it; a lasso over 2,000 strokes finishes in under 80 ms.
+
+Deviations: the action bar uses the system font on the same grey bar as the toolbar, not the web's SVG icons. Paste nudges by 12 pt, matching the web. Cross-page drop uses `moveSelectionToPage`.
+
+iPad check: lasso a word and drag it; the ink moves with the finger; resize and rotate feel direct; recolour changes ink and text; drag a selection onto the next page.

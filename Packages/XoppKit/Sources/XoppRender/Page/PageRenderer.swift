@@ -38,7 +38,8 @@ public enum PageRenderer {
         into bitmap: BitmapContext,
         cache: ImageCache,
         assets: PdfAssetBag,
-        pdf: PdfPaint? = nil
+        pdf: PdfPaint? = nil,
+        paintBackground: Bool = true
     ) {
         guard scale > 0, region.width > 0, region.height > 0 else { return }
         bitmap.setPageTransform(
@@ -48,7 +49,9 @@ public enum PageRenderer {
             originY: region.minY
         )
         let ctx = bitmap.context
-        drawBackground(snapshot, assets: assets, cache: cache, pdf: pdf, bitmap: bitmap, in: ctx)
+        if paintBackground {
+            drawBackground(snapshot, assets: assets, cache: cache, pdf: pdf, bitmap: bitmap, in: ctx)
+        }
         for layer in snapshot.layers {
             for element in layer {
                 switch element {
