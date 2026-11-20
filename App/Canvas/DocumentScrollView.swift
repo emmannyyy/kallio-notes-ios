@@ -80,6 +80,44 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         contentSize = contentView.bounds.size
     }
 
+    /// Rebuild page views after insert, delete, move, or their undo. Keeps the zoom and the centre.
+    func relayout(_ document: XoppDocument) {
+        let zoom = zoomScale
+        let center = zoom1Point(bounds: bounds, offset: contentOffset)
+        applyingFit = true
+        minimumZoomScale = min(minimumZoomScale, 1)
+        maximumZoomScale = max(maximumZoomScale, 1)
+        setZoomScale(1, animated: false)
+        for view in pageViews { view.removeFromSuperview() }
+        let sizes = document.pages.map { (width: $0.width, height: $0.height) }
+        let layout = ZoomMath.layout(pageSizes: sizes)
+        placements = layout.pages
+        contentView.frame = CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.contentHeight)
+        pageViews = document.pages.enumerated().map { index, page in
+            let place = layout.pages[index]
+            let view = PageView(index: index, page: page)
+            view.frame = CGRect(x: place.x, y: place.y, width: place.width, height: place.height)
+            contentView.addSubview(view)
+            return view
+        }
+        contentSize = contentView.bounds.size
+        if bounds.width > 1, contentView.bounds.width > 1 {
+            let minimum = ZoomMath.minimumZoom(
+                pageWidth: Double(contentView.bounds.width),
+                viewportWidth: Double(bounds.width)
+            )
+            minimumZoomScale = CGFloat(minimum)
+            maximumZoomScale = CGFloat(ZoomMath.maxZoom)
+            let clamped = ZoomMath.clampZoom(Double(zoom), minimum: minimum)
+            setZoomScale(CGFloat(clamped), animated: false)
+            contentSize = contentView.frame.size
+            updateCentering()
+            restoreViewportCenter(to: center)
+            snapPageOrigins()
+        }
+        applyingFit = false
+    }
+
     /// Opening zoom, and the zoom after a rotation: the page is as wide as the viewport.
     func fitWidth() {
         guard bounds.width > 1, contentView.bounds.width > 1 else { return }

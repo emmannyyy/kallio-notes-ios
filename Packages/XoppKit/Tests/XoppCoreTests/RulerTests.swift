@@ -41,4 +41,9 @@ final class RulerTests: XCTestCase {
         expectClose(snapRulerAngle((44 * .pi) / 180), .pi / 4)
         expectClose(snapRulerAngle((40 * .pi) / 180), (40 * .pi) / 180)
     }
+
+    func testNonFiniteDegreesDoNotTrap() {
+        XCTAssertEqual(formatDegrees(.nan), "0°")
+        XCTAssertEqual(formatDegrees(.infinity), "0°")
+    }
 }

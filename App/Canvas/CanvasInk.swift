@@ -301,11 +301,14 @@ extension CanvasViewController {
 
     func performUndo() {
         guard !penDown else { return }
+        let structure = document.structureGeneration
         let before = document.pages.map(\.revision)
         let strokes = coordinator.peekUndoStrokes()
         let pages = coordinator.undo()
         cachedStrokeCounts = nil
-        if strokes.isEmpty {
+        if document.structureGeneration != structure {
+            flushPageIndexCaches()
+        } else if strokes.isEmpty {
             for page in pages { invalidatePageTiles(page) }
         } else {
             for item in strokes {
@@ -320,10 +323,18 @@ extension CanvasViewController {
 
     func performRedo() {
         guard !penDown else { return }
+        let structure = document.structureGeneration
         let before = document.pages.map(\.revision)
         let strokes = coordinator.peekRedoStrokes()
         _ = coordinator.redo()
         cachedStrokeCounts = nil
+        if document.structureGeneration != structure {
+            flushPageIndexCaches()
+            markFrameDirty()
+            sync(.settled)
+            publishDebug()
+            return
+        }
         for item in strokes {
             guard scrollView.pageViews.indices.contains(item.page) else { continue }
             let from = item.page < before.count ? before[item.page] : 0

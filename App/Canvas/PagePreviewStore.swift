@@ -10,14 +10,15 @@ final class PagePreviewStore {
     private struct Key: Hashable {
         var page: Int
         var revision: Int
+        var structure: Int
     }
 
     private var images: [Key: CGImage] = [:]
     private var order: [Key] = []
     private var bytes = 0
 
-    func image(page: Int, revision: Int) -> CGImage? {
-        let key = Key(page: page, revision: revision)
+    func image(page: Int, revision: Int, structure: Int) -> CGImage? {
+        let key = Key(page: page, revision: revision, structure: structure)
         guard let image = images[key] else { return nil }
         if let index = order.firstIndex(of: key) {
             order.remove(at: index)
@@ -26,8 +27,8 @@ final class PagePreviewStore {
         return image
     }
 
-    func store(page: Int, revision: Int, image: CGImage) {
-        let key = Key(page: page, revision: revision)
+    func store(page: Int, revision: Int, structure: Int, image: CGImage) {
+        let key = Key(page: page, revision: revision, structure: structure)
         if let previous = images.removeValue(forKey: key) {
             bytes -= Self.bytes(of: previous)
             order.removeAll { $0 == key }
@@ -36,6 +37,12 @@ final class PagePreviewStore {
         order.append(key)
         bytes += Self.bytes(of: image)
         evict()
+    }
+
+    func removeAll() {
+        images.removeAll()
+        order.removeAll()
+        bytes = 0
     }
 
     /// Memory warning: keep only the pages still on screen.

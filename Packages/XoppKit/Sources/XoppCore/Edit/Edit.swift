@@ -79,6 +79,7 @@ public func insertStroke(
     return edit
 }
 
+/// Does not bump `generation`. The ink edit that called this is what marks the file dirty.
 private func ensureTopLayer(_ page: Page) {
     guard page.layers.isEmpty else { return }
     let node = XmlElement(name: "layer")

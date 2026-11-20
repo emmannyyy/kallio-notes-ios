@@ -25,6 +25,35 @@ final class M4GoldenTests: XCTestCase {
         try assertPieces(golden.eraser[1], splitStroke(horizontal, 50, 0, 5))
     }
 
+    func testThickerEraserCasesMatchWithin1e9() throws {
+        let golden = try loadM4()
+        for row in golden.eraserCases {
+            let stroke = Stroke(
+                tool: "pen",
+                color: black,
+                width: row.width,
+                points: row.points.map { StrokePoint(x: $0.x, y: $0.y, z: $0.z) },
+                cap: try XCTUnwrap(CapStyle(rawValue: row.cap), row.name)
+            )
+            try assertOptionalPieces(row.name, row.pieces, splitStroke(stroke, row.x, row.y, row.half))
+        }
+        let strokes = golden.eraserStress.strokes.map { row in
+            Stroke(
+                tool: "pen",
+                color: black,
+                width: row.width,
+                points: row.points.map { StrokePoint(x: $0.x, y: $0.y, z: $0.z) },
+                cap: CapStyle(rawValue: row.cap) ?? .round
+            )
+        }
+        XCTAssertEqual(strokes.count, 30)
+        XCTAssertGreaterThanOrEqual(golden.eraserStress.trials.count, 200)
+        for trial in golden.eraserStress.trials {
+            let stroke = strokes[trial.index]
+            try assertOptionalPieces("stress \(trial.index)", trial.pieces, splitStroke(stroke, trial.x, trial.y, trial.half))
+        }
+    }
+
     func testRecogniserVectorsMatchWithin1e9() throws {
         let golden = try loadM4()
         XCTAssertEqual(golden.recognize.map(\.name), ["line", "circle", "ellipse", "rectangle", "triangle", "s"])
@@ -118,6 +147,8 @@ final class M4GoldenTests: XCTestCase {
 private struct M4File: Decodable {
     var documents: [M4Document]
     var eraser: [M4Eraser]
+    var eraserCases: [M4EraserCase]
+    var eraserStress: M4EraserStress
     var recognize: [M4Recognize]
     var rotateStroke: [M4XYZ]
     var scaleStroke: M4Scale
@@ -134,6 +165,36 @@ private struct M4Document: Decodable {
 private struct M4Eraser: Decodable {
     var name: String
     var pieces: [[M4XYZ]]
+}
+
+private struct M4EraserCase: Decodable {
+    var name: String
+    var cap: String
+    var width: Double
+    var points: [M4XYZ]
+    var x: Double
+    var y: Double
+    var half: Double
+    var pieces: [[M4XYZ]]?
+}
+
+private struct M4StressStroke: Decodable {
+    var cap: String
+    var width: Double
+    var points: [M4XYZ]
+}
+
+private struct M4StressTrial: Decodable {
+    var index: Int
+    var x: Double
+    var y: Double
+    var half: Double
+    var pieces: [[M4XYZ]]?
+}
+
+private struct M4EraserStress: Decodable {
+    var strokes: [M4StressStroke]
+    var trials: [M4StressTrial]
 }
 
 private struct M4Recognize: Decodable {
@@ -172,6 +233,30 @@ private struct M4TextScale: Decodable {
 private func loadM4() throws -> M4File {
     let url = try XCTUnwrap(Bundle.module.url(forResource: "m4", withExtension: "json", subdirectory: "Fixtures/goldens"))
     return try JSONDecoder().decode(M4File.self, from: Data(contentsOf: url))
+}
+
+private func assertOptionalPieces(
+    _ name: String,
+    _ expected: [[M4XYZ]]?,
+    _ actual: [Stroke]?,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) throws {
+    if expected == nil {
+        XCTAssertNil(actual, name, file: file, line: line)
+        return
+    }
+    let pieces = try XCTUnwrap(actual, name, file: file, line: line)
+    let want = try XCTUnwrap(expected, name, file: file, line: line)
+    XCTAssertEqual(pieces.count, want.count, name, file: file, line: line)
+    for (stroke, points) in zip(pieces, want) {
+        XCTAssertEqual(stroke.points.count, points.count, name, file: file, line: line)
+        for (point, expectedPoint) in zip(stroke.points, points) {
+            XCTAssertEqual(point.x, expectedPoint.x, accuracy: 1e-9, name, file: file, line: line)
+            XCTAssertEqual(point.y, expectedPoint.y, accuracy: 1e-9, name, file: file, line: line)
+            XCTAssertEqual(point.z, expectedPoint.z, accuracy: 1e-9, name, file: file, line: line)
+        }
+    }
 }
 
 private func assertPieces(_ row: M4Eraser, _ actual: [Stroke]?, file: StaticString = #filePath, line: UInt = #line) throws {

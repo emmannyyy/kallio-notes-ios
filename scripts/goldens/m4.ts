@@ -265,9 +265,102 @@ if (!even || even.kind !== "text") {
   process.exit(1);
 }
 
+function mulberry32(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function inkStroke(cap: "round" | "butt" | "square", points: { x: number; y: number; z: number }[], width = 2): StrokeModel {
+  return {
+    kind: "stroke",
+    tool: "pen",
+    color: { r: 0, g: 0, b: 0, a: 255 },
+    width,
+    points,
+    fill: -1,
+    cap,
+    dashes: [],
+  };
+}
+
+const closedLoop = inkStroke("round", [
+  { x: 0, y: 0, z: -1 },
+  { x: 100, y: 0, z: -1 },
+  { x: 100, y: 80, z: -1 },
+  { x: 0, y: 80, z: -1 },
+  { x: 0.1, y: 0.05, z: -1 },
+]);
+const buttLine = inkStroke("butt", [
+  { x: 0, y: 10, z: -1 },
+  { x: 80, y: 10, z: -1 },
+]);
+const squareLine = inkStroke("square", [
+  { x: 0, y: 20, z: -1 },
+  { x: 80, y: 20, z: -1 },
+]);
+const onePoint = inkStroke("round", [{ x: 12, y: 14, z: -1 }]);
+
+function namedErase(name: string, stroke: StrokeModel, x: number, y: number, half: number) {
+  const parts = splitStroke(stroke, x, y, half);
+  return {
+    name,
+    cap: stroke.cap,
+    width: stroke.width,
+    points: piece(stroke),
+    x,
+    y,
+    half,
+    pieces: parts ? parts.map(piece) : null,
+  };
+}
+
+const rand = mulberry32(0x4d34);
+const stressCaps = ["round", "butt", "square"] as const;
+const stressStrokes = Array.from({ length: 30 }, (_, i) => {
+  const n = i % 7 === 0 ? 1 : 4 + (i % 5);
+  const x0 = rand() * 180;
+  const y0 = rand() * 80;
+  const points = [];
+  for (let k = 0; k < n; k++) {
+    points.push({ x: x0 + rand() * 40, y: y0 + rand() * 30, z: k === n - 1 ? -1 : rand() * 2 });
+  }
+  if (i % 4 === 0 && points.length >= 3) {
+    const first = points[0]!;
+    points.push({ x: first.x + 0.05, y: first.y - 0.04, z: -1 });
+  }
+  return inkStroke(stressCaps[i % 3]!, points, 0.5 + (i % 5) * 0.4);
+});
+const stressTrials = [];
+for (let t = 0; t < 200; t++) {
+  const index = Math.floor(rand() * stressStrokes.length);
+  const stroke = stressStrokes[index]!;
+  const x = rand() * 220 - 10;
+  const y = rand() * 140 - 10;
+  const half = 1 + rand() * 8;
+  const parts = splitStroke(stroke, x, y, half);
+  stressTrials.push({ index, x, y, half, pieces: parts ? parts.map(piece) : null });
+}
+
+const eraserCases = [
+  namedErase("closed-loop", closedLoop, 0, 40, 6),
+  namedErase("butt", buttLine, 40, 10, 4),
+  namedErase("square", squareLine, 40, 20, 4),
+  namedErase("one-point", onePoint, 12, 14, 3),
+];
+
 const golden = {
   documents,
   eraser,
+  eraserCases,
+  eraserStress: {
+    strokes: stressStrokes.map((stroke) => ({ cap: stroke.cap, width: stroke.width, points: piece(stroke) })),
+    trials: stressTrials,
+  },
   recognize,
   rotateStroke: piece(turned),
   scaleStroke: {

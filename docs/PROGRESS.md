@@ -431,7 +431,7 @@ Pure Swift. No app build and no simulator: the data volume is too full to boot o
 - Recogniser and shapes: the six rough inputs (line, circle, ellipse, rectangle, triangle, an S that stays ink) match the web within 1e-9. Shapes are plain pen strokes.
 - Ruler: centimetres, edge lock, and 15° snapping.
 - Select: lasso and rectangle hits, move, delete, recolour, paste, duplicate, cross-page move, scale, and rotate. Scale ×2 doubles a stroke's box and widths and a text's size.
-- Structure: add, rename, reorder, and delete layers; insert, duplicate, move, and delete pages. `undoIsStructural` is true for those steps. Each splice bumps the page revision; `pushStructure`, undo, and redo bump `generation`.
+- Structure: add, rename, reorder, and delete layers; insert, duplicate, move, and delete pages. `undoIsStructural` is true for those steps. A layer splice bumps that page's revision. A page insert, delete, move, or duplicate bumps `structureGeneration` (and so do their undo and redo); the pages that only shifted index keep their revisions. `pushStructure`, undo, and redo bump `generation`.
 - Goldens in `Fixtures/goldens/m4.json`, from `scripts/goldens/m4.ts`. Erase, add-layer, and insert-page XML match the web byte for byte. Moving an image matches the web once the kept `<attachment>` child is ignored; the path is still in the file.
 
 Not built, on purpose: the eraser ring, Pencil double-tap, hold-to-snap and shape-tool controllers, the ruler view, the selection sprite and action bar, the layer panel, and page menus. `movePages`, `deletePages`, `duplicatePages`, and paper templates stay with M4j.
@@ -462,6 +462,15 @@ Deviations:
 - Generated eraser and squiggle replays are code (`erase-split`, `erase-squiggle`, `erase-dense`). `StrokeReplay.load` uses that code when there is no JSON file.
 
 iPad check: the ring follows the nib and appears on Pencil hover; erasing a dense page stays smooth; a scratch-out removes a word and "mmm" stays ink; double-tap switches to the eraser and back, matching Settings → Apple Pencil.
+
+### M4 review fixes
+
+`scripts/test.sh`: 326 tests, 0 failures (316 before, 10 new). Release `HitPerfTests`: a 360-point lasso over 5,000 strokes passed in 0.002 s (limit 20 ms).
+
+- Lasso and rectangle hits reject a stroke whose box misses, and `strokeHalfWidth` reads `bounds.maxWidth`. A miss over 2,000 strokes walks 0 points.
+- `structureGeneration` rises on page insert, delete, move, and duplicate, and on their undo and redo. The pages that only changed index keep their revisions. Tile, preview, and frame keys include it. A structural undo drops those caches and lays the pages out again.
+- Xournal++ 1.2 aborted on a matrix-only image (`Attribute "left" could not be parsed as double`, exit 133). The same image with the rotated bounding box plus `matrix` exported a PNG. Unrotated images stay byte-equal to the web.
+- Selection replaces are one pass over the layer. `rotateSelection` exists. Duplicate indexes apply once. `erasePointWalks` is debug-only. Hiding a layer touches the page and does not bump `generation`. Non-finite degrees and fill do not trap. Eraser goldens add a closed loop, butt and square caps, a one-point stroke, and 200 seeded passes over 30 strokes.
 
 ## M5a — Sync rules
 

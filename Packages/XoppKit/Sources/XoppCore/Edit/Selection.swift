@@ -33,6 +33,26 @@ private func layerElement(_ document: XoppDocument, _ selection: Selection, _ in
     return item(layer.elements, index)
 }
 
+/// Map each unique index once. `nil` leaves that element alone. High index first.
+private func replaceMapped(
+    _ document: XoppDocument,
+    _ selection: Selection,
+    _ map: (Element) -> Element?
+) throws -> [Edit] {
+    var replacements: [ElementReplacement] = []
+    for index in Set(selection.indexes) {
+        guard let element = layerElement(document, selection, index),
+              let next = map(element) else { continue }
+        replacements.append(ElementReplacement(index: index, next: next))
+    }
+    return try replaceElements(
+        document,
+        pageIndex: selection.pageIndex,
+        layerIndex: selection.layerIndex,
+        replacements: replacements
+    )
+}
+
 public func moveSelection(
     _ document: XoppDocument,
     _ selection: Selection,
@@ -40,49 +60,27 @@ public func moveSelection(
     _ dy: Double
 ) throws -> [Edit] {
     if dx == 0 && dy == 0 { return [] }
-    var edits: [Edit] = []
-    for index in selection.indexes.sorted(by: >) {
-        guard let element = layerElement(document, selection, index), element.kind != "unknown" else { continue }
-        edits.append(try replaceElement(
-            document,
-            pageIndex: selection.pageIndex,
-            layerIndex: selection.layerIndex,
-            index: index,
-            next: translateElement(element, dx, dy)
-        ))
+    return try replaceMapped(document, selection) { element in
+        element.kind == "unknown" ? nil : translateElement(element, dx, dy)
     }
-    return edits
 }
 
 public func deleteSelection(_ document: XoppDocument, _ selection: Selection) throws -> [Edit] {
-    var edits: [Edit] = []
-    for index in Set(selection.indexes).sorted(by: >) {
-        guard layerElement(document, selection, index) != nil else { continue }
-        edits.append(try replaceElement(
-            document,
-            pageIndex: selection.pageIndex,
-            layerIndex: selection.layerIndex,
-            index: index,
-            next: nil
-        ))
+    let indexes = Set(selection.indexes)
+    let replacements = indexes.compactMap { index -> ElementReplacement? in
+        guard layerElement(document, selection, index) != nil else { return nil }
+        return ElementReplacement(index: index, next: nil)
     }
-    return edits
+    return try replaceElements(
+        document,
+        pageIndex: selection.pageIndex,
+        layerIndex: selection.layerIndex,
+        replacements: replacements
+    )
 }
 
 public func recolorSelection(_ document: XoppDocument, _ selection: Selection, _ color: Rgba) throws -> [Edit] {
-    var edits: [Edit] = []
-    for index in selection.indexes.sorted(by: >) {
-        guard let element = layerElement(document, selection, index),
-              let next = recolorElement(element, color) else { continue }
-        edits.append(try replaceElement(
-            document,
-            pageIndex: selection.pageIndex,
-            layerIndex: selection.layerIndex,
-            index: index,
-            next: next
-        ))
-    }
-    return edits
+    try replaceMapped(document, selection) { recolorElement($0, color) }
 }
 
 public func restyleSelection(
@@ -91,33 +89,17 @@ public func restyleSelection(
     width: Double? = nil,
     textSize: Double? = nil
 ) throws -> [Edit] {
-    var edits: [Edit] = []
-    for index in selection.indexes.sorted(by: >) {
-        guard let element = layerElement(document, selection, index) else { continue }
-        let next: Element?
-        if case .stroke = element, let width {
-            next = setStrokeWidth(element, width)
-        } else if case .text = element, let textSize {
-            next = setTextSize(element, textSize)
-        } else {
-            next = nil
-        }
-        guard let next else { continue }
-        edits.append(try replaceElement(
-            document,
-            pageIndex: selection.pageIndex,
-            layerIndex: selection.layerIndex,
-            index: index,
-            next: next
-        ))
+    try replaceMapped(document, selection) { element in
+        if case .stroke = element, let width { return setStrokeWidth(element, width) }
+        if case .text = element, let textSize { return setTextSize(element, textSize) }
+        return nil
     }
-    return edits
 }
 
 public func copySelection(_ document: XoppDocument, _ selection: Selection) -> [Element] {
     guard let page = item(document.pages, selection.pageIndex),
           let layer = item(page.layers, selection.layerIndex) else { return [] }
-    return selection.indexes.sorted().compactMap { index -> Element? in
+    return Set(selection.indexes).sorted().compactMap { index -> Element? in
         guard let element = item(layer.elements, index), element.kind != "unknown" else { return nil }
         return cloneElement(element)
     }
@@ -131,7 +113,7 @@ public func pasteClipboard(
     layerIndex: Int? = nil
 ) throws -> Edit {
     let nudge = pasteNudge * Double(max(1, generation))
-    let copies = clipboard.map { translateElement(cloneElement($0), nudge, nudge) }
+    let copies = clipboard.map { translateElement($0, nudge, nudge) }
     return try insertElements(document, pageIndex: pageIndex, elements: copies, preferredLayer: layerIndex)
 }
 
@@ -145,19 +127,22 @@ public func scaleSelection(
     options: ScaleOptions = ScaleOptions()
 ) throws -> [Edit] {
     if abs(sx - 1) < 1e-9 && abs(sy - 1) < 1e-9 { return [] }
-    var edits: [Edit] = []
-    for index in Set(selection.indexes).sorted(by: >) {
-        guard let element = layerElement(document, selection, index),
-              let next = scaleElement(element, sx, sy, ax, ay, options: options) else { continue }
-        edits.append(try replaceElement(
-            document,
-            pageIndex: selection.pageIndex,
-            layerIndex: selection.layerIndex,
-            index: index,
-            next: next
-        ))
+    return try replaceMapped(document, selection) { element in
+        scaleElement(element, sx, sy, ax, ay, options: options)
     }
-    return edits
+}
+
+public func rotateSelection(
+    _ document: XoppDocument,
+    _ selection: Selection,
+    _ cx: Double,
+    _ cy: Double,
+    _ angle: Double
+) throws -> [Edit] {
+    if angle == 0 { return [] }
+    return try replaceMapped(document, selection) { element in
+        rotateElement(element, cx, cy, angle)
+    }
 }
 
 public func moveSelectionToPage(

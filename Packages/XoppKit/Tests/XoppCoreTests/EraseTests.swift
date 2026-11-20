@@ -63,11 +63,15 @@ final class EraseTests: XCTestCase {
             _ = try insertStroke(document, pageIndex: 0, stroke: gridLine(x, y, x + 25, y + 8))
         }
         XCTAssertTrue(eraseAt(document, pageIndex: 0, 1900, 1900, 5, .standard).isEmpty)
+        #if DEBUG
         erasePointWalks = 0
+        #endif
         XCTAssertTrue(eraseAt(document, pageIndex: 0, 1900, 1900, 5, .standard).isEmpty)
         XCTAssertTrue(eraseAt(document, pageIndex: 0, 1900, 1900, 5, .stroke).isEmpty)
         XCTAssertTrue(eraseAt(document, pageIndex: 0, 45, 33, 2, .standard).isEmpty)
+        #if DEBUG
         XCTAssertEqual(erasePointWalks, 0)
+        #endif
     }
 
     func testErasesHighIndexFirstAndRedoReplaysTheSameXml() throws {

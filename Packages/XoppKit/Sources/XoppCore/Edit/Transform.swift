@@ -46,7 +46,7 @@ public func cloneElement(_ element: Element) -> Element {
 }
 
 public func translateElement(_ element: Element, _ dx: Double, _ dy: Double) -> Element {
-    switch cloneElement(element) {
+    switch element {
     case .stroke(let stroke):
         return .stroke(Stroke(
             tool: stroke.tool,

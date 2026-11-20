@@ -218,8 +218,16 @@ public enum PdfBackdropRenderer {
 /// Tile cache identity. The backdrop generation is part of the key so attaching a PDF
 /// cannot reuse the white tiles drawn while the file was missing.
 public enum TileCacheIdentity {
-    public static func id(page: Int, column: Int, row: Int, scaleKey: Int, revision: Int, backdrop: Int) -> String {
-        "t.\(page).\(column).\(row).\(scaleKey).\(revision).b\(backdrop)"
+    public static func id(
+        page: Int,
+        column: Int,
+        row: Int,
+        scaleKey: Int,
+        revision: Int,
+        backdrop: Int,
+        structure: Int = 0
+    ) -> String {
+        "t.\(page).\(column).\(row).\(scaleKey).\(revision).b\(backdrop).s\(structure)"
     }
 }
 

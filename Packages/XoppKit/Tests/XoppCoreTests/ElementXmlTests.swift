@@ -181,6 +181,26 @@ final class ElementXmlTests: XCTestCase {
         XCTAssertEqual(node.value(forAttribute: "matrix"), "0 1 -1 0 1 2")
     }
 
+    func testRotatedImageWritesTheLegacyFrameAndParsesTheMatrix() throws {
+        let matrix = Matrix(xx: 0, yx: 1, xy: -1, yy: 0, x: 40, y: 40)
+        let node = imageToNode(ImageBox(
+            kind: .image,
+            matrix: matrix,
+            legacy: LegacyFrame(left: 0, top: 0, right: 0, bottom: 0, naturalWidth: 8, naturalHeight: 8),
+            payload: PayloadRef(XmlText("QQ=="))
+        ))
+        XCTAssertEqual(node.attrs.map(\.name), ["left", "top", "right", "bottom", "natural_size", "matrix"])
+        XCTAssertEqual(node.value(forAttribute: "left"), "32")
+        XCTAssertEqual(node.value(forAttribute: "top"), "40")
+        XCTAssertEqual(node.value(forAttribute: "right"), "40")
+        XCTAssertEqual(node.value(forAttribute: "bottom"), "48")
+        XCTAssertEqual(node.value(forAttribute: "matrix"), "0 1 -1 0 40 40")
+        let again = try roundTrip(node)
+        guard case .image(let parsed) = again else { return XCTFail("expected an image") }
+        XCTAssertEqual(parsed.matrix, matrix)
+        XCTAssertNil(parsed.legacy)
+    }
+
     private func roundTrip(_ node: XmlElement) throws -> Element {
         let document = try parseXml("""
         <?xml version="1.0" standalone="no"?>

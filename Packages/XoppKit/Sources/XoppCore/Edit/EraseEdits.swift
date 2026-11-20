@@ -52,15 +52,17 @@ public func eraseAt(
                 positions!.append(offset)
             }
         }
-        guard let at = positions?[index] else {
-            preconditionFailure("layer element \(index) is missing")
+        guard let at = item(positions ?? [], index),
+              let node = layer.node.children[at].element else {
+            index -= 1
+            continue
         }
         let inserted = parts.map { Piece(model: .stroke($0), node: strokeToNode($0)) }
         let edit = Edit(
             pageIndex: pageIndex,
             layerIndex: layerIndex,
             index: index,
-            removed: [Piece(model: .stroke(stroke), node: layer.node.children[at].element!)],
+            removed: [Piece(model: .stroke(stroke), node: node)],
             inserted: inserted
         )
         layer.node.children.remove(at: at)

@@ -99,6 +99,7 @@ public func formatCm(_ pt: Double) -> String {
 }
 
 public func formatDegrees(_ angle: Double) -> String {
+    guard angle.isFinite else { return "0°" }
     var deg = Int(jsRound((angle * 180) / .pi)) % 360
     if deg > 180 { deg -= 360 }
     if deg <= -180 { deg += 360 }

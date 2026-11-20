@@ -155,6 +155,52 @@ final class StructureTests: XCTestCase {
         XCTAssertEqual(strokes(0), 0)
     }
 
+    func testDeletePageBumpsStructureGenerationAndLeavesRevisions() throws {
+        let document = try loadModel(solidDoc())
+        _ = insertPage(document, 1, try makeInsertedPage(document.pages[0]))
+        _ = insertPage(document, 2, try makeInsertedPage(document.pages[0]))
+        XCTAssertEqual(document.pages.count, 3)
+        let before = document.structureGeneration
+        let kept = document.pages.dropFirst().map(\.revision)
+        let step = try XCTUnwrap(deletePage(document, 0))
+        XCTAssertGreaterThan(document.structureGeneration, before)
+        XCTAssertEqual(document.pages.map(\.revision), kept)
+        let history = History()
+        history.pushStructure(step, document: document, pages: [0, 1])
+        let afterDelete = document.structureGeneration
+        _ = history.undo(document)
+        XCTAssertGreaterThan(document.structureGeneration, afterDelete)
+        XCTAssertEqual(document.pages.count, 3)
+        let afterUndo = document.structureGeneration
+        _ = history.redo(document)
+        XCTAssertGreaterThan(document.structureGeneration, afterUndo)
+        XCTAssertEqual(document.pages.count, 2)
+        let moved = try XCTUnwrap(movePage(document, from: 1, to: 0))
+        XCTAssertGreaterThan(document.structureGeneration, afterUndo)
+        history.pushStructure(moved, document: document, pages: [0, 1])
+        let afterMove = document.structureGeneration
+        _ = history.undo(document)
+        XCTAssertGreaterThan(document.structureGeneration, afterMove)
+    }
+
+    func testHidingALayerBumpsRevisionAndNotGeneration() throws {
+        let document = try loadModel(solidDoc())
+        let page = document.pages[0]
+        let revision = page.revision
+        let generation = document.generation
+        setLayerVisible(page, 0, false)
+        XCTAssertFalse(page.layers[0].visible)
+        XCTAssertGreaterThan(page.revision, revision)
+        XCTAssertEqual(document.generation, generation)
+        let again = page.revision
+        setLayerVisible(page, 0, false)
+        XCTAssertEqual(page.revision, again)
+        setLayerVisible(page, 0, true)
+        XCTAssertTrue(page.layers[0].visible)
+        XCTAssertGreaterThan(page.revision, again)
+        XCTAssertEqual(document.generation, generation)
+    }
+
     func testRefusesToDeleteTheOnlyPage() throws {
         let document = try loadModel(solidDoc())
         XCTAssertNil(deletePage(document, 0))

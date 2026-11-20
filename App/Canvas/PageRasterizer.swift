@@ -18,6 +18,8 @@ final class PageRasterizer {
         var revision: Int
         /// Backdrop generation. Changes when a PDF is attached or the store is cleared.
         var backdrop: Int
+        /// Page-list generation. A delete or move must not reuse another page's tiles.
+        var structure: Int
 
         var id: String {
             TileCacheIdentity.id(
@@ -26,7 +28,8 @@ final class PageRasterizer {
                 row: row,
                 scaleKey: scaleKey,
                 revision: revision,
-                backdrop: backdrop
+                backdrop: backdrop,
+                structure: structure
             )
         }
 
@@ -234,10 +237,11 @@ final class PageRasterizer {
         priority: Int,
         handle: PdfDocumentHandle?,
         epoch: Int,
+        structure: Int,
         counters: PerfCounters,
         deliver: @escaping (Int, Int, CGImage) -> Void
     ) {
-        let id = "p.\(page).\(snapshot.revision).b\(epoch)"
+        let id = previewID(page: page, revision: snapshot.revision, backdrop: epoch, structure: structure)
         let revision = snapshot.revision
         let scale = snapshot.width > 0 ? Double(pixelWidth) / snapshot.width : 1
         let region = CGRect(x: 0, y: 0, width: snapshot.width, height: snapshot.height)
@@ -271,8 +275,8 @@ final class PageRasterizer {
         }
     }
 
-    func previewID(page: Int, revision: Int, backdrop: Int) -> String {
-        "p.\(page).\(revision).b\(backdrop)"
+    func previewID(page: Int, revision: Int, backdrop: Int, structure: Int) -> String {
+        "p.\(page).\(revision).b\(backdrop).s\(structure)"
     }
 
     /// Whole-page backdrop under the cap, or one shared region once the zoom passes it.

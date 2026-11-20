@@ -116,6 +116,8 @@ private func clampActive(_ page: Page, _ index: Int) {
 }
 
 /// The page's layer called `name`, or a new one on top. Not an undo step.
+/// This changes the tree without bumping `generation`. An ink edit always follows,
+/// and that edit is what marks the document dirty.
 public func namedLayer(_ page: Page, _ name: String) -> Int {
     if let found = page.layers.firstIndex(where: { $0.name == name }) { return found }
     if page.layers.isEmpty { spliceLayers(page, 0, 0, [blankLayer()]) }
@@ -239,9 +241,18 @@ public func renameLayer(
 private func splicePages(_ document: XoppDocument, _ index: Int, _ removeCount: Int, _ inserted: [Page]) {
     let before = document.pages
     document.pages.replaceSubrange(index..<(index + removeCount), with: inserted)
+    document.bumpStructure()
     spliceNamed(document.xml.root, "page", index, removeCount, inserted.map { .element($0.node) })
     for page in inserted { page.touch() }
     carryPdfFilename(document, previous: before)
+}
+
+/// Hide or show a layer. Touches the page so tiles keyed by revision drop the old ink.
+/// Visibility is not saved, so this does not bump `generation`.
+public func setLayerVisible(_ page: Page, _ index: Int, _ visible: Bool) {
+    guard let layer = item(page.layers, index), layer.visible != visible else { return }
+    layer.visible = visible
+    page.touch()
 }
 
 private func backgroundForInsert(_ source: Page) -> XmlElement {

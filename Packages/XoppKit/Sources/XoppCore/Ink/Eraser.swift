@@ -5,7 +5,9 @@ import Foundation
 /// Standard: padded box, cut out the middle, keep the pieces.
 
 /// How many times an erase call walked a stroke's points. A box miss leaves this alone.
+#if DEBUG
 var erasePointWalks = 0
+#endif
 
 private let closedStrokeDistance = 0.3
 
@@ -308,7 +310,9 @@ public func strokeHitsEraser(_ stroke: Stroke, _ x: Double, _ y: Double, _ half:
     if x < box.minX - reach || x > box.maxX + reach || y < box.minY - reach || y > box.maxY + reach {
         return false
     }
+    #if DEBUG
     erasePointWalks += 1
+    #endif
     let points = stroke.points
     let x1 = x - half
     let x2 = x + half
@@ -341,7 +345,9 @@ public func splitStroke(_ stroke: Stroke, _ x: Double, _ y: Double, _ halfSize: 
     let pad = halfSize + paddingCoefficient(stroke.cap) * stroke.width
     let outer = square(x, y, pad)
     if bboxMisses(stroke, outer) { return nil }
+    #if DEBUG
     erasePointWalks += 1
+    #endif
     let points = stroke.points
     if points.count < 2 {
         if points.count == 1 && inside(points[0].x, points[0].y, square(x, y, halfSize)) { return [] }

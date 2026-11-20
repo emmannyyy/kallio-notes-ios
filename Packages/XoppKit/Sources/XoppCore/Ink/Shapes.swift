@@ -181,7 +181,7 @@ private func plainStroke(
 public let closedShapes: Set<String> = ["rect", "circle", "ellipse", "triangle", "polygon"]
 
 public func shapeFill(_ kind: String, _ fill: Double) -> Int {
-    guard closedShapes.contains(kind), fill >= 0 else { return -1 }
+    guard closedShapes.contains(kind), fill.isFinite, fill >= 0 else { return -1 }
     return max(0, min(255, Int(jsRound(fill))))
 }
 

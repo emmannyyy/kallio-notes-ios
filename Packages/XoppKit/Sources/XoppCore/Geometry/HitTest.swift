@@ -69,9 +69,19 @@ private func segmentHitsBox(_ a: Pt, _ b: Pt, _ box: Box) -> Bool {
     return boxEdges.contains { segmentsIntersect(a, b, corners[$0.0], corners[$0.1]) }
 }
 
+#if DEBUG
+/// How many stroke points a hit test walked. A box miss leaves this alone.
+var hitPointWalks = 0
+#endif
+
 private func strokeHitsRect(_ stroke: Stroke, _ rect: Box) -> Bool {
+    guard let b = stroke.bounds else { return false }
     let grown = expandBox(rect, strokeHalfWidth(stroke))
+    if b.maxX < grown.minX || b.minX > grown.maxX || b.maxY < grown.minY || b.minY > grown.maxY { return false }
     let points = stroke.points
+    #if DEBUG
+    hitPointWalks += points.count
+    #endif
     for index in 0..<points.count {
         let point = points[index]
         if boxContains(grown, point.x, point.y) { return true }
@@ -87,6 +97,9 @@ private func strokeHitsRect(_ stroke: Stroke, _ rect: Box) -> Bool {
 
 private func strokeHitsLasso(_ stroke: Stroke, _ poly: [Pt]) -> Bool {
     let points = stroke.points
+    #if DEBUG
+    hitPointWalks += points.count
+    #endif
     for index in 0..<points.count {
         let point = points[index]
         if pointInPolygon(point.x, point.y, poly) { return true }
@@ -113,16 +126,28 @@ public func elementHitsRect(
     return boxesIntersect(box, rect)
 }
 
+func elementHitsLasso(
+    _ element: Element,
+    _ poly: [Pt],
+    polyBox: Box,
+    measure: TextMeasure,
+    imageSize: ImageMeasure? = nil
+) -> Bool {
+    guard poly.count >= 3 else { return false }
+    guard let box = elementBox(element, measure: measure, imageSize: imageSize),
+          boxesIntersect(box, polyBox) else { return false }
+    if case .stroke(let stroke) = element, strokeHitsLasso(stroke, poly) { return true }
+    return boxHitsPolygon(box, poly)
+}
+
 public func elementHitsLasso(
     _ element: Element,
     _ poly: [Pt],
     measure: TextMeasure,
     imageSize: ImageMeasure? = nil
 ) -> Bool {
-    guard poly.count >= 3 else { return false }
-    if case .stroke(let stroke) = element, strokeHitsLasso(stroke, poly) { return true }
-    guard let box = elementBox(element, measure: measure, imageSize: imageSize) else { return false }
-    return boxHitsPolygon(box, poly)
+    guard let polyBox = aabbOf(poly) else { return false }
+    return elementHitsLasso(element, poly, polyBox: polyBox, measure: measure, imageSize: imageSize)
 }
 
 /// Topmost element on the layer whose box contains the point. `-1` when nothing does.
@@ -161,7 +186,10 @@ public func indexesInLasso(
     measure: TextMeasure,
     imageSize: ImageMeasure? = nil
 ) -> [Int] {
-    elements.indices.filter { elementHitsLasso(elements[$0], poly, measure: measure, imageSize: imageSize) }
+    guard let polyBox = aabbOf(poly) else { return [] }
+    return elements.indices.filter {
+        elementHitsLasso(elements[$0], poly, polyBox: polyBox, measure: measure, imageSize: imageSize)
+    }
 }
 
 /// What a tap with the select tool picks. Strokes count only near their ink.

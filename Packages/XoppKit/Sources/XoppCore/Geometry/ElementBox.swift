@@ -90,13 +90,9 @@ func aabbOf(_ points: [Pt]) -> Box? {
 }
 
 /// Half the widest point. Pressure strokes can be wider than their nominal width.
+/// `bounds.maxWidth` already holds `max(width, largest positive z)`, so this does not walk the points.
 public func strokeHalfWidth(_ stroke: Stroke) -> Double {
-    var widest = 0.0
-    for point in stroke.points where point.z > widest {
-        widest = point.z
-    }
-    let ink = widest > 0 ? max(widest, stroke.width) : stroke.width
-    return max(ink, 0.8) / 2
+    max(stroke.bounds?.maxWidth ?? stroke.width, 0.8) / 2
 }
 
 /// The stroke's box, padded by its widest point all round.

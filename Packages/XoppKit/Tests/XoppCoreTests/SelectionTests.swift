@@ -527,6 +527,54 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(plain.value(forAttribute: "x"), "10")
         XCTAssertEqual(plain.value(forAttribute: "y"), "20")
     }
+
+    func testAMissOverTwoThousandStrokesReadsNoPoints() {
+        var elements: [Element] = []
+        elements.reserveCapacity(2000)
+        for i in 0..<2000 {
+            let x = Double((i % 40) * 40)
+            let y = Double((i / 40) * 30)
+            elements.append(.stroke(Stroke(
+                tool: "pen",
+                color: black,
+                width: 1,
+                points: [StrokePoint(x: x, y: y, z: -1), StrokePoint(x: x + 20, y: y, z: -1)]
+            )))
+        }
+        #if DEBUG
+        hitPointWalks = 0
+        #endif
+        let far = Box(minX: 10_000, minY: 10_000, maxX: 10_040, maxY: 10_040)
+        XCTAssertTrue(indexesInRect(elements, far, measure: measure).isEmpty)
+        let lasso = [Pt(x: 10_000, y: 10_000), Pt(x: 10_080, y: 10_000), Pt(x: 10_040, y: 10_080)]
+        XCTAssertTrue(indexesInLasso(elements, lasso, measure: measure).isEmpty)
+        #if DEBUG
+        XCTAssertEqual(hitPointWalks, 0)
+        #endif
+    }
+
+    func testDuplicateIndexesMoveAnElementOnce() throws {
+        let document = try loadModel(blank())
+        _ = try insertStroke(document, pageIndex: 0, stroke: pen(0, 0, 30, 0))
+        _ = try moveSelection(document, Selection(pageIndex: 0, layerIndex: 0, indexes: [0, 0]), 5, 0)
+        guard case .stroke(let stroke) = document.pages[0].layers[0].elements[0] else { return XCTFail("stroke") }
+        XCTAssertEqual(stroke.points[0].x, 5)
+        XCTAssertEqual(stroke.points[1].x, 35)
+    }
+
+    func testFourQuarterTurnsRestoreTheXYForm() throws {
+        let document = try loadModel(blank())
+        _ = try insertElements(document, pageIndex: 0, elements: [.text(text(20, 30, "Hello"))])
+        let selection = Selection(pageIndex: 0, layerIndex: 0, indexes: [0])
+        for _ in 0..<4 {
+            _ = try rotateSelection(document, selection, 0, 0, .pi / 2)
+        }
+        guard case .text(let back) = document.pages[0].layers[0].elements[0] else { return XCTFail("text") }
+        let node = textToNode(back)
+        XCTAssertNil(node.value(forAttribute: "matrix"))
+        XCTAssertNotNil(node.value(forAttribute: "x"))
+        XCTAssertNotNil(node.value(forAttribute: "y"))
+    }
 }
 
 private func blank() -> String {

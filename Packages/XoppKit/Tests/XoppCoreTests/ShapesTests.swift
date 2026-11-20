@@ -96,6 +96,12 @@ final class ShapesTests: XCTestCase {
         XCTAssertEqual(bar.width, 8.5)
         XCTAssertEqual(bar.fill, -1)
     }
+
+    func testNonFiniteFillDoesNotTrap() {
+        XCTAssertEqual(shapeFill("rect", .nan), -1)
+        XCTAssertEqual(shapeFill("rect", .infinity), -1)
+        XCTAssertEqual(shapeFill("line", 10), -1)
+    }
 }
 
 private func sign(_ value: Double) -> Double {

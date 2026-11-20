@@ -208,6 +208,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         var ranges: [String]
         var revisions: [Int]
         var epoch: Int
+        var structure: Int
     }
 
     func sync(_ event: ViewportEvent, refreshPreviews: Bool = true) {
@@ -230,7 +231,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             fast: fast,
             ranges: allowTiles ? tileRangeKeys(mounted: mounted, fast: fast) : [],
             revisions: document.pages.map(\.revision),
-            epoch: rasterizer.backdrops.epoch
+            epoch: rasterizer.backdrops.epoch,
+            structure: document.structureGeneration
         )
         if key == lastFrameKey { return }
         lastFrameKey = key
@@ -322,7 +324,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
         guard document.pages.indices.contains(page) else { return [] }
         let revision = document.pages[page].revision
-        if let image = previews.image(page: page, revision: revision) {
+        let structure = document.structureGeneration
+        if let image = previews.image(page: page, revision: revision, structure: structure) {
             if attach, scrollView.pageViews.indices.contains(page) {
                 scrollView.pageViews[page].setPreview(image)
             }
@@ -330,7 +333,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         let epoch = rasterizer.backdrops.epoch
         let handle = rasterizer.pdfDocument
-        let id = rasterizer.previewID(page: page, revision: revision, backdrop: epoch)
+        let id = rasterizer.previewID(page: page, revision: revision, backdrop: epoch, structure: structure)
         if rasterizer.hasCurrentJob(id: id) { return [id] }
         let snapshot = PageSnapshot(page: document.pages[page])
         let pixelWidth = PagePreviewStore.pixelWidth
@@ -343,11 +346,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             priority: priority,
             handle: handle,
             epoch: epoch,
+            structure: structure,
             counters: counters
         ) { [weak self] page, revision, image in
             guard let self else { return }
+            guard self.document.structureGeneration == structure else { return }
             guard page < self.document.pages.count, self.document.pages[page].revision == revision else { return }
-            self.previews.store(page: page, revision: revision, image: image)
+            self.previews.store(page: page, revision: revision, structure: structure, image: image)
             guard self.scrollView.mountedPageIndexes().contains(page) else { return }
             guard self.scrollView.pageViews.indices.contains(page) else { return }
             self.scrollView.pageViews[page].setPreview(image)
@@ -370,7 +375,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 row: spec.index.row,
                 scaleKey: PageRasterizer.TileKey.scaleKey(for: spec.scale),
                 revision: snapshot.revision,
-                backdrop: backdrop
+                backdrop: backdrop,
+                structure: document.structureGeneration
             )
             keep.insert(key.id)
             if pageView.tiles.matches(scale: spec.scale, backdrop: backdrop, revision: snapshot.revision, at: spec.index) {
@@ -399,6 +405,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     private func install(_ key: PageRasterizer.TileKey, image: CGImage) {
         guard key.backdrop == rasterizer.backdrops.epoch else { return }
+        guard key.structure == document.structureGeneration else { return }
         guard key.page < document.pages.count else { return }
         if document.pages[key.page].revision != key.revision {
             // The page changed while this bitmap was in flight (undo, then a new stroke).
@@ -1290,6 +1297,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     func markFrameDirty() {
         lastFrameKey = nil
+    }
+
+    /// Page insert, delete, move, and their undo shift every later page to a new index.
+    /// Drop every cache that is keyed by that index, then lay the pages out again.
+    func flushPageIndexCaches() {
+        rasterizer.cancelAll()
+        previews.removeAll()
+        rasterizer.backdrops.removeAll()
+        scrollView.relayout(document)
+        lastFrameKey = nil
+        cachedStrokeCounts = nil
     }
 
     static func openingDocument() -> XoppDocument {

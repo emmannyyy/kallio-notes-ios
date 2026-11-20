@@ -114,6 +114,18 @@ public func imageToNode(_ box: ImageBox) -> XmlElement {
             natural: natural
         ))
     } else if let matrix = box.matrix {
+        // Rotated or mirrored: `matrix` for 1.3, plus the frame of its bounding box so 1.2 can open the file.
+        // A PNG or JPEG payload supplies the pixel size when the legacy frame does not.
+        let frameNatural = natural ?? imagePixelSize(box)
+        if let frameNatural, frameNatural.w > 0, frameNatural.h > 0,
+           let frame = aabbOf([
+               apply(matrix, 0, 0), apply(matrix, frameNatural.w, 0),
+               apply(matrix, frameNatural.w, frameNatural.h), apply(matrix, 0, frameNatural.h),
+           ]) {
+            attrs.append(contentsOf: boxAttrs(
+                left: frame.minX, top: frame.minY, right: frame.maxX, bottom: frame.maxY, natural: frameNatural
+            ))
+        }
         attrs.append(XmlAttr(name: "matrix", value: formatMatrix(matrix)))
     } else if let legacy = box.legacy {
         attrs.append(contentsOf: boxAttrs(
