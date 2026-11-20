@@ -39,7 +39,8 @@ struct NotebookCard: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(section == nil ? "Open \(notebook.title)" : "Open \(notebook.title)")
+                .accessibilityIdentifier("notebook-\(notebook.id)")
+                .accessibilityLabel("Open \(notebook.title)")
                 Button(action: onStar) {
                     Image(systemName: notebook.starred ? "star.fill" : "star")
                         .foregroundStyle(notebook.starred ? Color.orange : LibraryPalette.muted(scheme))
@@ -66,8 +67,5 @@ struct NotebookCard: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(selected ? LibraryPalette.accent(scheme) : LibraryPalette.line(scheme), lineWidth: selected ? 2 : 1)
         )
-        .accessibilityIdentifier("notebook-\(notebook.id)")
     }
-
-    private var section: LibrarySection? { nil }
 }

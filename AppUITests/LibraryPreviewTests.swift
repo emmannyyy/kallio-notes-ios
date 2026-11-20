@@ -1,11 +1,11 @@
+import UIKit
 import XCTest
 
 /// Port of `e2e/library.pw.ts`, plus the M5d cover check, against `-xwLibraryPreview`.
 final class LibraryPreviewTests: XCTestCase {
     func testGridFolderMoveBreadcrumbAndLayout() {
         let app = launch(reset: true)
-        XCTAssertTrue(app.otherElements["library-grid"].waitForExistence(timeout: 15)
-            || app.descendants(matching: .any)["library-grid"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["library-grid"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["Open Physics"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Open Kinematics worksheet"].exists)
 
@@ -22,14 +22,15 @@ final class LibraryPreviewTests: XCTestCase {
 
         app.buttons["Actions for Kinematics worksheet"].tap()
         app.buttons["Move to…"].tap()
-        XCTAssertTrue(app.buttons["2025"].waitForExistence(timeout: 5))
-        app.buttons["2025"].tap()
-        app.buttons["Move here"].tap()
+        let moveTo = app.descendants(matching: .any)["Move to"]
+        XCTAssertTrue(moveTo.waitForExistence(timeout: 5))
+        moveTo.buttons["2025"].tap()
+        moveTo.buttons["Move here"].tap()
         XCTAssertFalse(app.buttons["Open Kinematics worksheet"].waitForExistence(timeout: 2))
 
         app.buttons["Open 2025"].tap()
         XCTAssertTrue(app.buttons["Open Kinematics worksheet"].waitForExistence(timeout: 5))
-        app.buttons["Documents"].tap()
+        app.buttons["Documents"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Open 2025"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Open Kinematics worksheet"].exists)
 
@@ -40,9 +41,11 @@ final class LibraryPreviewTests: XCTestCase {
     }
 
     func testLayoutPersistsStarTrashAndSearch() {
-        let app = launch(reset: true)
+        let app = launch(reset: true, grid: false)
         XCTAssertTrue(app.buttons["Open Marking notes"].waitForExistence(timeout: 15))
-        app.buttons["List view"].tap()
+        if app.buttons["List view"].waitForExistence(timeout: 2) {
+            app.buttons["List view"].tap()
+        }
 
         app.buttons["Favourites"].tap()
         XCTAssertTrue(app.buttons["Open Marking notes"].waitForExistence(timeout: 5))
@@ -65,7 +68,7 @@ final class LibraryPreviewTests: XCTestCase {
         XCTAssertFalse(app.buttons["Open Weekly quiz"].exists)
 
         app.terminate()
-        let again = launch(reset: false)
+        let again = launch(reset: false, grid: false)
         XCTAssertTrue(again.descendants(matching: .any)["library-list"].waitForExistence(timeout: 15))
     }
 
@@ -83,8 +86,13 @@ final class LibraryPreviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
         let updated = app.descendants(matching: .any)["cover-\(PreviewIds.kinematics)"]
         XCTAssertTrue(updated.waitForExistence(timeout: 10))
-        let saved = app.staticTexts["Saved"]
+        let saved = app.descendants(matching: .any)["cloud-status"]
         XCTAssertTrue(saved.waitForExistence(timeout: 15))
+        let savedBy = Date().addingTimeInterval(15)
+        while !saved.label.contains("Saved") && Date() < savedBy {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        XCTAssertTrue(saved.label.contains("Saved"), saved.label)
         let deadline = Date().addingTimeInterval(15)
         while updated.label != "Cover" && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
@@ -92,34 +100,65 @@ final class LibraryPreviewTests: XCTestCase {
         XCTAssertEqual(updated.label, "Cover")
     }
 
-    func testLibraryScreenshots() {
+    func testLibraryScreenshots() throws {
         let app = launch(reset: true)
         XCTAssertTrue(app.buttons["Open Marking notes"].waitForExistence(timeout: 15))
+        if app.buttons["Grid view"].waitForExistence(timeout: 2) {
+            app.buttons["Grid view"].tap()
+        }
+        let folder = URL(fileURLWithPath: "/Users/emmanuel/Desktop/All Repos/xournal-ios/docs/screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCUIDevice.shared.appearance = .light
-        shot("library-ios-light-landscape")
+        XCTAssertTrue(waitForOrientation(app, landscape: true))
+        try writeShot(folder, "library-ios-light-landscape.png")
         XCUIDevice.shared.orientation = .portrait
-        shot("library-ios-light-portrait")
-        XCUIDevice.shared.appearance = .dark
-        shot("library-ios-dark-portrait")
+        XCTAssertTrue(waitForOrientation(app, landscape: false))
+        try writeShot(folder, "library-ios-light-portrait.png")
+
+        app.terminate()
+        let dark = XCUIApplication()
+        dark.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwLibraryPreview", "1", "-xwDark", "1"]
+        dark.launch()
+        XCTAssertTrue(dark.buttons["Open Marking notes"].waitForExistence(timeout: 20))
+        if dark.buttons["Grid view"].waitForExistence(timeout: 2) {
+            dark.buttons["Grid view"].tap()
+        }
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(waitForOrientation(dark, landscape: false))
+        try writeShot(folder, "library-ios-dark-portrait.png")
         XCUIDevice.shared.orientation = .landscapeLeft
-        shot("library-ios-dark-landscape")
+        XCTAssertTrue(waitForOrientation(dark, landscape: true))
+        try writeShot(folder, "library-ios-dark-landscape.png")
     }
 
-    private func launch(reset: Bool) -> XCUIApplication {
+    private func launch(reset: Bool, grid: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         var args = ["-xwUITest", "1", "-xwLibrary", "1", "-xwLibraryPreview", "1"]
         if reset { args.append(contentsOf: ["-xwResetLibrary", "1"]) }
         app.launchArguments = args
         app.launch()
+        XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        if grid, app.buttons["Grid view"].waitForExistence(timeout: 2) {
+            app.buttons["Grid view"].tap()
+        }
         return app
     }
 
-    private func shot(_ name: String) {
-        let image = XCUIScreen.main.screenshot()
-        let url = URL(fileURLWithPath: "/Users/emmanuel/Desktop/All Repos/xournal-ios/docs/screenshots/\(name).png")
-        try? image.pngRepresentation.write(to: url)
+    private func writeShot(_ folder: URL, _ name: String) throws {
+        let image = XCUIScreen.main.screenshot().image
+        let renderer = UIGraphicsImageRenderer(size: image.size)
+        let baked = renderer.image { _ in image.draw(at: .zero) }
+        try baked.pngData()?.write(to: folder.appendingPathComponent(name))
+    }
+
+    private func waitForOrientation(_ app: XCUIApplication, landscape: Bool) -> Bool {
+        let window = app.windows.firstMatch
+        let predicate = NSPredicate { _, _ in
+            let frame = window.frame
+            return landscape ? frame.width > frame.height + 40 : frame.height > frame.width + 40
+        }
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 8) == .completed
     }
 }
 

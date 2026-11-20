@@ -23,7 +23,7 @@ struct LibrarySidebar: View {
             side("Favourites", section: .favourites, icon: "star")
             Divider().overlay(LibraryPalette.line(scheme))
             ForEach(folderTree(store.folders), id: \.folder.id) { node in
-                folderRow(node, depth: 0)
+                FolderRow(store: store, scheme: scheme, node: node, depth: 0)
             }
             Spacer(minLength: 8)
             side("Trash", section: .trash, icon: "trash")
@@ -53,7 +53,17 @@ struct LibrarySidebar: View {
         .foregroundStyle(store.section == section && store.folderId == nil ? LibraryPalette.accent(scheme) : LibraryPalette.text(scheme))
     }
 
-    private func folderRow(_ node: FolderNode, depth: Int) -> some View {
+}
+
+/// A folder and its children. A struct, because a function that returns `some View` and calls
+/// itself makes Swift treat the return type as itself and refuse to compile.
+private struct FolderRow: View {
+    var store: LibraryStore
+    var scheme: ColorScheme
+    var node: FolderNode
+    var depth: Int
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 store.openFolder(node.folder.id)
@@ -73,7 +83,7 @@ struct LibrarySidebar: View {
             .foregroundStyle(LibraryPalette.text(scheme))
             .accessibilityLabel(node.folder.name)
             ForEach(node.children, id: \.folder.id) { child in
-                folderRow(child, depth: depth + 1)
+                FolderRow(store: store, scheme: scheme, node: child, depth: depth + 1)
             }
         }
     }

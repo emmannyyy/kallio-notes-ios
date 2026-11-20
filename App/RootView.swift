@@ -42,6 +42,7 @@ struct RootView: View {
         .onChange(of: access.libraryOwnerId) { _, owner in
             model.applyAccount(owner)
         }
+        .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-xwDark") ? .dark : nil)
     }
 
     private var libraryOrEditor: some View {
