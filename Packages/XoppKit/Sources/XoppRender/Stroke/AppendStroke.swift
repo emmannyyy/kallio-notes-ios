@@ -29,6 +29,22 @@ public func appendStrokeImage(base: CGImage, stroke: Stroke, region: CGRect, sca
     bitmap.context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
     bitmap.context.restoreGState()
     bitmap.setPageTransform(scaleX: scale, scaleY: scale, originX: region.minX, originY: region.minY)
-    StrokePainter.draw(stroke, in: bitmap.context)
+    // Clip to the ink box so a long stroke does not rasterise the whole tile.
+    // The pad is wider than the antialiased fringe, so the pixels match an unclipped draw.
+    if let bounds = stroke.bounds {
+        let extra = StrokeCull.pad(for: stroke, scale: scale) + (scale > 0 ? 4 / scale : 4)
+        let box = CGRect(
+            x: bounds.minX - extra,
+            y: bounds.minY - extra,
+            width: (bounds.maxX - bounds.minX) + extra * 2,
+            height: (bounds.maxY - bounds.minY) + extra * 2
+        )
+        bitmap.context.saveGState()
+        bitmap.context.clip(to: box)
+        StrokePainter.draw(stroke, in: bitmap.context)
+        bitmap.context.restoreGState()
+    } else {
+        StrokePainter.draw(stroke, in: bitmap.context)
+    }
     return bitmap.makeImage()
 }

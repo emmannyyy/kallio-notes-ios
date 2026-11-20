@@ -180,6 +180,43 @@ final class PageRasterizer {
         }
     }
 
+    /// The tile paint, on the caller's thread. Used when pen-up has to fill at most four tiles
+    /// before the wet overlay can be cleared. Lined pages do not touch the PDF cache.
+    func renderTileImage(
+        snapshot: PageSnapshot,
+        page: Int,
+        region: CGRect,
+        cover: CGRect,
+        scale: Double,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        counters: PerfCounters
+    ) -> CGImage? {
+        guard let bitmap = BitmapContext(width: pixelWidth, height: pixelHeight) else { return nil }
+        let paint = pdfPaint(
+            handle: pdfDocument,
+            epoch: backdrops.epoch,
+            snapshot: snapshot,
+            page: page,
+            region: region,
+            cover: cover,
+            scale: scale,
+            counters: counters
+        )
+        PageRenderer.render(
+            snapshot: snapshot,
+            region: region,
+            scale: scale,
+            into: bitmap,
+            cache: images,
+            assets: assets,
+            pdf: paint
+        )
+        guard let image = bitmap.makeImage() else { return nil }
+        counters.addTileRender()
+        return image
+    }
+
     func renderPreview(
         page: Int,
         snapshot: PageSnapshot,

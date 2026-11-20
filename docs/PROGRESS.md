@@ -8,7 +8,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1a Core types and stroke builder | done | `scripts/test.sh`: 43 tests, 0 failures after the review fixes. Goldens in `Fixtures/goldens/m1a.json`. |
 | M1b Stroke painter and wet-ink planner | done | `scripts/test.sh`: 68 tests, 0 failures after the review fixes. Reference PNG `Tests/XoppRenderTests/Reference/m1b-plain.png`. |
 | M1c Canvas shell | done | `scripts/test.sh`: 75 tests, 0 failures. `CanvasShellTests` passes. Review fixes: stale tile generation, page origins on device pixels, raster tokens already pruned. |
-| M1d Wet ink and input pipeline | not started | |
+| M1d Wet ink and input pipeline | done | `scripts/test.sh`: 206 tests, 0 failures. `InkTests` passed on iPad Pro 11-inch (M5). Long-stroke wet draw p50 0.140 ms (simulator). |
 | M1e Pen feel and latency numbers | not started | |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
@@ -146,6 +146,37 @@ Simulator bugs found on that run:
 `PdfBackgroundTests` does not require the indicator to read "1 / 3". The bundled PDF pages are 100, 140 and 160 pt. At fit width on a portrait 11-inch iPad the viewport is taller than the first page, so the page nearest the centre is page 2 when the offset is at the top. The test checks page count 3, fit zoom within 1 %, and `offsetY` at the top. That matches plan section 2.5 (nearest centre), which cannot show page 1 there without a negative offset.
 
 No iPad check.
+
+## M1d — Wet ink and the input pipeline
+
+Pen and highlighter, committed without a blink. `scripts/test.sh`: 206 tests, 0 failures (unchanged; the new code is in the app). `scripts/build-app.sh` succeeded. On 20 Nov 2026, iPad Pro 11-inch (M5): `InkTests` passed, and `SmokeTests`, `CanvasShellTests`, `PdfBackgroundTests`, `ExportPdfTests` still passed.
+
+- `WetInkView` sits above the scroll view, viewport-sized, at screen scale. `InkGeometry` maps page points with `pageView.frame`, `zoomScale` and `contentOffset` frozen at pen-down, so wet pixels use the same scale as the tiles (`zoom × screen scale`).
+- `StrokeGestureRecognizer` reads `coalescedTouches` and `predictedTouches`. Sample times are `UITouch.timestamp × 1000` (uptime milliseconds, the `sampleTime` clock). Predicted samples stay out of the draft. Width is constant: pressure and the stabiliser are M1e. Points are clamped to the page where the stroke began.
+- Pen-up is one disabled `CATransaction`: `insertStroke` (revision + 1) → `appendStroke` (clipped to the ink box, new revision stamped on every tile including ones the stroke missed) → clear the overlay → `sync(.settled)`. If append cannot update a tile, at most four crossed tiles are painted on the main thread and the overlay stays until they land.
+- `sync` returns immediately while the pen is down. Pan and pinch are disabled for that stroke. Pencil touches are not scroll touches. A finger scrolls unless "Finger draws" is on.
+- The mini toolbar is pen, highlighter, fine/medium/thick, four colours, undo and redo. `canUndo` / `canRedo` update the buttons only when the value flips.
+- Replays in `App/Debug/Replays/`: `handwriting`, `long-stroke` (1000 points), `shading` (1500, back and forth), plus `twenty` and `highlighter` for the tests. `-xwReplay <name>` then the Replay button feeds `InkInputPipeline`.
+
+`InkTests` counters:
+
+| Check | Result |
+| --- | --- |
+| Finger draws on, one drag | strokes 0 → 1; undo → 0; redo → 1 (`-xwBlank`) |
+| Long stroke | `wetFullRedraws` 1, `wetTailDraws` 1000, `incrementalCommits` +1, `fullRepaints` +0, 8 tiles |
+| 20 strokes | `incrementalCommits` +20, `tileRenders` +0 |
+| Highlighter over the page's dark stroke, then a forced tile re-render | per-tile pixel hash unchanged |
+
+Wet-draw CPU for those 1000 frames is in `docs/LATENCY.md`. Simulator, not a device.
+
+Deviations:
+
+- `-xwUITest` does not turn "Finger draws" on. The existing scroll and pinch tests use that flag. The ink test taps the Finger draws button (`-xwFingerDraws` does the same). Plan section 3.5 said the flag itself enables finger drawing.
+- Palm-size and pen-quiet rejection are still M1e. This milestone only keeps the page still while a stroke is down, and keeps pencil touches off the scroll recognisers.
+- `shading.json` is in the app bundle and was not played in the UI suite.
+- A wet highlighter is opaque in the overlay; the view multiplies once at opacity 0.47. The hash test compares the appended tile with a full re-render, not the wet frame with the committed stroke.
+
+iPad check: not run.
 
 ## M2a — Read `.xopp`
 

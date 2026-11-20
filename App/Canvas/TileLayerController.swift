@@ -20,6 +20,8 @@ final class TileLayerController {
         var scale: Double
         var imageScale: Double?
         var backdrop: Int?
+        /// Page revision this bitmap belongs to. Nil until a render or an append stamps it.
+        var imageRevision: Int?
         var image: CGImage?
         var bytes: Int
         var inMargin: Bool
@@ -60,10 +62,19 @@ final class TileLayerController {
         records[index]?.imageScale
     }
 
-    /// The tile already shows this scale and this backdrop generation.
-    func matches(scale: Double, backdrop: Int, at index: TileIndex) -> Bool {
-        guard let record = records[index] else { return false }
-        return record.imageScale == scale && record.backdrop == backdrop
+    /// The tile already shows this scale, backdrop and page revision.
+    func matches(scale: Double, backdrop: Int, revision: Int, at index: TileIndex) -> Bool {
+        guard let record = records[index], record.image != nil, record.imageRevision == revision else { return false }
+        guard let shown = record.imageScale, abs(shown - scale) < 0.0001 else { return false }
+        return record.backdrop == backdrop
+    }
+
+    /// The bitmap is still valid at `revision` (the new stroke missed this tile, or it was just appended).
+    func stampRevision(_ revision: Int, except skipped: Set<TileIndex>) {
+        for (index, record) in records where !skipped.contains(index) {
+            guard record.image != nil, let shown = record.imageScale, abs(shown - record.scale) < 0.0001 else { continue }
+            record.imageRevision = revision
+        }
     }
 
     func apply(_ specs: [Spec]) {
@@ -117,16 +128,31 @@ final class TileLayerController {
         CATransaction.commit()
     }
 
-    func setImage(_ image: CGImage, scale: Double, at index: TileIndex, backdrop: Int? = nil) {
+    func setImage(
+        _ image: CGImage,
+        scale: Double,
+        at index: TileIndex,
+        backdrop: Int? = nil,
+        revision: Int? = nil,
+        transaction: Bool = true
+    ) {
         guard let record = records[index], abs(record.scale - scale) < 0.0001 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        record.image = image
-        record.imageScale = scale
-        if let backdrop { record.backdrop = backdrop }
-        record.bytes = image.width * image.height * 4
-        record.layer.contents = image
-        CATransaction.commit()
+        let apply = {
+            record.image = image
+            record.imageScale = scale
+            if let backdrop { record.backdrop = backdrop }
+            if let revision { record.imageRevision = revision }
+            record.bytes = image.width * image.height * 4
+            record.layer.contents = image
+        }
+        if transaction {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            apply()
+            CATransaction.commit()
+        } else {
+            apply()
+        }
         dropStaleIfCovered()
     }
 

@@ -26,6 +26,20 @@ public final class History {
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+    public var undoCount: Int { undoStack.count }
+    public var redoCount: Int { redoStack.count }
+
+    /// The element edits the next undo would revert. Nil when the next undo is structural.
+    public func peekUndoEdits() -> [Edit]? {
+        if case .elements(let edits) = undoStack.last { return edits }
+        return nil
+    }
+
+    /// The element edits the next redo would apply.
+    public func peekRedoEdits() -> [Edit]? {
+        if case .elements(let edits) = redoStack.last { return edits }
+        return nil
+    }
 
     /// The next undo moves pages or layers.
     public var undoIsStructural: Bool {

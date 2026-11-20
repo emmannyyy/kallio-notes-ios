@@ -5,12 +5,33 @@ import XoppRender
 
 /// The editor canvas. Builds page snapshots on the main thread and hands only those to the raster queue.
 final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
-    private var document = milestoneLinedDocument()
-    private let scrollView = DocumentScrollView()
-    private let rasterizer = PageRasterizer()
-    private let previews = PagePreviewStore()
-    private let counters = PerfCounters()
-    private let debug = DebugBridge()
+    var document = CanvasViewController.openingDocument()
+    let scrollView = DocumentScrollView()
+    let rasterizer = PageRasterizer()
+    let previews = PagePreviewStore()
+    let counters = PerfCounters()
+    let debug = DebugBridge()
+    let wetView = WetInkView()
+    let toolbar = MiniToolbar()
+    let strokeGesture = StrokeGestureRecognizer()
+    var pipeline: InkInputPipeline!
+    var coordinator: CommitCoordinator!
+    var penDown = false
+    var fingerDraws = false
+    var publishHashes = false
+    var tileEpoch = 0
+    var replayDone = false
+    var replayError: String?
+    var replayStrokes: [ReplayStroke] = []
+    var wetHold: (page: Int, tiles: Set<TileIndex>)?
+    var anchor: StrokeAnchor?
+    var drawingTool: DrawingTool = .pen
+    var inkColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+    var inkWidth = 1.41
+    var fingerDrawsLinked = false
+    let fingerButton = UIButton(type: .system)
+    let runReplayButton = UIButton(type: .system)
+    let forceRerenderButton = UIButton(type: .system)
     private let indicator = UILabel()
     private let newPdfButton = UIButton(type: .system)
     private let pickPdfButton = UIButton(type: .system)
@@ -25,7 +46,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var fittedScale: CGFloat = 0
     private var tileLimit = 0
     private var lastFrameKey: FrameKey?
-    private var cachedStrokeCounts: [Int]?
+    var cachedStrokeCounts: [Int]?
     private var adjustingLayout = false
     private var missingPdfName: String?
     private var bannerText: String?
@@ -36,6 +57,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.backgroundColor = UIColor(white: 0.93, alpha: 1)
         scrollView.frame = view.bounds
         view.addSubview(scrollView)
+        view.insertSubview(wetView, aboveSubview: scrollView)
         scrollView.load(document)
         scrollView.onEvent = { [weak self] event in
             self?.sync(event)
@@ -72,6 +94,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let previousBounds = scrollView.bounds
         let previousOffset = scrollView.contentOffset
         scrollView.frame = view.bounds
+        wetView.frame = scrollView.frame
         let scale = scrollView.screenScale
         let widthChanged = abs(scrollView.bounds.width - fittedWidth) > 0.5
         let heightChanged = abs(scrollView.bounds.height - fittedHeight) > 0.5
@@ -116,7 +139,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         var epoch: Int
     }
 
-    private func sync(_ event: ViewportEvent) {
+    func sync(_ event: ViewportEvent) {
+        // No new tiles while the nib is down. The page cannot move, and a re-tile would blink.
+        if penDown { return }
         if event == .settled {
             scrollView.snapPageOrigins()
         }
@@ -271,7 +296,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 backdrop: backdrop
             )
             keep.insert(key.id)
-            if pageView.tiles.matches(scale: spec.scale, backdrop: backdrop, at: spec.index) { continue }
+            if pageView.tiles.matches(scale: spec.scale, backdrop: backdrop, revision: snapshot.revision, at: spec.index) {
+                continue
+            }
             if rasterizer.hasCurrentJob(id: key.id) { continue }
             let priority = spec.inMargin ? 10 : 35
             rasterizer.renderTile(
@@ -300,7 +327,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let index = TileIndex(column: key.column, row: key.row)
         guard let record = pageView.tiles.records[index] else { return }
         guard PageRasterizer.TileKey.scaleKey(for: record.scale) == key.scaleKey else { return }
-        pageView.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop)
+        pageView.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop, revision: key.revision)
+        tileEpoch += 1
+        if var hold = wetHold, hold.page == key.page {
+            hold.tiles.remove(index)
+            if hold.tiles.isEmpty {
+                wetHold = nil
+                wetView.clearInk()
+            } else {
+                wetHold = hold
+            }
+        }
         evictOverBudget()
         publishDebug()
     }
@@ -367,7 +404,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     /// Edge tiles round up so the bitmap covers the fractional last pixel.
-    private func tilePixels(_ points: CGFloat, scale: Double) -> Int {
+    func tilePixels(_ points: CGFloat, scale: Double) -> Int {
         let pixels = Int(ceil(Double(points) * scale - 1e-6))
         return min(TileGrid.pixelSize, max(1, pixels))
     }
@@ -416,9 +453,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let top = view.safeAreaInsets.top
         let bottom = view.safeAreaInsets.bottom
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
+        toolbar.frame = CGRect(x: 8, y: view.bounds.height - bottom - 108, width: width - 16, height: 48)
         debug.view.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
         newPdfButton.frame = CGRect(x: 12, y: top + 8, width: 132, height: 32)
         debugDrawButton.frame = CGRect(x: 152, y: top + 8, width: 64, height: 32)
+        fingerButton.frame = CGRect(x: 224, y: top + 8, width: 118, height: 32)
+        runReplayButton.frame = CGRect(x: 350, y: top + 8, width: 88, height: 32)
+        forceRerenderButton.frame = CGRect(x: 446, y: top + 8, width: 108, height: 32)
         exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
         missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
@@ -438,15 +479,20 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return strokes
     }
 
-    private func publishDebug() {
+    func publishDebug() {
         guard debug.uiTest else { return }
         let values = counters.snapshot
         let tileCount = scrollView.pageViews.reduce(0) { $0 + $1.tiles.count }
         let scales = scrollView.pageViews.flatMap { $0.tiles.readyImageScales }
-        let payload: [String: Any] = [
+        let meter = wetView.meter
+        var payload: [String: Any] = [
             "strokes": strokeCounts(),
-            "undoDepth": 0,
-            "tool": "pen",
+            "undoDepth": coordinator?.undoCount ?? 0,
+            "redoDepth": coordinator?.redoCount ?? 0,
+            "canUndo": coordinator?.canUndo ?? false,
+            "canRedo": coordinator?.canRedo ?? false,
+            "tool": drawingTool.rawValue,
+            "fingerDraws": fingerDraws,
             "zoom": Double(scrollView.zoomScale),
             "offsetY": Double(scrollView.contentOffset.y),
             "screenScale": Double(scrollView.screenScale),
@@ -456,6 +502,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "imageScaleMin": scales.min() ?? 0,
             "imageScaleMax": scales.max() ?? 0,
             "tilesReady": scales.count,
+            "tileEpoch": tileEpoch,
+            "lastCommitTiles": counters.lastCommitTiles,
             "fullRepaints": values.fullRepaints,
             "incrementalCommits": values.incrementalCommits,
             "wetFullRedraws": values.wetFullRedraws,
@@ -466,7 +514,19 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "settled": scrollView.isSettled,
             "page": scrollView.pageNearestCenter + 1,
             "pageCount": document.pages.count,
+            "replayDone": replayDone,
+            "wetDrawCount": meter.count,
+            "wetDrawMean": meter.mean,
+            "wetDrawP50": meter.percentile(0.50),
+            "wetDrawP95": meter.percentile(0.95),
+            "wetDrawMax": meter.peak,
         ]
+        if let replayError {
+            payload["replayError"] = replayError
+        }
+        if publishHashes {
+            payload["tileHashes"] = tileHashes()
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)
@@ -501,6 +561,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(missingLabel)
         view.addSubview(pickPdfButton)
         view.addSubview(openingOverlay)
+        style(fingerButton, title: "Finger draws", identifier: "finger-draws", action: #selector(toggleFingerDraws))
+        style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
+        style(forceRerenderButton, title: "Rerender", identifier: "force-rerender", action: #selector(forceRerender))
+        fingerButton.isHidden = !debug.uiTest
+        runReplayButton.isHidden = true
+        forceRerenderButton.isHidden = !debug.uiTest
+        view.addSubview(fingerButton)
+        view.addSubview(runReplayButton)
+        view.addSubview(forceRerenderButton)
+        view.addSubview(toolbar)
+        setupInk()
     }
 
     private func style(_ button: UIButton, title: String, identifier: String, action: Selector) {
@@ -548,6 +619,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         rasterizer.cancelAll()
         previews.drop(except: [])
         scrollView.load(document)
+        penDown = false
+        anchor = nil
+        wetHold = nil
+        pipeline?.cancel()
+        coordinator?.reset(document: document)
         fittedWidth = -1
         fittedHeight = -1
         fittedScale = 0
@@ -792,5 +868,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         cachedStrokeCounts = nil
         try? NotebookStore.save(document: document, pdfSource: rasterizer.pdfDocument?.url)
         sync(.settled)
+    }
+
+    func markFrameDirty() {
+        lastFrameKey = nil
+    }
+
+    static func openingDocument() -> XoppDocument {
+        if ProcessInfo.processInfo.arguments.contains("-xwBlank") {
+            return blankLinedDocument()
+        }
+        return milestoneLinedDocument()
     }
 }

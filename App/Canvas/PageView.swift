@@ -50,31 +50,57 @@ final class PageView: UIView {
         tiles.removeAll()
     }
 
-    /// Draw `stroke` onto each visible tile it crosses: old image plus the stroke.
-    /// Returns false when a full tile render is required instead (the stroke is not last,
-    /// or a tile it crosses has no current image).
-    @discardableResult
-    func appendStroke(_ stroke: Stroke, layerIndex: Int, counters: PerfCounters) -> Bool {
-        guard canAppendStroke(page, layerIndex: layerIndex, stroke) else { return false }
-        let records = Array(tiles.records.values)
-        guard let scale = records.first?.scale, scale > 0 else { return true }
-        var updates: [(TileIndex, CGImage)] = []
-        for record in records {
-            guard StrokeCull.intersects(stroke, region: record.region, scale: scale) else { continue }
-            guard let image = record.image, record.imageScale == scale else { return false }
-            guard let updated = appendStrokeImage(base: image, stroke: stroke, region: record.region, scale: scale) else {
-                return false
-            }
-            updates.append((record.index, updated))
-        }
-        guard !updates.isEmpty else { return true }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (index, image) in updates {
-            tiles.setImage(image, scale: scale, at: index)
-        }
-        CATransaction.commit()
-        counters.addIncrementalCommit()
-        return true
+/// Draw `stroke` onto each visible tile it crosses: old image plus the stroke, clipped to the ink box.
+/// Stamps `revision` on every tile that still shows the right pixels, including ones the stroke missed.
+/// The caller wraps this in the pen-up transaction (`transaction: false` on each image swap).
+func appendStroke(_ stroke: Stroke, layerIndex: Int, counters: PerfCounters) -> AppendStrokeResult {
+    let revision = page.revision
+    let records = Array(tiles.records.values)
+    let crossed = records.filter { record in
+        record.scale > 0 && StrokeCull.intersects(stroke, region: record.region, scale: record.scale)
     }
+    let crossedIndexes = Set(crossed.map(\.index))
+    guard canAppendStroke(page, layerIndex: layerIndex, stroke) else {
+        tiles.stampRevision(revision, except: crossedIndexes)
+        return AppendStrokeResult(committed: false, tileCount: 0, missed: crossed.map(\.index))
+    }
+    if crossed.isEmpty {
+        tiles.stampRevision(revision, except: [])
+        counters.addIncrementalCommit()
+        counters.noteCommitTiles(0)
+        return AppendStrokeResult(committed: true, tileCount: 0, missed: [])
+    }
+    var updates: [(TileIndex, CGImage, Double)] = []
+    var missed: [TileIndex] = []
+    for record in crossed {
+        guard let image = record.image, let shown = record.imageScale, abs(shown - record.scale) < 0.0001 else {
+            missed.append(record.index)
+            continue
+        }
+        guard let updated = appendStrokeImage(base: image, stroke: stroke, region: record.region, scale: record.scale) else {
+            missed.append(record.index)
+            continue
+        }
+        updates.append((record.index, updated, record.scale))
+    }
+    if !missed.isEmpty {
+        var skip = Set(missed)
+        for update in updates { skip.insert(update.0) }
+        tiles.stampRevision(revision, except: skip)
+        return AppendStrokeResult(committed: false, tileCount: 0, missed: missed)
+    }
+    for (index, image, scale) in updates {
+        tiles.setImage(image, scale: scale, at: index, revision: revision, transaction: false)
+    }
+    tiles.stampRevision(revision, except: [])
+    counters.addIncrementalCommit()
+    counters.noteCommitTiles(updates.count)
+    return AppendStrokeResult(committed: true, tileCount: updates.count, missed: [])
+    }
+}
+
+struct AppendStrokeResult {
+    var committed: Bool
+    var tileCount: Int
+    var missed: [TileIndex]
 }

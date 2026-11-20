@@ -34,6 +34,39 @@ final class PerfCounters: @unchecked Sendable {
         lock.unlock()
     }
 
+    func addWetFullRedraw() {
+        lock.lock()
+        values.wetFullRedraws += 1
+        lock.unlock()
+    }
+
+    func addWetTailDraw() {
+        lock.lock()
+        values.wetTailDraws += 1
+        lock.unlock()
+    }
+
+    func addFullRepaint() {
+        lock.lock()
+        values.fullRepaints += 1
+        lock.unlock()
+    }
+
+    /// Tiles whose bitmap changed on the last successful append.
+    private var lastTiles = 0
+
+    func noteCommitTiles(_ count: Int) {
+        lock.lock()
+        lastTiles = count
+        lock.unlock()
+    }
+
+    var lastCommitTiles: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastTiles
+    }
+
     var snapshot: Values {
         lock.lock()
         defer { lock.unlock() }
