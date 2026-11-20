@@ -3,6 +3,7 @@ import UIKit
 /// "3 / 12". Tap the number, type a page, press Return.
 final class PageJumpField: UIView, UITextFieldDelegate {
     var onGo: ((Int) -> Void)?
+    var onEndEditing: (() -> Void)?
     private let field = UITextField()
     private let countLabel = UILabel()
     private var page = 1
@@ -13,10 +14,13 @@ final class PageJumpField: UIView, UITextFieldDelegate {
         super.init(frame: frame)
         field.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         field.textColor = BarChrome.ink
-        field.textAlignment = .right
+        field.textAlignment = .center
         field.keyboardType = .numberPad
         field.delegate = self
         field.accessibilityLabel = "Go to page"
+        field.backgroundColor = BarChrome.pressed
+        field.layer.cornerRadius = 8
+        field.clipsToBounds = true
         countLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         countLabel.textColor = BarChrome.muted
         accessibilityIdentifier = "page-jump"
@@ -45,8 +49,9 @@ final class PageJumpField: UIView, UITextFieldDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        field.frame = CGRect(x: 0, y: 0, width: 36, height: bounds.height)
-        countLabel.frame = CGRect(x: 36, y: 0, width: bounds.width - 36, height: bounds.height)
+        let box = CGRect(x: 0, y: (bounds.height - 32) / 2, width: 36, height: 32)
+        field.frame = box
+        countLabel.frame = CGRect(x: 40, y: 0, width: bounds.width - 40, height: bounds.height)
     }
 
     func textFieldDidBeginEditing(_ textField: UITextField) {
@@ -68,5 +73,6 @@ final class PageJumpField: UIView, UITextFieldDelegate {
         field.text = "\(page)"
         field.resignFirstResponder()
         committing = false
+        onEndEditing?()
     }
 }

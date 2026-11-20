@@ -120,8 +120,10 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
 
     func revealPage(_ index: Int) {
         guard placements.indices.contains(index) else { return }
-        let y = CGFloat(placements[index].y) * zoomScale - contentInset.top
-        setContentOffset(CGPoint(x: -contentInset.left, y: max(-contentInset.top, y)), animated: false)
+        let minY = -contentInset.top
+        let maxY = max(minY, contentSize.height - bounds.height + contentInset.bottom)
+        let y = min(max(CGFloat(placements[index].y) * zoomScale - contentInset.top, minY), maxY)
+        setContentOffset(CGPoint(x: -contentInset.left, y: y), animated: false)
     }
 
     func nudgeZoom(_ factor: Double) {

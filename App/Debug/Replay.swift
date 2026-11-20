@@ -22,6 +22,10 @@ struct ReplayStroke {
     var updates: [ReplayUpdate] = []
     /// Fed to the eraser instead of the pen. The canvas's current mode and size are used.
     var erases = false
+    /// Milliseconds to rest at the end of the stroke before pen-up. Hold-to-snap uses this.
+    var restMs: Double = 0
+    /// When set, the stroke is placed this many page points from the ruler's top edge.
+    var edgeOffset: Double?
 }
 
 struct ReplayFile {
@@ -115,6 +119,12 @@ enum StrokeReplay {
             return eraseSquiggle()
         case "erase-dense":
             return eraseDense()
+        case "hold-circle":
+            return [roughCircle(restMs: 600)]
+        case "hold-circle-short":
+            return [roughCircle(restMs: 300)]
+        case "ruler-lock":
+            return [rulerWobble(offset: -5), rulerWobble(offset: -40)]
         default:
             return []
         }
@@ -245,6 +255,43 @@ enum StrokeReplay {
                 InkSample(x: (x0 + x1) / 2, y: (y0 + y1) / 2, time: 8, pressure: 0.5),
                 InkSample(x: x1, y: y1, time: 16, pressure: 0.5),
             ]
+        )
+    }
+
+    /// The web hold-shape circle: 48 steps, radius about 80, a few points of wobble.
+    private static func roughCircle(restMs: Double) -> ReplayStroke {
+        let cx = 220.0
+        let cy = 280.0
+        var samples = [InkSample(x: cx + 80, y: cy, time: 0, pressure: 0.55)]
+        for i in 1...48 {
+            let t = (Double(i) / 48) * Double.pi * 2
+            let x = cx + (80 + sin(Double(i) * 1.3) * 3) * cos(t)
+            let y = cy + (78 + cos(Double(i) * 1.7) * 3) * sin(t)
+            samples.append(InkSample(x: x, y: y, time: Double(i) * 16, pressure: 0.55))
+        }
+        return ReplayStroke(
+            tool: .pen,
+            color: Rgba(r: 0x33, g: 0x33, b: 0xcc),
+            width: 1.41,
+            page: 0,
+            samples: samples,
+            restMs: restMs
+        )
+    }
+
+    /// X values sit on a horizontal ruler. Y is filled from the live ruler at replay time.
+    private static func rulerWobble(offset: Double) -> ReplayStroke {
+        var samples: [InkSample] = []
+        for i in 0...24 {
+            samples.append(InkSample(x: 140 + Double(i) * 10, y: 200, time: Double(i) * 12, pressure: 0.5))
+        }
+        return ReplayStroke(
+            tool: .pen,
+            color: Rgba(r: 0x33, g: 0x33, b: 0xcc),
+            width: 2,
+            page: 0,
+            samples: samples,
+            edgeOffset: offset
         )
     }
 

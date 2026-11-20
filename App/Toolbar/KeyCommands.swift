@@ -11,7 +11,7 @@ extension UIView {
 }
 
 enum EditorKeyCommands {
-    static func commands(target: Any) -> [UIKeyCommand] {
+    static func commands() -> [UIKeyCommand] {
         let letters: [(String, String, Selector)] = [
             ("p", "Pen", #selector(CanvasViewController.keyPen)),
             ("h", "Highlighter", #selector(CanvasViewController.keyHighlighter)),
@@ -36,7 +36,11 @@ enum EditorKeyCommands {
             input: "z",
             modifierFlags: [.command, .shift]
         ))
-        _ = target
+        commands.append(UIKeyCommand(title: "Zoom in", action: #selector(CanvasViewController.keyZoomIn), input: "=", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Zoom in", action: #selector(CanvasViewController.keyZoomIn), input: "+", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Zoom out", action: #selector(CanvasViewController.keyZoomOut), input: "-", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Fit width", action: #selector(CanvasViewController.keyFit), input: "0", modifierFlags: .command))
+        commands.append(UIKeyCommand(title: "Finish shape", action: #selector(CanvasViewController.keyReturn), input: "\r"))
         return commands
     }
 

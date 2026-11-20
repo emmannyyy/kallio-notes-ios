@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Presets, a stable bar, and a toolbar that stays hidden. Port of `e2e/presets.pw.ts`.
@@ -17,9 +18,14 @@ final class ToolbarTests: XCTestCase {
         let red = app.buttons["Red"]
         XCTAssertTrue(red.waitForExistence(timeout: 3))
         red.tap()
-        // Size slot 2 starts selected, so the first tap opens its editor.
-        app.buttons["preset-size-1"].tap()
+        // The selected size slot opens its editor. The default width matches slot 1 only
+        // when that slot is the live width, so a second tap opens it otherwise.
+        let sizeSlot = app.buttons["preset-size-1"]
+        sizeSlot.tap()
         let field = app.textFields["Slot size value"]
+        if !field.waitForExistence(timeout: 1) {
+            sizeSlot.tap()
+        }
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6))
@@ -91,6 +97,46 @@ final class ToolbarTests: XCTestCase {
         assertControlsDoNotOverlap(app)
     }
 
+    func testPenAndHighlighterKeepTheirOwnInk() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(debug) { $0["settled"] as? Bool == true && number($0, "tilesReady") > 0 })
+        app.buttons["finger-draws"].tap()
+        drawStroke(app)
+        XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] }, debug.label)
+        var xml = json(debug.label)["lastStrokeXML"] as? String ?? ""
+        XCTAssertTrue(xml.contains("#3333cc"), xml)
+        XCTAssertTrue(xml.contains("width=\"0.85\""), xml)
+        app.buttons["undo"].tap()
+        XCTAssertTrue(waitUntil(debug) { strokes($0) == [0] })
+        app.buttons["tool-highlighter"].tap()
+        drawStroke(app)
+        XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] }, debug.label)
+        xml = json(debug.label)["lastStrokeXML"] as? String ?? ""
+        XCTAssertTrue(xml.contains("#ffff00"), xml)
+        XCTAssertTrue(xml.contains("width=\"8.5\""), xml)
+        app.buttons["tool-pen"].tap()
+        XCTAssertEqual(json(debug.label)["penWidth"] as? Double ?? -1, 0.85, accuracy: 0.001)
+    }
+
+    func testEraserPresetsDoNotChangeTheEraserSize() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["preset-size-0"].waitForExistence(timeout: 8))
+        app.buttons["tool-eraser"].tap()
+        let before = number(json(debug.label), "eraserWidth")
+        app.buttons["preset-size-2"].tap()
+        XCTAssertEqual(number(json(debug.label), "eraserWidth"), before, accuracy: 0.001)
+        XCTAssertEqual(number(json(debug.label), "penWidth"), 2.26, accuracy: 0.001)
+    }
+
     func testCaptureToolbarScreenshots() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwHideDebugChrome", "1"]
@@ -100,10 +146,38 @@ final class ToolbarTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitForOrientation(app, landscape: true))
-        try XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("toolbar-landscape.png"))
+        try writeShot(folder, "toolbar-landscape.png")
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(waitForOrientation(app, landscape: false))
-        try XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("toolbar-portrait.png"))
+        try writeShot(folder, "toolbar-portrait.png")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForOrientation(app, landscape: true))
+        app.buttons["tool-pen"].tap()
+        XCTAssertTrue(app.buttons["pen-fountain"].waitForExistence(timeout: 3))
+        try writeShot(folder, "toolbar-pen-options.png")
+
+        app.terminate()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwHideDebugChrome", "1", "-xwDark", "1"]
+        app.launch()
+        XCTAssertTrue(app.buttons["tool-pen"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForOrientation(app, landscape: true))
+        try writeShot(folder, "toolbar-landscape-dark.png")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(waitForOrientation(app, landscape: false))
+        try writeShot(folder, "toolbar-portrait-dark.png")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForOrientation(app, landscape: true))
+        app.buttons["tool-pen"].tap()
+        XCTAssertTrue(app.buttons["pen-fountain"].waitForExistence(timeout: 3))
+        try writeShot(folder, "toolbar-pen-options-dark.png")
+    }
+
+    private func writeShot(_ folder: URL, _ name: String) throws {
+        let image = XCUIScreen.main.screenshot().image
+        let renderer = UIGraphicsImageRenderer(size: image.size)
+        let baked = renderer.image { _ in image.draw(at: .zero) }
+        try baked.pngData()?.write(to: folder.appendingPathComponent(name))
     }
 
     private func waitForOrientation(_ app: XCUIApplication, landscape: Bool) -> Bool {
@@ -113,6 +187,13 @@ final class ToolbarTests: XCTestCase {
             return landscape ? frame.width > frame.height + 40 : frame.height > frame.width + 40
         }
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 8) == .completed
+    }
+
+    private func drawStroke(_ app: XCUIApplication) {
+        let scroll = app.scrollViews["document-scroll"]
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
     }
 
     private func revealPresets(_ app: XCUIApplication) {

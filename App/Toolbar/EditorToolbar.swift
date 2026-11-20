@@ -31,9 +31,11 @@ final class EditorToolbar: UIView {
     let tools = ToolButtons()
     let presets = PenPresetsBar()
     let pill = OptionsPill()
+    let popover = ToolPopover()
     let pages = PageJumpField()
     let zoom = ZoomControls()
     private let documents = UIButton(type: .system)
+    private let pagesButton = UIButton(type: .system)
     private let fileButton = UIButton(type: .system)
     private let rulerButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
@@ -46,12 +48,15 @@ final class EditorToolbar: UIView {
     private var eraserMode: EraserMode = .stroke
     private var rulerOn = false
     private var optionsOpen = false
+    private var shapeKind: ShapeKind = .arrow
+    private var highlightShape: HighlightShape = .free
+    var onShape: ((ShapeKind) -> Void)?
+    var onHighlightShape: ((HighlightShape) -> Void)?
+    var onEndEditing: (() -> Void)?
     private var penPresets = defaultPenPresets
     private var highlighterPresets = defaultHighlighterPresets
-    private var penColorIndex = 0
-    private var penSizeIndex = 1
-    private var highlighterColorIndex = 0
-    private var highlighterSizeIndex = 1
+    private var shownColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+    private var shownWidth = 0.85
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -59,6 +64,7 @@ final class EditorToolbar: UIView {
         clipsToBounds = false
         loadPresets()
         icon(documents, ToolbarIcon.documents, "Documents", "toolbar-documents")
+        icon(pagesButton, ToolbarIcon.pages, "Pages", "toolbar-pages")
         icon(fileButton, ToolbarIcon.file, "File", "tool-options")
         fileButton.showsMenuAsPrimaryAction = true
         icon(rulerButton, ToolbarIcon.ruler, "Ruler", "tool-ruler")
@@ -72,13 +78,22 @@ final class EditorToolbar: UIView {
         hideButton.addTarget(self, action: #selector(hideTapped), for: .touchUpInside)
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for view in [documents, fileButton, tools, presets, rulerButton, undoButton, redoButton, pages, zoom, hideButton] {
+        for view in [documents, pagesButton, fileButton, tools, presets, rulerButton, undoButton, redoButton, pages, zoom, hideButton] {
             addSubview(view)
         }
         addSubview(pill)
+        addSubview(popover)
+        wirePopover()
+        loadShapePrefs()
         tools.onTool = { [weak self] tool in self?.select(tool) }
-        presets.onColor = { [weak self] color in self?.onColor?(color) }
-        presets.onSize = { [weak self] size in self?.onWidth?(size) }
+        presets.onColor = { [weak self] color in
+            self?.onColor?(color)
+            self?.refreshPopover()
+        }
+        presets.onSize = { [weak self] size in
+            self?.onWidth?(size)
+            self?.refreshPopover()
+        }
         presets.onChange = { [weak self] next in self?.store(next) }
         pill.onEraserMode = { [weak self] mode in
             self?.eraserMode = mode
@@ -86,6 +101,8 @@ final class EditorToolbar: UIView {
             self?.onEraserMode?(mode)
         }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
+        pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
+        presets.onEndEditing = { [weak self] in self?.onEndEditing?() }
         zoom.onZoomOut = { [weak self] in self?.onZoomOut?() }
         zoom.onZoomIn = { [weak self] in self?.onZoomIn?() }
         zoom.onFit = { [weak self] in self?.onFit?() }
@@ -107,6 +124,7 @@ final class EditorToolbar: UIView {
         self.fingerDraws = fingerDraws
         self.showLatency = showLatency
         rebuildMenu()
+        refreshPopover()
     }
 
     func reflect(tool: CanvasTool, mode: EraserMode) {
@@ -115,12 +133,14 @@ final class EditorToolbar: UIView {
         applyPresetView(for: tool)
         if tool == .eraser {
             optionsOpen = true
+            popover.isHidden = true
+            parkPresets()
             pill.showEraser(mode: mode)
-        } else if optionsOpen, tool == .select || tool == .text || tool == .shape {
-            pill.showNote(placeholder(tool))
         } else {
             optionsOpen = false
+            popover.isHidden = true
             pill.hide()
+            parkPresets()
         }
     }
 
@@ -135,48 +155,74 @@ final class EditorToolbar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let wide = bounds.width >= Self.widePresets
-        presets.setInline(wide)
         let y = (bounds.height - 44) / 2
         var x: CGFloat = 8
-        func place(_ view: UIView, _ width: CGFloat) {
+        func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = 4) {
             view.frame = CGRect(x: x, y: y, width: width, height: 44)
-            x += width + 2
+            x += width + gap
         }
         place(documents, 44)
+        place(pagesButton, 44)
         place(fileButton, 44)
-        place(tools, tools.intrinsicContentSize.width)
-        place(rulerButton, 44)
-        if wide {
-            if presets.superview !== self { addSubview(presets) }
-            place(presets, 200)
-        } else {
-            presets.frame = CGRect(x: 12, y: 8, width: 262, height: 44)
+        let leftEnd = x
+
+        let rightMargin: CGFloat = 8
+        hideButton.frame = CGRect(x: bounds.width - rightMargin - 44, y: y, width: 44, height: 44)
+        zoom.frame = CGRect(x: hideButton.frame.minX - 4 - 64, y: y, width: 64, height: 44)
+        pages.frame = CGRect(x: zoom.frame.minX - 4 - 88, y: y, width: 88, height: 44)
+        redoButton.frame = CGRect(x: pages.frame.minX - 8 - 44, y: y, width: 44, height: 44)
+        undoButton.frame = CGRect(x: redoButton.frame.minX - 2 - 44, y: y, width: 44, height: 44)
+        let rightStart = undoButton.frame.minX - 8
+
+        let toolWidth = tools.intrinsicContentSize.width
+        let presetsWidth: CGFloat = wide ? 200 : 0
+        let cluster = toolWidth + 2 + 44 + (wide ? 8 + presetsWidth : 0)
+        let free = max(0, rightStart - leftEnd)
+        x = leftEnd + max(0, (free - cluster) / 2)
+        tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
+        x += toolWidth + 2
+        rulerButton.frame = CGRect(x: x, y: y, width: 44, height: 44)
+        x += 44 + 8
+        if popover.isHidden, wide {
+            if presets.superview !== self {
+                presets.removeFromSuperview()
+                addSubview(presets)
+            }
+            presets.isHidden = false
+            presets.setInline(true)
+            presets.frame = CGRect(x: x, y: y, width: presetsWidth, height: 44)
+        } else if popover.isHidden {
+            presets.isHidden = true
         }
-        place(undoButton, 44)
-        place(redoButton, 44)
-        let right = bounds.width - 8
-        hideButton.frame = CGRect(x: right - 44, y: y, width: 44, height: 44)
-        zoom.frame = CGRect(x: hideButton.frame.minX - 70, y: y, width: 64, height: 44)
-        pages.frame = CGRect(x: zoom.frame.minX - 78, y: y, width: 74, height: 44)
-        if !wide {
-            pill.addSubview(presets)
-        }
-        let anchor = tools.button(for: tools.tool)?.frame ?? tools.frame
-        pill.frame = CGRect(x: max(8, anchor.minX), y: bounds.height + 6, width: wide ? 280 : 286, height: wide ? 52 : 108)
-        if !wide {
-            presets.frame = CGRect(x: 12, y: 52, width: 262, height: 44)
+
+        let anchorButton = tools.button(for: tools.tool)
+        let anchor = anchorButton.map { $0.convert($0.bounds, to: self) } ?? tools.frame
+        pill.frame = CGRect(x: max(8, anchor.minX), y: bounds.height + 6, width: 280, height: 52)
+        let popSize = popover.sizeThatFits(bounds.size)
+        var popX = anchor.midX - popSize.width / 2
+        popX = min(max(8, popX), max(8, bounds.width - 8 - popSize.width))
+        popover.frame = CGRect(x: popX, y: bounds.height + 6, width: popSize.width, height: popSize.height)
+        if !popover.isHidden, tools.tool != .shape {
+            popover.embed(presets)
         }
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return false }
         if bounds.contains(point) { return true }
         if !pill.isHidden, pill.frame.contains(point) { return true }
+        if !popover.isHidden, popover.point(inside: popover.convert(point, from: self), with: event) { return true }
         if presets.point(inside: presets.convert(point, from: self), with: event) { return true }
         if zoom.point(inside: zoom.convert(point, from: self), with: event) { return true }
         return false
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
+        if !popover.isHidden {
+            let local = popover.convert(point, from: self)
+            if let hit = popover.hitTest(local, with: event) { return hit }
+        }
         if !pill.isHidden {
             let local = pill.convert(point, from: self)
             if let hit = pill.hitTest(local, with: event) { return hit }
@@ -190,41 +236,134 @@ final class EditorToolbar: UIView {
 
     private func select(_ tool: CanvasTool) {
         if tool == tools.tool {
-            if tool == .eraser {
-                pill.showEraser(mode: eraserMode)
-                return
-            }
-            optionsOpen.toggle()
-            if optionsOpen, tool == .select || tool == .text || tool == .shape {
-                pill.showNote(placeholder(tool))
-            } else if optionsOpen, bounds.width < Self.widePresets {
-                pill.whole.isHidden = true
-                pill.split.isHidden = true
-                pill.note.isHidden = true
-                pill.isHidden = false
-            } else {
-                pill.hide()
-                optionsOpen = false
-            }
+            toggleOptions(tool)
             return
         }
-        optionsOpen = tool == .eraser
+        optionsOpen = false
+        popover.isHidden = true
+        pill.hide()
+        parkPresets()
         tools.reflect(tool)
         applyPresetView(for: tool)
-        if tool == .eraser {
-            pill.showEraser(mode: eraserMode)
-        } else {
-            pill.hide()
-        }
         onTool?(tool)
+    }
+
+    private func toggleOptions(_ tool: CanvasTool) {
+        if tool == .eraser {
+            popover.isHidden = true
+            parkPresets()
+            pill.showEraser(mode: eraserMode)
+            optionsOpen = true
+            return
+        }
+        if optionsOpen {
+            optionsOpen = false
+            popover.isHidden = true
+            pill.hide()
+            parkPresets()
+            setNeedsLayout()
+            return
+        }
+        optionsOpen = true
+        pill.hide()
+        switch tool {
+        case .pen:
+            popover.showPen()
+        case .highlighter:
+            popover.showHighlighter()
+        case .shape:
+            popover.showShapes()
+        case .select, .text:
+            popover.isHidden = true
+            pill.showNote(placeholder(tool))
+            return
+        default:
+            popover.isHidden = true
+            return
+        }
+        refreshPopover()
+        setNeedsLayout()
+    }
+
+    private func parkPresets() {
+        if presets.superview !== self {
+            presets.removeFromSuperview()
+            addSubview(presets)
+        }
+        let wide = bounds.width >= Self.widePresets
+        presets.setInline(wide)
+        presets.isHidden = !wide
+        presets.closeEditors()
+    }
+
+    private func refreshPopover() {
+        popover.reflect(
+            penType: penType,
+            stabilizer: stabilizer,
+            color: presets.activeColor,
+            size: presets.activeSize,
+            shape: shapeKind,
+            highlight: highlightShape
+        )
+    }
+
+    private func wirePopover() {
+        popover.ball.addTarget(self, action: #selector(ballTapped), for: .touchUpInside)
+        popover.fountain.addTarget(self, action: #selector(fountainTapped), for: .touchUpInside)
+        for index in 0..<8 {
+            popover.shapeButton(index)?.addTarget(self, action: #selector(shapeTapped(_:)), for: .touchUpInside)
+        }
+        for index in 0..<3 {
+            popover.highlightButton(index)?.addTarget(self, action: #selector(highlightTapped(_:)), for: .touchUpInside)
+        }
+        stabilizerMenu()
+    }
+
+    private func stabilizerMenu() {
+        let levels: [StabilizerLevel] = [.off, .light, .strong]
+        popover.stabilizer.menu = UIMenu(children: levels.map { level in
+            UIAction(title: level.rawValue.prefix(1).uppercased() + level.rawValue.dropFirst(), state: stabilizer == level ? .on : .off) { [weak self] _ in
+                self?.stabilizer = level
+                self?.refreshPopover()
+                self?.rebuildMenu()
+                self?.onStabilizer?(level)
+            }
+        })
+    }
+
+    private func loadShapePrefs() {
+        let args = ProcessInfo.processInfo.arguments
+        let keep = args.contains("-xwKeepPrefs")
+        if args.contains("-xwUITest"), !keep { return }
+        if let raw = UserDefaults.standard.string(forKey: "xournal-shape"), let kind = ShapeKind(rawValue: raw) {
+            shapeKind = kind
+        }
+        if let raw = UserDefaults.standard.string(forKey: "xournal-highlight-shape"), let kind = HighlightShape(rawValue: raw) {
+            highlightShape = kind
+        }
+    }
+
+    func setInk(color: Rgba, width: Double) {
+        shownColor = color
+        shownWidth = width
+        applyPresetView(for: tools.tool)
+        refreshPopover()
+    }
+
+    func closePresetEditors() {
+        presets.closeEditors()
+    }
+
+    func presetSizes(for tool: CanvasTool) -> [Double] {
+        tool == .highlighter ? highlighterPresets.sizes : penPresets.sizes
     }
 
     private func applyPresetView(for tool: CanvasTool) {
         switch tool {
         case .highlighter:
-            presets.show(highlighterPresets, range: highlighterWidthRange, colorIndex: highlighterColorIndex, sizeIndex: highlighterSizeIndex)
+            presets.show(highlighterPresets, range: highlighterWidthRange, color: shownColor, width: shownWidth)
         default:
-            presets.show(penPresets, range: penWidthRange, colorIndex: penColorIndex, sizeIndex: penSizeIndex)
+            presets.show(penPresets, range: penWidthRange, color: shownColor, width: shownWidth)
         }
     }
 
@@ -254,6 +393,9 @@ final class EditorToolbar: UIView {
         UserDefaults.standard.set(presetsToPref(presets), forKey: key)
     }
 
+    var selectedShape: ShapeKind { shapeKind }
+    var selectedHighlight: HighlightShape { highlightShape }
+
     private func placeholder(_ tool: CanvasTool) -> String {
         switch tool {
         case .select: return "Select arrives with the next update."
@@ -280,7 +422,7 @@ final class EditorToolbar: UIView {
 
     private func icon(_ button: UIButton, _ image: UIImage?, _ label: String, _ identifier: String) {
         button.setImage(image, for: .normal)
-        button.tintColor = BarChrome.ink
+        BarChrome.chip(button, on: false)
         button.accessibilityLabel = label
         button.accessibilityIdentifier = identifier
     }
@@ -288,9 +430,36 @@ final class EditorToolbar: UIView {
     @objc private func documentsTapped() { onLibrary?() }
     @objc private func rulerTapped() {
         rulerOn.toggle()
-        rulerButton.backgroundColor = rulerOn ? BarChrome.pressed : .clear
+        BarChrome.chip(rulerButton, on: rulerOn)
         rulerButton.accessibilityValue = rulerOn ? "on" : "off"
         onRuler?(rulerOn)
+    }
+    @objc private func ballTapped() {
+        penType = .ball
+        refreshPopover()
+        rebuildMenu()
+        onPenType?(.ball)
+    }
+    @objc private func fountainTapped() {
+        penType = .fountain
+        refreshPopover()
+        rebuildMenu()
+        onPenType?(.fountain)
+    }
+    @objc private func shapeTapped(_ sender: UIButton) {
+        guard shapes.indices.contains(sender.tag) else { return }
+        shapeKind = shapes[sender.tag].id
+        UserDefaults.standard.set(shapeKind.rawValue, forKey: "xournal-shape")
+        refreshPopover()
+        onShape?(shapeKind)
+    }
+    @objc private func highlightTapped(_ sender: UIButton) {
+        let kinds: [HighlightShape] = [.free, .line, .rect]
+        guard kinds.indices.contains(sender.tag) else { return }
+        highlightShape = kinds[sender.tag]
+        UserDefaults.standard.set(highlightShape.rawValue, forKey: "xournal-highlight-shape")
+        refreshPopover()
+        onHighlightShape?(highlightShape)
     }
     @objc private func undoTapped() { onUndo?() }
     @objc private func redoTapped() { onRedo?() }

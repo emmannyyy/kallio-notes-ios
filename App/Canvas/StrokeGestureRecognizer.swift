@@ -69,10 +69,6 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
         }
         guard let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { return }
         let pencil = touch.type == .pencil
-        if !pencil && !fingerDraws {
-            state = .failed
-            return
-        }
         if accepts?(touch, event) == false {
             state = .failed
             return

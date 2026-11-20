@@ -4,8 +4,9 @@ import XoppCore
 /// A number field for one size slot. Return commits. Letters do nothing while it is editing.
 final class SizeControl: UIView {
     var onCommit: ((Double) -> Void)?
+    var onEndEditing: (() -> Void)?
     let field = UITextField()
-    private let range: WidthRange
+    var range: WidthRange
     private var returnDelegate: CommitOnReturn?
 
     init(range: WidthRange) {
@@ -46,6 +47,7 @@ final class SizeControl: UIView {
         let clamped = min(range.max, max(range.min, number))
         onCommit?(clamped)
         field.resignFirstResponder()
+        onEndEditing?()
     }
 
     private final class CommitOnReturn: NSObject, UITextFieldDelegate {

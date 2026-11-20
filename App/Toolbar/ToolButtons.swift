@@ -30,12 +30,11 @@ final class ToolButtons: UIView {
         for (tool, label, identifier, icon) in order {
             let button = UIButton(type: .system)
             button.setImage(icon, for: .normal)
-            button.tintColor = BarChrome.ink
             button.accessibilityLabel = label
             button.accessibilityIdentifier = identifier
             button.tag = order.firstIndex { $0.0 == tool } ?? 0
             button.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
-            button.layer.cornerRadius = 10
+            BarChrome.chip(button, on: false)
             buttons[tool] = button
             addSubview(button)
         }
@@ -63,7 +62,7 @@ final class ToolButtons: UIView {
         self.tool = tool
         for (item, button) in buttons {
             let on = item == tool
-            button.backgroundColor = on ? BarChrome.pressed : .clear
+            BarChrome.chip(button, on: on)
             button.accessibilityValue = on ? "selected" : nil
         }
     }

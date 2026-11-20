@@ -121,6 +121,8 @@ final class InkInputPipeline {
     private var pointTimes: [Double] = []
     private(set) var pageIndex = 0
     private(set) var isDrawing = false
+    private(set) var shapeLocked = false
+    private var previewing = false
 
     init(surface: WetInkSurface, counters: PerfCounters) {
         self.surface = surface
@@ -148,6 +150,8 @@ final class InkInputPipeline {
         predicted = []
         stab = nil
         isDrawing = false
+        shapeLocked = false
+        previewing = false
         clearEstimates()
         lastFactor = 0
         rawPath = []
@@ -200,7 +204,7 @@ final class InkInputPipeline {
     }
 
     func move(coalesced: [InkSample], predicted predictedSamples: [InkSample]) {
-        guard planner != nil else { return }
+        guard planner != nil, !shapeLocked, !previewing else { return }
         for sample in coalesced {
             store(sample, recordEstimate: true)
         }
@@ -250,6 +254,17 @@ final class InkInputPipeline {
     /// so a hold can draw one last frame without the predicted tail.
     func end(coalesced: [InkSample], sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
         guard let planner else { return nil }
+        if shapeLocked || previewing {
+            predicted = []
+            isDrawing = false
+            shapeLocked = false
+            previewing = false
+            let stroke = finishStroke(planner.draft, nil)
+            stab = nil
+            usedStabilizer = false
+            clearEstimates()
+            return .stroke(stroke)
+        }
         for item in coalesced {
             store(item, recordEstimate: false)
         }
@@ -320,11 +335,70 @@ final class InkInputPipeline {
         }
     }
 
+    /// Points the recogniser should see: the stored stroke, plus the real pen when the stabiliser trails it.
+    func recognitionPoints() -> [Pt] {
+        guard let planner else { return [] }
+        var points = planner.draft.points.map { Pt(x: $0.x, y: $0.y) }
+        if let stab {
+            let raw = Pt(x: stab.raw.x, y: stab.raw.y)
+            if let last = points.last, hypot(raw.x - last.x, raw.y - last.y) > 1e-6 {
+                points.append(raw)
+            } else if points.isEmpty {
+                points.append(raw)
+            }
+        }
+        return points
+    }
+
+    /// Replace the wet stroke with a recognised shape. Every point is unpressured, so the save has one width.
+    func lockToPath(_ path: [Pt]) {
+        guard let planner, path.count >= 2 else { return }
+        shapeLocked = true
+        predicted = []
+        planner.draft.points = path.map { StrokePoint(x: $0.x, y: $0.y, z: noPressure) }
+        planner.reset()
+        surface?.clearInk()
+        invalidate()
+    }
+
+    /// A shape-tool preview. It is not the freehand draft, and pen-up commits the caller's stroke.
+    func showPreview(_ stroke: Stroke, pageWidth: Double, pageHeight: Double, view: InkView, clip: CGRect?) {
+        guard let surface, surface.canvasWidth > 0, surface.canvasHeight > 0, stroke.points.count >= 2 else { return }
+        let tool: DrawingTool = stroke.tool == "highlighter" ? .highlighter : .pen
+        let draft = StrokeDraft(
+            tool: tool,
+            color: stroke.color,
+            width: stroke.width,
+            hasPressure: false,
+            points: stroke.points
+        )
+        let planner = WetInkPlanner(
+            canvasWidth: surface.canvasWidth,
+            canvasHeight: surface.canvasHeight,
+            pageWidth: pageWidth,
+            pageHeight: pageHeight,
+            draft: draft,
+            view: view
+        )
+        planner.reset()
+        self.planner = planner
+        pageClip = clip
+        predicted = []
+        previewing = true
+        shapeLocked = false
+        isDrawing = true
+        surface.setHighlighterCompositing(tool == .highlighter)
+        surface.clearInk()
+        invalidate()
+    }
+
     func cancel() {
         planner = nil
         predicted = []
         stab = nil
         isDrawing = false
+        shapeLocked = false
+        previewing = false
         usedStabilizer = false
         rawPath = []
         rawTimes = []

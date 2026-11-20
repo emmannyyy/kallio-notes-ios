@@ -50,8 +50,29 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     /// The first Pencil stroke turns Finger draws off when the user has not chosen it.
     var pendingFingerOff = false
     var showLatency = false
-    var inkColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
-    var inkWidth = 1.41
+    var penColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+    var penWidth = 0.85
+    var highlighterColor = Rgba(r: 255, g: 255, b: 0)
+    var highlighterWidth = 8.5
+    var inkColor: Rgba {
+        get { editorTool == .highlighter ? highlighterColor : penColor }
+        set {
+            if editorTool == .highlighter { highlighterColor = newValue } else { penColor = newValue }
+        }
+    }
+    var inkWidth: Double {
+        get { editorTool == .highlighter ? highlighterWidth : penWidth }
+        set {
+            if editorTool == .highlighter { highlighterWidth = newValue } else { penWidth = newValue }
+        }
+    }
+    var holdSnap: HoldToSnapController!
+    var shapeTool: ShapeToolController!
+    var rulerController: RulerController!
+    var holdShape = true
+    var inkGesture: CanvasInkGesture = .draw
+    var edgeSide: Int?
+    var edgeStart: CGPoint?
     let palm = PalmGuardController()
     let hover = HoverController()
     let hud = LatencyHUD()
@@ -101,6 +122,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if ProcessInfo.processInfo.arguments.contains("-xwDark") {
+            overrideUserInterfaceStyle = .dark
+        }
         view.backgroundColor = UIColor(white: 0.93, alpha: 1)
         scrollView.frame = view.bounds
         view.addSubview(scrollView)
@@ -157,6 +181,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        applyToolbarInset()
         let previousBounds = scrollView.bounds
         let previousOffset = scrollView.contentOffset
         scrollView.frame = view.bounds
@@ -626,7 +651,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         toolbar.frame = CGRect(x: 0, y: top, width: width, height: EditorToolbar.barHeight)
         showToolbarButton.frame = CGRect(x: width - 60, y: top + 8, width: 44, height: 44)
         debug.view.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
-        let chromeY = top + (toolbar.isHidden ? 8 : EditorToolbar.barHeight + 8)
+        // Clear the options card, which hangs below the bar over this row.
+        let chromeY = top + (toolbar.isHidden ? 8 : EditorToolbar.barHeight + 180)
         newPdfButton.frame = CGRect(x: 12, y: chromeY, width: 132, height: 32)
         debugDrawButton.frame = CGRect(x: 152, y: chromeY, width: 64, height: 32)
         fingerButton.frame = CGRect(x: 224, y: chromeY, width: 118, height: 32)
@@ -670,6 +696,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "tool": editorTool.rawValue,
             "eraserMode": eraser?.mode.rawValue ?? EraserMode.stroke.rawValue,
             "eraserWidth": eraser?.width ?? 8.5,
+            "penColor": colorToHex(penColor),
+            "penWidth": penWidth,
+            "highlighterColor": colorToHex(highlighterColor),
+            "highlighterWidth": highlighterWidth,
+            "strokeFacts": strokeFacts(),
+            "rulerOn": rulerController?.isOn ?? false,
+            "rulerX": rulerController?.model?.x ?? -1,
+            "rulerY": rulerController?.model?.y ?? -1,
+            "insetTop": Double(scrollView.contentInset.top),
             "squiggle": squiggleEnabled,
             "fingerDraws": fingerDraws,
             "penType": penType.rawValue,
@@ -834,12 +869,20 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             self?.scrollView.revealPage(index)
             self?.sync(.settled)
         }
-        toolbar.onZoomOut = { [weak self] in self?.scrollView.nudgeZoom(0.8) }
-        toolbar.onZoomIn = { [weak self] in self?.scrollView.nudgeZoom(1.25) }
-        toolbar.onFit = { [weak self] in
-            self?.scrollView.fitWidth()
-            self?.sync(.settled)
-        }
+        toolbar.onZoomOut = { [weak self] in self?.zoom(by: 1 / 1.2) }
+        toolbar.onZoomIn = { [weak self] in self?.zoom(by: 1.2) }
+        toolbar.onFit = { [weak self] in self?.fitWidth() }
+        toolbar.onEndEditing = { [weak self] in self?.becomeFirstResponder() }
+    }
+
+    func zoom(by factor: Double) {
+        scrollView.nudgeZoom(factor)
+        sync(.settled)
+    }
+
+    func fitWidth() {
+        scrollView.fitWidth()
+        sync(.settled)
     }
 
     private func applyToolbarHidden() {
@@ -850,12 +893,23 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         if args.contains("-xwUITest"), !keep {
             UserDefaults.standard.set("0", forKey: prefToolbarHidden)
         }
-        let hidden = keep && UserDefaults.standard.string(forKey: prefToolbarHidden) == "1"
+        let uiTest = args.contains("-xwUITest")
+        let hidden = (!uiTest || keep) && UserDefaults.standard.string(forKey: prefToolbarHidden) == "1"
         toolbar.isHidden = hidden
         showToolbarButton.isHidden = !hidden
     }
 
+    private func applyToolbarInset() {
+        let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
+        guard abs(scrollView.contentInset.top - top) > 0.5 else { return }
+        let previous = scrollView.contentInset.top
+        scrollView.contentInset.top = top
+        scrollView.verticalScrollIndicatorInsets.top = top
+        scrollView.contentOffset.y -= top - previous
+    }
+
     @objc private func hideToolbar() {
+        toolbar.closePresetEditors()
         UserDefaults.standard.set("1", forKey: prefToolbarHidden)
         toolbar.isHidden = true
         showToolbarButton.isHidden = false
@@ -873,7 +927,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     override var keyCommands: [UIKeyCommand]? {
         if EditorKeyCommands.typing(view) { return [] }
-        return EditorKeyCommands.commands(target: self)
+        return EditorKeyCommands.commands()
     }
 
     override func viewDidAppear(_ animated: Bool) {

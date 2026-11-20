@@ -66,6 +66,10 @@ public let paletteColors: [(name: String, color: Rgba)] = [
 public let prefToolbarHidden = "xournal-toolbar-hidden"
 public let prefPenPresets = "xournal-pen-presets"
 public let prefHighlighterPresets = "xournal-highlighter-presets"
+public let prefPenColor = "xournal-pen-color"
+public let prefHighlighterColor = "xournal-highlighter-color"
+public let prefPenWidth = "xournal-pen-width"
+public let prefHighlighterWidth = "xournal-highlighter-width"
 
 /// Missing or unknown values mean whole-stroke erase, which is the default.
 public func storedEraserMode(_ raw: String) -> String {
@@ -89,6 +93,13 @@ public func hexToColor(_ raw: String) -> Rgba? {
 
 public func storedColor(_ raw: String, fallback: Rgba) -> Rgba {
     hexToColor(raw) ?? fallback
+}
+
+/// A saved width is kept when it is finite and between 0 and 100. Anything else is the fallback.
+public func storedWidth(_ raw: String, fallback: Double) -> Double {
+    let number = Double(raw)
+    guard let number, number.isFinite, number > 0, number < 100 else { return fallback }
+    return number
 }
 
 public func storedPenType(_ raw: String, fallback: String) -> String {

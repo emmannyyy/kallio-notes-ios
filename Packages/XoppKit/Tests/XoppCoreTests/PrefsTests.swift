@@ -62,4 +62,14 @@ final class PrefsTests: XCTestCase {
         XCTAssertEqual(broken.sizes, [defaultPenPresets.sizes[0], 2, defaultPenPresets.sizes[2]])
         XCTAssertEqual(storedPresets("not json", fallback: defaultPenPresets, range: penWidthRange), defaultPenPresets)
     }
+
+    func testStoredWidthKeepsAFiniteSizeAndRejectsTheRest() {
+        XCTAssertEqual(storedWidth("0.85", fallback: 1), 0.85)
+        XCTAssertEqual(storedWidth("19.84", fallback: 1), 19.84)
+        XCTAssertEqual(storedWidth("", fallback: 8.5), 8.5)
+        XCTAssertEqual(storedWidth("0", fallback: 8.5), 8.5)
+        XCTAssertEqual(storedWidth("-2", fallback: 8.5), 8.5)
+        XCTAssertEqual(storedWidth("100", fallback: 8.5), 8.5)
+        XCTAssertEqual(storedWidth("nope", fallback: 8.5), 8.5)
+    }
 }

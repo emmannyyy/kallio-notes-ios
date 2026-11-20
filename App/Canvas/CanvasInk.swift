@@ -2,6 +2,13 @@ import UIKit
 import XoppCore
 import XoppRender
 
+enum CanvasInkGesture {
+    case draw
+    case ruler
+    case shape
+    case edge
+}
+
 extension CanvasViewController {
     func setupInk() {
         pipeline = InkInputPipeline(surface: wetView, counters: counters)
@@ -21,8 +28,10 @@ extension CanvasViewController {
         pencil.onSwitchEraser = { [weak self] in self?.switchEraserFromPencil() }
         pencil.onSwitchPrevious = { [weak self] in self?.switchToPreviousTool() }
         pencil.onColor = { [weak self] color in
-            guard self?.penDown != true else { return }
-            self?.inkColor = color
+            guard let self, !self.penDown else { return }
+            self.inkColor = color
+            self.saveInk()
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
         }
         pencil.onTool = { [weak self] tool in self?.setEditorTool(tool) }
         pencil.onSizeSlot = { [weak self] slot in self?.applySizeSlot(slot) }
@@ -53,15 +62,17 @@ extension CanvasViewController {
         }
         toolbar.onWidth = { [weak self] width in
             guard let self, !self.penDown else { return }
-            if self.editorTool == .eraser {
-                self.eraser.width = width
-            } else {
-                self.inkWidth = width
-            }
+            self.inkWidth = width
+            self.saveInk()
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
+            self.publishDebug()
         }
         toolbar.onColor = { [weak self] color in
-            guard self?.penDown != true else { return }
-            self?.inkColor = color
+            guard let self, !self.penDown else { return }
+            self.inkColor = color
+            self.saveInk()
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
+            self.publishDebug()
         }
         toolbar.onUndo = { [weak self] in self?.performUndo() }
         toolbar.onRedo = { [weak self] in self?.performRedo() }
@@ -85,6 +96,27 @@ extension CanvasViewController {
                 showLatency: on
             )
         }
+        holdSnap = HoldToSnapController()
+        holdSnap.pipeline = pipeline
+        shapeTool = ShapeToolController()
+        shapeTool.onCommit = { [weak self] stroke, page in
+            self?.pipeline.cancel()
+            self?.commit(stroke, pageIndex: page)
+        }
+        shapeTool.onPreview = { [weak self] stroke, anchor in
+            self?.pipeline.showPreview(
+                stroke,
+                pageWidth: anchor.pageWidth,
+                pageHeight: anchor.pageHeight,
+                view: InkGeometry.inkView(anchor: anchor),
+                clip: InkGeometry.pageClip(anchor: anchor)
+            )
+        }
+        shapeTool.onClear = { [weak self] in self?.pipeline.cancel() }
+        rulerController = RulerController()
+        toolbar.onRuler = { [weak self] _ in self?.toggleRuler() }
+        toolbar.onShape = { [weak self] kind in self?.shapeTool.kind = kind }
+        toolbar.onHighlightShape = { [weak self] kind in self?.shapeTool.highlight = kind }
         let tools = ToolState.load()
         squiggleEnabled = storedSquiggle()
         toolbar.reflect(tool: editorTool, mode: eraser.mode)
@@ -93,6 +125,11 @@ extension CanvasViewController {
         penSeen = tools.penSeen
         fingerDrawsChosen = tools.fingerDrawsChosen
         setFingerDraws(tools.fingerDraws, save: false)
+        holdShape = storedHoldShape()
+        loadInk()
+        shapeTool.kind = toolbar.selectedShape
+        shapeTool.highlight = toolbar.selectedHighlight
+        toolbar.setInk(color: inkColor, width: inkWidth)
 
         let finger = NSNumber(value: UITouch.TouchType.direct.rawValue)
         scrollView.panGestureRecognizer.allowedTouchTypes = [finger]
@@ -222,8 +259,20 @@ extension CanvasViewController {
                 pageWidth: pageView.page.width,
                 pageHeight: pageView.page.height
             )
-            let samples = stroke.samples.map { sample in
+            var samples = stroke.samples.map { sample in
                 placedSample(sample, anchor: anchor, clock: clock)
+            }
+            if let offset = stroke.edgeOffset, let ruler = rulerController.model {
+                samples = samples.enumerated().map { index, sample in
+                    let y = ruler.y + offset + sin(Double(index)) * 3
+                    return InkSample(
+                        x: sample.x,
+                        y: min(max(0, y), anchor.pageHeight),
+                        time: sample.time,
+                        pressure: sample.pressure,
+                        estimateIndex: sample.estimateIndex
+                    )
+                }
             }
             let predicted = stroke.predicted.map { group in
                 group.map { placedSample($0, anchor: anchor, clock: clock) }
@@ -243,6 +292,24 @@ extension CanvasViewController {
                 }
                 eraser.end()
                 setPenDown(false)
+                continue
+            }
+            if let last = samples.last,
+               let side = rulerController.edge(
+                pagePoint: CGPoint(x: first.x, y: first.y),
+                zoom: anchor.zoom,
+                tool: stroke.tool == .highlighter ? .highlighter : .pen,
+                highlight: .free
+               ),
+               let ends = rulerController.lockedEnds(
+                start: CGPoint(x: first.x, y: first.y),
+                current: CGPoint(x: last.x, y: last.y),
+                side: side,
+                width: stroke.width
+               ) {
+                let locked = pathStroke(stroke.tool, [ends.0, ends.1], stroke.color, stroke.width)
+                rulerController.clearLabel()
+                commit(locked, pageIndex: anchor.pageIndex)
                 continue
             }
             setPenDown(true)
@@ -276,6 +343,26 @@ extension CanvasViewController {
                 }
             }
             applyReplayUpdates(stroke.updates, stored: samples.count, tail: true, sampleCount: samples.count)
+            if stroke.restMs > 0 {
+                holdSnap.reset()
+                holdSnap.zoom = anchor.zoom
+                holdSnap.enabled = holdShape
+                holdSnap.note(screen: InkGeometry.screenPoint(page: CGPoint(x: first.x, y: first.y), anchor: anchor))
+                for sample in samples.dropFirst() {
+                    if holdSnap.snapped {
+                        if holdSnap.kind == .line {
+                            holdSnap.follow(to: Pt(x: sample.x, y: sample.y))
+                        }
+                    } else {
+                        holdSnap.note(screen: InkGeometry.screenPoint(page: CGPoint(x: sample.x, y: sample.y), anchor: anchor))
+                    }
+                }
+                let until = Date().addingTimeInterval(stroke.restMs / 1000)
+                while Date() < until {
+                    RunLoop.current.run(mode: .default, before: until)
+                }
+                holdSnap.cancelPending()
+            }
             guard let finished = pipeline.end(sample: samples.last ?? first, squiggle: squiggleCheck(pageIndex: anchor.pageIndex)) else {
                 setPenDown(false)
                 continue
@@ -380,13 +467,22 @@ extension CanvasViewController {
     }
 
     private func inkAccepts(_ touch: UITouch, _ event: UIEvent) -> Bool {
+        let pencil = touch.type == .pencil
+        let screen = touch.preciseLocation(in: wetView)
+        if let pageView = pageView(at: screen) {
+            let point = pagePoint(screen, on: pageView)
+            if rulerController.hit(pagePoint: point, zoom: scrollView.zoomScale) != nil {
+                let location = touch.location(in: view)
+                if let hit = view.hitTest(location, with: event), isChrome(hit) { return false }
+                return true
+            }
+        }
         switch editorTool {
-        case .pen, .highlighter, .eraser:
+        case .pen, .highlighter, .eraser, .shape:
             break
-        case .select, .text, .shape:
+        case .select, .text:
             return false
         }
-        let pencil = touch.type == .pencil
         if !pencil && !fingerDraws { return false }
         if !pencil && palm.shouldReject(touch) { return false }
         let point = touch.location(in: view)
@@ -397,7 +493,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is EditorToolbar || item is OptionsPill { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover { return true }
             if item === self.view { break }
             current = item.superview
         }
@@ -406,6 +502,7 @@ extension CanvasViewController {
 
     private func inkBegan(_ touch: UITouch, _ event: UIEvent) {
         guard !penDown else { return }
+        toolbar.closePresetEditors()
         let penAt = touch.timestamp * 1000
         if touch.type == .pencil {
             palm.notePen(at: penAt)
@@ -454,21 +551,39 @@ extension CanvasViewController {
             eraser.begin(pageIndex: anchor.pageIndex, pagePoint: point, screenPoint: screen, anchor: anchor)
             return
         }
+        let screen = touch.preciseLocation(in: wetView)
+        let anchor = makeAnchor(pageView)
+        let point = pagePoint(screen, on: pageView)
+        if rulerController.beginDrag(pagePoint: point, zoom: scrollView.zoomScale) {
+            inkGesture = .ruler
+            self.anchor = anchor
+            rulerController.setZoom(scrollView.zoomScale)
+            if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
+            return
+        }
+        if shapeTool.wantsSpline(tool: editorTool) || shapeTool.wantsDrag(tool: editorTool) {
+            inkGesture = .shape
+            self.anchor = anchor
+            if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
+            shapeTool.begin(anchor: anchor, point: point, tool: editorTool, color: inkColor, width: inkWidth)
+            return
+        }
+        if let side = rulerController.edge(pagePoint: point, zoom: scrollView.zoomScale, tool: editorTool, highlight: shapeTool.highlight) {
+            inkGesture = .edge
+            edgeSide = side
+            edgeStart = point
+            self.anchor = anchor
+            if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
+            previewLocked(from: point, to: point, anchor: anchor)
+            return
+        }
         if wetHold != nil {
             heldHold = wetHold
             wetHold = nil
             pipeline.handOffHeldInk()
         }
-        let anchor = StrokeAnchor(
-            pageIndex: pageView.index,
-            pageFrame: pageView.frame,
-            zoom: scrollView.zoomScale,
-            contentOffset: scrollView.contentOffset,
-            screenScale: scrollView.screenScale,
-            pageWidth: pageView.page.width,
-            pageHeight: pageView.page.height
-        )
         self.anchor = anchor
+        inkGesture = .draw
         if strokeGesture.state == .began || strokeGesture.state == .changed {
             setPenDown(true)
         }
@@ -488,12 +603,34 @@ extension CanvasViewController {
             pointer: touch.type == .pencil ? "pen" : "touch"
         )
         hud.drawing = true
+        holdSnap.reset()
+        holdSnap.zoom = scrollView.zoomScale
+        holdSnap.enabled = holdShape && (editorTool == .pen || (editorTool == .highlighter && shapeTool.highlight == .free))
+        holdSnap.note(screen: screen)
         let beganCoalesced = event.coalescedTouches(for: touch) ?? [touch]
         noteDelivery(touch, coalesced: beganCoalesced)
         hud.armCommit()
     }
 
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
+        if inkGesture == .ruler, let anchor {
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            rulerController.moveDrag(pagePoint: point, zoom: anchor.zoom)
+            return
+        }
+        if inkGesture == .shape, let anchor {
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            shapeTool.move(to: point, constrain: event.modifierFlags.contains(.shift))
+            return
+        }
+        if inkGesture == .edge, let anchor, let start = edgeStart {
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            previewLocked(from: start, to: point, anchor: anchor)
+            return
+        }
         if eraser.isActive, let anchor {
             let screen = touch.preciseLocation(in: wetView)
             let points = (event.coalescedTouches(for: touch) ?? [touch]).map { sample in
@@ -512,15 +649,61 @@ extension CanvasViewController {
                 scrollView.setContentOffset(anchor.contentOffset, animated: false)
             }
         }
+        let screen = touch.preciseLocation(in: wetView)
+        if holdSnap.snapped {
+            if holdSnap.kind == .line {
+                let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+                holdSnap.follow(to: Pt(x: point.x, y: point.y))
+            }
+            return
+        }
         let coalescedTouches = event.coalescedTouches(for: touch) ?? [touch]
         let coalesced = coalescedTouches.map { inkSample($0, anchor: anchor, estimate: true) }
         let predicted = (event.predictedTouches(for: touch) ?? []).map { inkSample($0, anchor: anchor, estimate: false) }
         noteDelivery(touch, coalesced: coalescedTouches)
         pipeline.move(coalesced: coalesced, predicted: predicted)
+        holdSnap.zoom = anchor.zoom
+        holdSnap.note(screen: screen)
         hud.armCommit()
     }
 
     private func inkEnded(_ touch: UITouch, _ event: UIEvent) {
+        if inkGesture == .ruler {
+            rulerController.endDrag()
+            inkGesture = .draw
+            setPenDown(false)
+            anchor = nil
+            publishDebug()
+            return
+        }
+        if inkGesture == .shape, let anchor {
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            shapeTool.end(at: point, constrain: event.modifierFlags.contains(.shift))
+            inkGesture = .draw
+            setPenDown(false)
+            self.anchor = nil
+            publishDebug()
+            return
+        }
+        if inkGesture == .edge, let anchor, let start = edgeStart, let side = edgeSide {
+            let screen = touch.preciseLocation(in: wetView)
+            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            if let ends = rulerController.lockedEnds(start: start, current: point, side: side, width: inkWidth) {
+                let tool: DrawingTool = editorTool == .highlighter ? .highlighter : .pen
+                let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth)
+                pipeline.cancel()
+                commit(stroke, pageIndex: anchor.pageIndex)
+            }
+            rulerController.clearLabel()
+            inkGesture = .draw
+            edgeSide = nil
+            edgeStart = nil
+            setPenDown(false)
+            self.anchor = nil
+            publishDebug()
+            return
+        }
         if eraser.isActive, let anchor {
             let screen = touch.preciseLocation(in: wetView)
             let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
@@ -562,6 +745,15 @@ extension CanvasViewController {
         if eraser.isActive {
             eraser.cancel()
         }
+        if inkGesture == .ruler { rulerController.endDrag() }
+        if inkGesture == .shape { shapeTool.cancel() }
+        if inkGesture == .edge {
+            rulerController.clearLabel()
+            edgeSide = nil
+            edgeStart = nil
+        }
+        holdSnap?.cancelPending()
+        inkGesture = .draw
         setPenDown(false)
         anchor = nil
         wetHold = nil
@@ -673,13 +865,109 @@ extension CanvasViewController {
     }
 
     private func pageView(for touch: UITouch) -> PageView? {
-        let screen = touch.preciseLocation(in: wetView)
+        pageView(at: touch.preciseLocation(in: wetView))
+    }
+
+    private func pageView(at screen: CGPoint) -> PageView? {
         let zoom = max(scrollView.zoomScale, 0.0001)
         let content = CGPoint(
             x: (screen.x + scrollView.contentOffset.x) / zoom,
             y: (screen.y + scrollView.contentOffset.y) / zoom
         )
         return scrollView.pageViews.first { $0.frame.contains(content) }
+    }
+
+    func makeAnchor(_ pageView: PageView) -> StrokeAnchor {
+        StrokeAnchor(
+            pageIndex: pageView.index,
+            pageFrame: pageView.frame,
+            zoom: scrollView.zoomScale,
+            contentOffset: scrollView.contentOffset,
+            screenScale: scrollView.screenScale,
+            pageWidth: pageView.page.width,
+            pageHeight: pageView.page.height
+        )
+    }
+
+    /// Page point without clamping, so a stroke that starts just off a ruler edge still maps there.
+    private func pagePoint(_ screen: CGPoint, on pageView: PageView) -> CGPoint {
+        let zoom = max(scrollView.zoomScale, 0.0001)
+        return CGPoint(
+            x: (screen.x + scrollView.contentOffset.x) / zoom - pageView.frame.minX,
+            y: (screen.y + scrollView.contentOffset.y) / zoom - pageView.frame.minY
+        )
+    }
+
+    private func previewLocked(from: CGPoint, to: CGPoint, anchor: StrokeAnchor) {
+        guard let side = edgeSide,
+              let ends = rulerController.lockedEnds(start: from, current: to, side: side, width: inkWidth) else { return }
+        let tool: DrawingTool = editorTool == .highlighter ? .highlighter : .pen
+        let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth)
+        pipeline.showPreview(
+            stroke,
+            pageWidth: anchor.pageWidth,
+            pageHeight: anchor.pageHeight,
+            view: InkGeometry.inkView(anchor: anchor),
+            clip: InkGeometry.pageClip(anchor: anchor)
+        )
+    }
+
+    private func toggleRuler() {
+        let index = min(max(0, scrollView.pageNearestCenter), max(0, scrollView.pageViews.count - 1))
+        guard scrollView.pageViews.indices.contains(index) else { return }
+        let pageView = scrollView.pageViews[index]
+        let mid = pagePoint(CGPoint(x: wetView.bounds.midX, y: wetView.bounds.midY), on: pageView)
+        rulerController.toggle(
+            pageView: pageView,
+            pageIndex: pageView.index,
+            pageWidth: pageView.page.width,
+            pageHeight: pageView.page.height,
+            midY: mid.y
+        )
+        rulerController.setZoom(scrollView.zoomScale)
+        publishDebug()
+    }
+
+    private func loadInk() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") { return }
+        let defaults = UserDefaults.standard
+        penColor = storedColor(defaults.string(forKey: prefPenColor) ?? "", fallback: penColor)
+        highlighterColor = storedColor(defaults.string(forKey: prefHighlighterColor) ?? "", fallback: highlighterColor)
+        penWidth = storedWidth(defaults.string(forKey: prefPenWidth) ?? "", fallback: penWidth)
+        highlighterWidth = storedWidth(defaults.string(forKey: prefHighlighterWidth) ?? "", fallback: highlighterWidth)
+    }
+
+    func saveInk() {
+        let prefs = UserDefaultsPrefs()
+        writePref(prefs, prefPenColor, colorToHex(penColor))
+        writePref(prefs, prefHighlighterColor, colorToHex(highlighterColor))
+        writePref(prefs, prefPenWidth, String(penWidth))
+        writePref(prefs, prefHighlighterWidth, String(highlighterWidth))
+    }
+
+    private func storedHoldShape(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        if arguments.contains("-xwUITest"), !arguments.contains("-xwKeepPrefs") { return true }
+        return UserDefaults.standard.string(forKey: "xournal-hold-shape") != "0"
+    }
+
+    func strokeFacts() -> [[String: Any]] {
+        guard let page = document.pages.first else { return [] }
+        var rows: [[String: Any]] = []
+        for layer in page.layers {
+            for element in layer.elements {
+                guard let stroke = element.stroke, let first = stroke.points.first, let last = stroke.points.last else { continue }
+                rows.append([
+                    "points": stroke.points.count,
+                    "width": formatStrokeWidth(stroke),
+                    "x0": first.x,
+                    "y0": first.y,
+                    "x1": last.x,
+                    "y1": last.y,
+                ])
+            }
+        }
+        return rows
     }
 
     private func setPenDown(_ down: Bool) {
@@ -866,6 +1154,9 @@ extension CanvasViewController {
         if tool != .eraser {
             eraser?.hideRing()
         }
+        let color = tool == .highlighter ? highlighterColor : penColor
+        let width = tool == .highlighter ? highlighterWidth : penWidth
+        toolbar.setInk(color: color, width: width)
         toolbar.reflect(tool: tool, mode: eraser?.mode ?? .stroke)
         publishDebug()
     }
@@ -885,20 +1176,38 @@ extension CanvasViewController {
 
     private func applySizeSlot(_ index: Int) {
         guard !penDown else { return }
-        let widths: [Double]
-        switch editorTool {
-        case .pen: widths = [0.85, 1.41, 2.26]
-        case .highlighter: widths = [2.83, 8.5, 19.84]
-        case .eraser: widths = [2.83, 8.5, 12]
-        case .select, .text, .shape: return
-        }
-        guard widths.indices.contains(index) else { return }
-        let width = widths[index]
         if editorTool == .eraser {
-            eraser.width = width
-        } else {
-            inkWidth = width
+            let widths = [2.83, 8.5, 12.0]
+            guard widths.indices.contains(index) else { return }
+            eraser.width = widths[index]
+            return
         }
+        guard editorTool == .pen || editorTool == .highlighter || editorTool == .shape else { return }
+        let widths = toolbar.presetSizes(for: editorTool == .highlighter ? .highlighter : .pen)
+        guard widths.indices.contains(index) else { return }
+        inkWidth = widths[index]
+        saveInk()
+        toolbar.setInk(color: inkColor, width: inkWidth)
+    }
+
+    @objc func keyZoomIn() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        zoom(by: 1.2)
+    }
+
+    @objc func keyZoomOut() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        zoom(by: 1 / 1.2)
+    }
+
+    @objc func keyFit() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        fitWidth()
+    }
+
+    @objc func keyReturn() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        shapeTool.finishSpline(keep: true)
     }
 
     @objc func keyPen() { keyTool(.pen) }

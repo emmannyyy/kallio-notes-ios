@@ -6,11 +6,14 @@ final class PenPresetsBar: UIView {
     var onColor: ((Rgba) -> Void)?
     var onSize: ((Double) -> Void)?
     var onChange: ((ToolPresets) -> Void)?
+    var onEndEditing: (() -> Void)?
 
     private(set) var presets = defaultPenPresets
     private var range = penWidthRange
     private var colorIndex = 0
     private var sizeIndex = 1
+    private var liveColor = defaultPenPresets.colors[0]
+    private var liveSize = defaultPenPresets.sizes[0]
     private var colorButtons: [UIButton] = []
     private var sizeButtons: [UIButton] = []
     private let colorEditor = ColorPopover()
@@ -56,6 +59,7 @@ final class PenPresetsBar: UIView {
             self.closeEditors()
             self.refresh()
         }
+        sizeEditor.onEndEditing = { [weak self] in self?.onEndEditing?() }
         sizeEditor.onCommit = { [weak self] value in
             guard let self, let index = self.editingSize else { return }
             self.presets.sizes[index] = value
@@ -73,11 +77,15 @@ final class PenPresetsBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ presets: ToolPresets, range: WidthRange, colorIndex: Int, sizeIndex: Int) {
+    /// Marks the slot that equals the live colour or width. No slot is marked when nothing matches.
+    func show(_ presets: ToolPresets, range: WidthRange, color: Rgba, width: Double) {
         self.presets = presets
         self.range = range
-        self.colorIndex = colorIndex
-        self.sizeIndex = sizeIndex
+        sizeEditor.range = range
+        liveColor = color
+        liveSize = width
+        colorIndex = presets.colors.firstIndex { $0.r == color.r && $0.g == color.g && $0.b == color.b } ?? -1
+        sizeIndex = presets.sizes.firstIndex { abs($0 - width) < 1e-6 } ?? -1
         closeEditors()
         refresh()
     }
@@ -88,6 +96,10 @@ final class PenPresetsBar: UIView {
         colorButtons[4].isHidden = inline
         setNeedsLayout()
     }
+
+    var activeColor: Rgba { liveColor }
+    var activeSize: Double { liveSize }
+    var sizes: [Double] { presets.sizes }
 
     func closeEditors() {
         editingColor = nil
@@ -135,24 +147,45 @@ final class PenPresetsBar: UIView {
     }
 
     private func refresh() {
+        let ink = activeColor
         for (index, button) in colorButtons.enumerated() {
             let color = presets.colors[index]
             button.accessibilityLabel = "Colour slot \(index + 1): \(colorName(color))"
+            button.setTitle(nil, for: .normal)
             button.subviews.filter { $0.accessibilityIdentifier == "swatch" }.forEach { $0.removeFromSuperview() }
             let swatch = UIView(frame: CGRect(x: 4, y: 11, width: 22, height: 22))
             swatch.isUserInteractionEnabled = false
             swatch.accessibilityIdentifier = "swatch"
             swatch.backgroundColor = BarChrome.uiColor(color)
             swatch.layer.cornerRadius = 11
-            swatch.layer.borderWidth = index == colorIndex ? 2 : 1
-            swatch.layer.borderColor = (index == colorIndex ? BarChrome.accent : UIColor(white: 0, alpha: 0.35)).cgColor
+            if index == colorIndex {
+                let ring = CAShapeLayer()
+                ring.path = UIBezierPath(ovalIn: CGRect(x: -3, y: -3, width: 28, height: 28)).cgPath
+                ring.fillColor = UIColor.clear.cgColor
+                ring.strokeColor = BarChrome.ring.cgColor
+                ring.lineWidth = 2
+                swatch.layer.addSublayer(ring)
+            } else {
+                swatch.layer.borderWidth = 1
+                swatch.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
+            }
             button.addSubview(swatch)
         }
+        let highlighter = range.max > 20
         for (index, button) in sizeButtons.enumerated() {
             let size = presets.sizes[index]
-            button.setTitle(formatPointSize(size), for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
+            button.setTitle(nil, for: .normal)
             button.accessibilityLabel = "Size slot \(index + 1): \(formatPointSize(size)) pt"
+            button.subviews.filter { $0.accessibilityIdentifier == "dot" }.forEach { $0.removeFromSuperview() }
+            let cap: CGFloat = highlighter ? 22 : 20
+            let factor: CGFloat = highlighter ? 0.8 : 3.2
+            let diameter = max(4, min(cap, 3 + CGFloat(size) * factor))
+            let dot = UIView(frame: CGRect(x: (30 - diameter) / 2, y: (44 - diameter) / 2, width: diameter, height: diameter))
+            dot.isUserInteractionEnabled = false
+            dot.accessibilityIdentifier = "dot"
+            dot.backgroundColor = BarChrome.uiColor(ink)
+            dot.layer.cornerRadius = diameter / 2
+            button.addSubview(dot)
             button.backgroundColor = index == sizeIndex ? BarChrome.pressed : .clear
             button.layer.cornerRadius = 10
         }
@@ -168,6 +201,7 @@ final class PenPresetsBar: UIView {
             return
         }
         colorIndex = index
+        liveColor = presets.colors[index]
         closeEditors()
         onColor?(presets.colors[index])
         refresh()
@@ -192,6 +226,7 @@ final class PenPresetsBar: UIView {
             return
         }
         sizeIndex = index
+        liveSize = presets.sizes[index]
         closeEditors()
         onSize?(presets.sizes[index])
         refresh()
