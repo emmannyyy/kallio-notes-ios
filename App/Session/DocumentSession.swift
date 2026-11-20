@@ -29,7 +29,8 @@ final class DocumentSession {
     private var pending = false
     private var newestReserved = 0
     private var waiters: [() -> Void] = []
-    private let store = LocalStore.directory
+    /// Captured at open. A later account switch cannot move this notebook's writes.
+    private let store = LocalStore.directory.pinned()
     private var failureCount = 0
     private var retryWork: DispatchWorkItem?
     private let coverQueue = DispatchQueue(label: "xournal.cover", qos: .utility)

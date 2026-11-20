@@ -211,6 +211,35 @@ final class LocalLayoutTests: XCTestCase {
         XCTAssertEqual(try store.readDocument(id: "local-note"), Data("a".utf8))
     }
 
+    func testPinnedDirectoryKeepsWritingAfterTheParentSwitchesSpace() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("local-pin-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let store = LocalDirectory(root: root)
+        let pinned = store.pinned()
+        let id = "same-note"
+        let meta = LocalNotebookMeta(
+            id: id, title: "Mine", pageCount: 1,
+            createdAt: "t", updatedAt: "t", hasBackground: false, missingPdf: nil
+        )
+        try pinned.makeNotebook(meta, xopp: Data("local".utf8))
+        store.useSpace("account-1")
+        pinned.useSpace("account-1")
+        try pinned.writeDocument(id: id, data: Data("still-local".utf8))
+        XCTAssertEqual(pinned.spaceId, LibrarySpace.local)
+        XCTAssertEqual(try pinned.readDocument(id: id), Data("still-local".utf8))
+        XCTAssertEqual(try store.list().map(\.id), [])
+        let account = LocalNotebookMeta(
+            id: id, title: "Theirs", pageCount: 1,
+            createdAt: "t", updatedAt: "t", hasBackground: false, missingPdf: nil, owner: "account-1"
+        )
+        try store.makeNotebook(account, xopp: Data("account".utf8))
+        XCTAssertEqual(try store.readDocument(id: id), Data("account".utf8))
+        XCTAssertEqual(try pinned.readDocument(id: id), Data("still-local".utf8))
+        store.useSpace(nil)
+        XCTAssertEqual(try store.readDocument(id: id), Data("still-local".utf8))
+    }
+
     func testUppercaseUUIDFolderIsRenamedAndFlatNotebooksMoveIntoLocal() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("local-case-\(UUID().uuidString)", isDirectory: true)

@@ -37,7 +37,10 @@ enum LocalStore {
         return base.appendingPathComponent("Xournal/current", isDirectory: true)
     }
 
-    static var openedKey: String { isUITest ? uiTestLastOpenedKey : lastOpenedKey }
+    static var openedKey: String {
+        let base = isUITest ? uiTestLastOpenedKey : lastOpenedKey
+        return "\(base)-\(directory.spaceId)"
+    }
 
     static var lastOpenedId: String? {
         get { UserDefaults.standard.string(forKey: openedKey) }

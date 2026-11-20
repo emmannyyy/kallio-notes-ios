@@ -17,8 +17,9 @@ final class AuthController {
         }
     }
 
+    /// Local scope only. A global sign-out would revoke this account on the web and on other devices.
     func signOut(_ client: SupabaseClient) async throws {
-        try await client.auth.signOut()
+        try await client.auth.signOut(scope: .local)
     }
 
     static func isCancellation(_ error: Error) -> Bool {

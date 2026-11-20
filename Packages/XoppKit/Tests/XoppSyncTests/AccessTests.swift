@@ -59,6 +59,24 @@ final class AccessTests: XCTestCase {
         XCTAssertTrue(accessShowsSignIn(.local(configured: true)))
     }
 
+    func testReprobeKeepsTheSameAccountOnScreen() {
+        let member = AccessState.member(userId: "USER-1", email: "ada@school.edu", role: "student")
+        let denied = AccessState.denied(email: "ada@school.edu")
+        let unavailable = AccessState.unavailable(email: "ada@school.edu", message: "Couldn't check access.")
+        XCTAssertEqual(nextWhileProbing(current: member, identity: person), member)
+        XCTAssertEqual(nextWhileProbing(current: denied, identity: person), denied)
+        XCTAssertEqual(nextWhileProbing(current: unavailable, identity: person), unavailable)
+        XCTAssertEqual(accessSurface(nextWhileProbing(current: member, identity: person)), .localLibrary)
+    }
+
+    func testReprobeChecksADifferentAccountOrASignedOutLibrary() {
+        let other = AccessIdentity(userId: "USER-2", email: "other@school.edu")
+        let member = AccessState.member(userId: "USER-1", email: "ada@school.edu", role: "student")
+        XCTAssertEqual(nextWhileProbing(current: member, identity: other), .checking)
+        XCTAssertEqual(nextWhileProbing(current: .local(configured: true), identity: person), .checking)
+        XCTAssertEqual(nextWhileProbing(current: .checking, identity: person), .checking)
+    }
+
     func testBlankFailureMessage() {
         let state = resolveAccess(configured: true, identity: person, probe: .failed("  "))
         XCTAssertEqual(state, .unavailable(email: "ada@school.edu", message: "Couldn't check access."))

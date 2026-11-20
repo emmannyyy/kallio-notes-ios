@@ -242,6 +242,14 @@ final class SupabaseStore: NotebookDirectory {
         let task = ByteTask { [onProgress] sent, expected in
             onProgress?(path, sent, expected)
         }
+        transferLock.lock()
+        currentTransfer = task
+        transferLock.unlock()
+        defer {
+            transferLock.lock()
+            if currentTransfer === task { currentTransfer = nil }
+            transferLock.unlock()
+        }
         let result: ByteTask.TransferResult
         do {
             result = try await task.run(request: request, body: body)
@@ -271,20 +279,43 @@ final class SupabaseStore: NotebookDirectory {
         return url
     }
 
+    /// The wait lives on this queue, never on the caller's thread.
+    /// M5c and M5d must call the store from their own `DispatchQueue`, never from `Task {}`
+    /// and never from the main queue. A cooperative thread blocked here can stall the pool.
+    private let bridge = DispatchQueue(label: "xournal.supabase-sync")
+    private let transferLock = NSLock()
+    private var currentTransfer: ByteTask?
+
+    /// Drops the upload or download that is in flight. Safe to call from any thread.
+    func cancelTransfer() {
+        transferLock.lock()
+        let transfer = currentTransfer
+        transferLock.unlock()
+        transfer?.cancel()
+    }
+
     @discardableResult
     private func sync<T>(_ work: @escaping () async throws -> T) throws -> T {
-        let box = ResultBox<T>()
-        let gate = DispatchSemaphore(value: 0)
-        Task.detached {
-            do {
-                box.set(.success(try await work()))
-            } catch {
-                box.set(.failure(self.cloudFailure(error)))
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        dispatchPrecondition(condition: .notOnQueue(bridge))
+        precondition(
+            withUnsafeCurrentTask { $0 } == nil,
+            "Call SupabaseStore from a DispatchQueue, never from Task {}."
+        )
+        return try bridge.sync {
+            let box = ResultBox<T>()
+            let finished = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    box.set(.success(try await work()))
+                } catch {
+                    box.set(.failure(self.cloudFailure(error)))
+                }
+                finished.signal()
             }
-            gate.signal()
+            finished.wait()
+            return try box.get().get()
         }
-        gate.wait()
-        return try box.get().get()
     }
 
     private func cloudFailure(_ error: Error) -> CloudFailure {
@@ -378,10 +409,19 @@ private final class ByteTask: NSObject, URLSessionTaskDelegate, URLSessionDataDe
     private var data = Data()
     private var continuation: CheckedContinuation<TransferResult, Error>?
     private var session: URLSession?
+    private var task: URLSessionTask?
     private let onBytes: @Sendable (Int64, Int64) -> Void
 
     init(onBytes: @escaping @Sendable (Int64, Int64) -> Void) {
         self.onBytes = onBytes
+    }
+
+    /// Stops the transfer. The completion handler then resumes the continuation with a cancellation error.
+    func cancel() {
+        lock.lock()
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
     }
 
     public func run(request: URLRequest, body: Data?) async throws -> TransferResult {
@@ -401,6 +441,9 @@ private final class ByteTask: NSObject, URLSessionTaskDelegate, URLSessionDataDe
             } else {
                 task = session.dataTask(with: request)
             }
+            lock.lock()
+            self.task = task
+            lock.unlock()
             task.resume()
         }
     }

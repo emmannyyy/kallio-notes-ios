@@ -40,6 +40,7 @@ final class AppModel {
     private var restoredBanner: String?
     private var openToken = 0
     private var pendingLeave: PendingLeave?
+    private var accountSwitch = 0
     private let importer = ImportController()
 
     private init() {
@@ -65,9 +66,20 @@ final class AppModel {
     }
 
     /// Signed-in notebooks live under the user id. Nil keeps the local space.
+    /// An open notebook is saved and closed first, so its queued write stays in the space it was opened from.
     func applyAccount(_ userId: String?) {
-        LocalStore.useAccount(userId)
-        notebooks = LocalStore.list()
+        let next = LocalLayout.isSafeId(userId ?? "") ? userId! : LibrarySpace.local
+        if next == LocalStore.directory.spaceId { return }
+        accountSwitch += 1
+        let token = accountSwitch
+        Task { @MainActor in
+            if self.session != nil {
+                await self.leaveEditor()
+            }
+            guard token == self.accountSwitch else { return }
+            LocalStore.useAccount(userId)
+            self.notebooks = LocalStore.list()
+        }
     }
 
     func adopt(_ session: DocumentSession) {

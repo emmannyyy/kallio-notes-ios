@@ -62,6 +62,21 @@ public func resolveAccess(configured: Bool, identity: AccessIdentity?, probe: Ac
     }
 }
 
+/// Keep member, denied, and unavailable on screen while the same account is re-checked.
+/// A path change or a token refresh must not swap the root view to "Checking access…".
+/// A different email, or a state that is not one of those three, does show the check.
+public func nextWhileProbing(current: AccessState, identity: AccessIdentity) -> AccessState {
+    let email = identity.email
+    switch current {
+    case .member(_, let currentEmail, _) where currentEmail == email,
+         .denied(let currentEmail) where currentEmail == email,
+         .unavailable(let currentEmail, _) where currentEmail == email:
+        return current
+    default:
+        return .checking
+    }
+}
+
 /// What to show before a role RPC. Offline never returns `checking`.
 public func launchAccess(configured: Bool, identity: AccessIdentity?, online: Bool) -> AccessState {
     if configured, identity != nil, !online {

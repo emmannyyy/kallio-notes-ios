@@ -50,10 +50,24 @@ final class AccessStore {
             directory = nil
             identity = nil
         }
-        state = .local(configured: configured)
-        if allowsNetwork, configured {
-            startMonitor()
+        if identity == nil {
+            state = .local(configured: configured)
+        } else {
+            state = .checking
         }
+        if allowsNetwork, configured {
+            startAuthListener()
+            startMonitor()
+            if identity != nil {
+                Task { await self.probeNow() }
+            }
+        }
+    }
+
+    /// Called when the scene becomes active, so a revoked session is noticed without a network change.
+    func noteSceneActive() {
+        guard allowsNetwork, identity != nil else { return }
+        Task { await probeNow() }
     }
 
     func signIn() async {
@@ -84,6 +98,29 @@ final class AccessStore {
 
     func retry() async {
         await probeNow()
+    }
+
+    private func startAuthListener() {
+        guard let client else { return }
+        Task { [weak self] in
+            for await (event, session) in client.auth.authStateChanges {
+                await self?.authChanged(event, session)
+            }
+        }
+    }
+
+    private func authChanged(_ event: AuthChangeEvent, _ session: Session?) async {
+        switch event {
+        case .signedOut, .userDeleted:
+            identity = nil
+            probeToken += 1
+            state = .local(configured: configured)
+        case .initialSession, .signedIn, .tokenRefreshed, .userUpdated:
+            identity = session.flatMap(SupabaseClientProvider.identity(from:))
+            await probeNow()
+        default:
+            break
+        }
     }
 
     private func startMonitor() {
@@ -117,7 +154,7 @@ final class AccessStore {
             state = launchAccess(configured: true, identity: identity, online: false)
             return
         }
-        state = .checking
+        state = nextWhileProbing(current: state, identity: identity)
         let probe = await fetchRole()
         guard token == probeToken else { return }
         state = resolveAccess(configured: true, identity: identity, probe: probe)

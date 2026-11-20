@@ -397,21 +397,50 @@ public enum SaveHandoff {
 /// Layout: `<root>/<space>/<id>/`. `space` is `local` or an account id.
 public final class LocalDirectory: @unchecked Sendable {
     public let root: URL
-    public var spaceId: String
-    /// One writer for this library. Open sessions and a later download share it.
-    public let writer = DispatchQueue(label: "xournal.local-save")
+    /// One writer for this library. A pinned directory shares its parent's queue.
+    public let writer: DispatchQueue
+    private let lock = NSLock()
+    private var storedSpaceId: String
+    /// A session pins the space it was opened from. `useSpace` on that copy does nothing.
+    private let ignoresSpaceChanges: Bool
+
+    /// The space reads and writes use. Locked: the writer queue and the main thread both read it.
+    public var spaceId: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedSpaceId
+    }
 
     public init(root: URL, spaceId: String = LibrarySpace.local) {
         self.root = root
-        self.spaceId = LocalLayout.isSafeId(spaceId) ? spaceId : LibrarySpace.local
+        self.writer = DispatchQueue(label: "xournal.local-save")
+        self.storedSpaceId = Self.normalizedSpace(spaceId)
+        self.ignoresSpaceChanges = false
+    }
+
+    /// Fixed view of one space. Shares `writer` so a download and an open session cannot pass each other.
+    private init(root: URL, spaceId: String, writer: DispatchQueue) {
+        self.root = root
+        self.writer = writer
+        self.storedSpaceId = Self.normalizedSpace(spaceId)
+        self.ignoresSpaceChanges = true
+    }
+
+    /// The space this directory is using right now. A pinned copy keeps this value forever.
+    public func pinned() -> LocalDirectory {
+        LocalDirectory(root: root, spaceId: spaceId, writer: writer)
     }
 
     public func useSpace(_ ownerId: String?) {
-        if let ownerId, LocalLayout.isSafeId(ownerId) {
-            spaceId = ownerId
-        } else {
-            spaceId = LibrarySpace.local
-        }
+        guard !ignoresSpaceChanges else { return }
+        let next = Self.normalizedSpace(ownerId ?? LibrarySpace.local)
+        lock.lock()
+        storedSpaceId = next
+        lock.unlock()
+    }
+
+    private static func normalizedSpace(_ spaceId: String) -> String {
+        LocalLayout.isSafeId(spaceId) ? spaceId : LibrarySpace.local
     }
 
     public func list() throws -> [LocalNotebookMeta] {

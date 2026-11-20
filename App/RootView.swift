@@ -27,6 +27,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .inactive || phase == .background {
                 model.saveForBackground()
+            } else if phase == .active {
+                access.noteSceneActive()
             }
         }
         .onAppear {
