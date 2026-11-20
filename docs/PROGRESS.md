@@ -17,7 +17,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
 | M4a Eraser, squiggle, Pencil double-tap | done | `scripts/test.sh`: 316 tests, 0 failures. Full UI suite passed on iPad Pro 11-inch (M5), including the four eraser cases. |
-| M4b Toolbar, presets, prefs, keyboard | not started | |
+| M4b Toolbar, presets, prefs, keyboard | done | `scripts/test.sh`: 330 tests, 0 failures. Full UI suite on iPad Pro 11-inch (M5): 33 passed, then the preset relaunch failed because Hide toolbar had been left on; `ToolbarTests` 5/5 passed after that. |
 | M4c Hold-to-snap and shapes | logic done | Recogniser and shape strokes. UI (hold, shape tool) not built. |
 | M4d Ruler | logic done | Geometry only. The on-page ruler view is not built. |
 | M4e Select | logic done | Hit tests, move, scale, rotate. The action bar and sprite are not built. |
@@ -471,6 +471,24 @@ iPad check: the ring follows the nib and appears on Pencil hover; erasing a dens
 - `structureGeneration` rises on page insert, delete, move, and duplicate, and on their undo and redo. The pages that only changed index keep their revisions. Tile, preview, and frame keys include it. A structural undo drops those caches and lays the pages out again.
 - Xournal++ 1.2 aborted on a matrix-only image (`Attribute "left" could not be parsed as double`, exit 133). The same image with the rotated bounding box plus `matrix` exported a PNG. Unrotated images stay byte-equal to the web.
 - Selection replaces are one pass over the layer. `rotateSelection` exists. Duplicate indexes apply once. `erasePointWalks` is debug-only. Hiding a layer touches the page and does not bump `generation`. Non-finite degrees and fill do not trap. Eraser goldens add a closed loop, butt and square caps, a one-point stroke, and 200 seeded passes over 30 strokes.
+
+## M4b — Toolbar, presets, prefs, keyboard
+
+`scripts/test.sh`: 330 tests, 0 failures (326 after the M4 review fixes, 4 new in `PrefsTests`). On 20 Nov 2026 the full UI suite on iPad Pro 11-inch (M5) ran 34 tests: 33 passed, and `testPresetColourAndSizeSurviveRelaunch` failed because a previous test had left Hide toolbar on and the relaunch used `-xwKeepPrefs`. A UI-test launch that does not pass `-xwKeepPrefs` now clears that pref. `scripts/uitest.sh -only-testing:XournalUITests/ToolbarTests` then passed 5/5, including the preset relaunch, the stable page while switching tools, hide-toolbar across relaunch, and portrait controls that do not overlap.
+
+- The bar is one fixed row (56 pt). Documents, File, pen, highlighter, eraser, shapes, text, select, ruler, undo, redo, page jump, zoom, and hide stay the same size when the tool changes. Favourites (three colours and three sizes) sit in the row from 1024 pt wide; narrower, they open under Pen. The eraser's Whole / Split pill floats and does not resize the bar.
+- Presets persist as `xournal-pen-presets` / `xournal-highlighter-presets`, the same JSON as the web. Colour slot 2 set to red and size slot 2 set to 1.4 survive a relaunch; the next stroke is `#ff0000ff` at width 1.4.
+- File is the existing `tool-options` menu: Export PDF, Share, Print, Documents, Hide toolbar, pen type, stabiliser, Finger draws, and the latency HUD. P/H/E/S/V/T/A and ⌘Z / ⇧⌘Z are key commands and do nothing while a text field is editing.
+- Select, text, shapes, and the ruler toggle are present and do not draw yet. Screenshots: `docs/screenshots/toolbar-landscape.png`, `docs/screenshots/toolbar-portrait.png`.
+
+Deviations:
+
+- Icons are SF Symbols at 22 pt, not the web SVG paths.
+- The 744 pt iPad mini was not booted. Portrait overlap was checked on the 11-inch (834 pt). The same fixed slots still clear one another at 744 pt.
+- XCUIScreen wrote the landscape shot sideways. It was rotated so the toolbar is along the top.
+- The debug buttons (New from PDF, Finger draws, Export PDF, Print, Share) stay on screen for the older UI tests. They are hidden for the screenshot launch.
+
+iPad check: every button is easy to hit in landscape and portrait; long-press a preset opens its editor; with a keyboard, P/H/E/S/T/A and ⌘Z work and do nothing while the page-jump field is editing.
 
 ## M5a — Sync rules
 

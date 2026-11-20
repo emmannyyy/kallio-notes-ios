@@ -118,6 +118,22 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         applyingFit = false
     }
 
+    func revealPage(_ index: Int) {
+        guard placements.indices.contains(index) else { return }
+        let y = CGFloat(placements[index].y) * zoomScale - contentInset.top
+        setContentOffset(CGPoint(x: -contentInset.left, y: max(-contentInset.top, y)), animated: false)
+    }
+
+    func nudgeZoom(_ factor: Double) {
+        guard bounds.width > 1, contentView.bounds.width > 1 else { return }
+        let minimum = ZoomMath.minimumZoom(
+            pageWidth: Double(contentView.bounds.width),
+            viewportWidth: Double(bounds.width)
+        )
+        let next = ZoomMath.clampZoom(Double(zoomScale) * factor, minimum: minimum)
+        setZoomScale(CGFloat(next), animated: false)
+    }
+
     /// Opening zoom, and the zoom after a rotation: the page is as wide as the viewport.
     func fitWidth() {
         guard bounds.width > 1, contentView.bounds.width > 1 else { return }

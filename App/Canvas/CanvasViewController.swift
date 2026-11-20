@@ -14,7 +14,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     let counters = PerfCounters()
     let debug = DebugBridge()
     let wetView = WetInkView()
-    let toolbar = MiniToolbar()
+    let toolbar = EditorToolbar()
+    let showToolbarButton = UIButton(type: .system)
     let strokeGesture = StrokeGestureRecognizer()
     var pipeline: InkInputPipeline!
     var coordinator: CommitCoordinator!
@@ -223,6 +224,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let center = scrollView.pageNearestCenter
         let label = "\(center + 1) / \(document.pages.count)"
         if indicator.text != label { indicator.text = label }
+        toolbar.setPage(page: center + 1, count: document.pages.count)
+        toolbar.setZoomPercent(Int((Double(scrollView.zoomScale) * 100).rounded()))
         let key = FrameKey(
             mounted: mounted.sorted(),
             center: center,
@@ -620,20 +623,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let top = view.safeAreaInsets.top
         let bottom = view.safeAreaInsets.bottom
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
-        toolbar.frame = CGRect(x: 8, y: view.bounds.height - bottom - 108, width: width - 16, height: 48)
+        toolbar.frame = CGRect(x: 0, y: top, width: width, height: EditorToolbar.barHeight)
+        showToolbarButton.frame = CGRect(x: width - 60, y: top + 8, width: 44, height: 44)
         debug.view.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
-        newPdfButton.frame = CGRect(x: 12, y: top + 8, width: 132, height: 32)
-        debugDrawButton.frame = CGRect(x: 152, y: top + 8, width: 64, height: 32)
-        fingerButton.frame = CGRect(x: 224, y: top + 8, width: 118, height: 32)
-        runReplayButton.frame = CGRect(x: 350, y: top + 8, width: 88, height: 32)
-        forceRerenderButton.frame = CGRect(x: 446, y: top + 8, width: 108, height: 32)
-        ghostButton.frame = CGRect(x: 560, y: top + 8, width: 72, height: 32)
-        hud.label.frame = CGRect(x: 12, y: top + 92, width: min(460, width - 24), height: 62)
-        exportButton.frame = CGRect(x: width - 250, y: top + 8, width: 112, height: 32)
-        printButton.frame = CGRect(x: width - 130, y: top + 8, width: 72, height: 32)
+        let chromeY = top + (toolbar.isHidden ? 8 : EditorToolbar.barHeight + 8)
+        newPdfButton.frame = CGRect(x: 12, y: chromeY, width: 132, height: 32)
+        debugDrawButton.frame = CGRect(x: 152, y: chromeY, width: 64, height: 32)
+        fingerButton.frame = CGRect(x: 224, y: chromeY, width: 118, height: 32)
+        runReplayButton.frame = CGRect(x: 350, y: chromeY, width: 88, height: 32)
+        forceRerenderButton.frame = CGRect(x: 446, y: chromeY, width: 108, height: 32)
+        ghostButton.frame = CGRect(x: 560, y: chromeY, width: 72, height: 32)
+        hud.label.frame = CGRect(x: 12, y: chromeY + 40, width: min(460, width - 24), height: 62)
+        exportButton.frame = CGRect(x: width - 250, y: chromeY, width: 112, height: 32)
+        printButton.frame = CGRect(x: width - 130, y: chromeY, width: 72, height: 32)
         shareButton.frame = CGRect(x: 12, y: view.bounds.height - bottom - 48, width: 88, height: 32)
-        missingLabel.frame = CGRect(x: 12, y: top + 44, width: width - 160, height: 36)
-        pickPdfButton.frame = CGRect(x: width - 140, y: top + 46, width: 128, height: 32)
+        missingLabel.frame = CGRect(x: 12, y: chromeY + 40, width: width - 160, height: 36)
+        pickPdfButton.frame = CGRect(x: width - 140, y: chromeY + 40, width: 128, height: 32)
         openingOverlay.frame = view.bounds
         openingLabel.frame = CGRect(x: 24, y: view.bounds.midY - 24, width: width - 48, height: 48)
     }
@@ -672,6 +677,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "penSeen": penSeen,
             "zoom": Double(scrollView.zoomScale),
             "offsetY": Double(scrollView.contentOffset.y),
+            "pageScreenX": scrollView.pageViews.first.map { Double($0.convert($0.bounds, to: nil).minX) } ?? 0,
+            "pageScreenY": scrollView.pageViews.first.map { Double($0.convert($0.bounds, to: nil).minY) } ?? 0,
             "screenScale": Double(scrollView.screenScale),
             "tileScale": scrollView.tilePixelScale,
             "tileCount": tileCount,
@@ -787,16 +794,91 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
         style(forceRerenderButton, title: "Rerender", identifier: "force-rerender", action: #selector(forceRerender))
         style(ghostButton, title: "Ghost", identifier: "ghost-check", action: #selector(runGhostCheck))
-        fingerButton.isHidden = !debug.uiTest
+        let hideDebugChrome = ProcessInfo.processInfo.arguments.contains("-xwHideDebugChrome")
+        fingerButton.isHidden = hideDebugChrome || !debug.uiTest
         runReplayButton.isHidden = true
-        forceRerenderButton.isHidden = !debug.uiTest
-        ghostButton.isHidden = !debug.uiTest
+        forceRerenderButton.isHidden = hideDebugChrome || !debug.uiTest
+        ghostButton.isHidden = hideDebugChrome || !debug.uiTest
+        if hideDebugChrome {
+            newPdfButton.isHidden = true
+            debugDrawButton.isHidden = true
+            exportButton.isHidden = true
+            printButton.isHidden = true
+            shareButton.isHidden = true
+        }
         view.addSubview(fingerButton)
         view.addSubview(runReplayButton)
         view.addSubview(forceRerenderButton)
         view.addSubview(ghostButton)
         view.addSubview(toolbar)
+        showToolbarButton.setImage(ToolbarIcon.show, for: .normal)
+        showToolbarButton.tintColor = BarChrome.ink
+        showToolbarButton.backgroundColor = BarChrome.bar
+        showToolbarButton.layer.cornerRadius = 10
+        showToolbarButton.accessibilityLabel = "Show toolbar"
+        showToolbarButton.accessibilityIdentifier = "show-toolbar"
+        showToolbarButton.addTarget(self, action: #selector(showToolbar), for: .touchUpInside)
+        view.addSubview(showToolbarButton)
         setupInk()
+        wireToolbarActions()
+        applyToolbarHidden()
+    }
+
+    private func wireToolbarActions() {
+        toolbar.onExport = { [weak self] in self?.exportPDF() }
+        toolbar.onShare = { [weak self] in self?.shareNotebook() }
+        toolbar.onPrint = { [weak self] in self?.printPDF() }
+        toolbar.onLibrary = { AppModel.shared.closeEditor() }
+        toolbar.onHide = { [weak self] in self?.hideToolbar() }
+        toolbar.onPage = { [weak self] index in
+            self?.scrollView.revealPage(index)
+            self?.sync(.settled)
+        }
+        toolbar.onZoomOut = { [weak self] in self?.scrollView.nudgeZoom(0.8) }
+        toolbar.onZoomIn = { [weak self] in self?.scrollView.nudgeZoom(1.25) }
+        toolbar.onFit = { [weak self] in
+            self?.scrollView.fitWidth()
+            self?.sync(.settled)
+        }
+    }
+
+    private func applyToolbarHidden() {
+        let args = ProcessInfo.processInfo.arguments
+        let keep = args.contains("-xwKeepPrefs")
+        // A UI-test launch that does not ask to keep prefs must not inherit Hide toolbar
+        // from an earlier test in this simulator.
+        if args.contains("-xwUITest"), !keep {
+            UserDefaults.standard.set("0", forKey: prefToolbarHidden)
+        }
+        let hidden = keep && UserDefaults.standard.string(forKey: prefToolbarHidden) == "1"
+        toolbar.isHidden = hidden
+        showToolbarButton.isHidden = !hidden
+    }
+
+    @objc private func hideToolbar() {
+        UserDefaults.standard.set("1", forKey: prefToolbarHidden)
+        toolbar.isHidden = true
+        showToolbarButton.isHidden = false
+        view.setNeedsLayout()
+    }
+
+    @objc private func showToolbar() {
+        UserDefaults.standard.set("0", forKey: prefToolbarHidden)
+        toolbar.isHidden = false
+        showToolbarButton.isHidden = true
+        view.setNeedsLayout()
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        if EditorKeyCommands.typing(view) { return [] }
+        return EditorKeyCommands.commands(target: self)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
     }
 
     private func style(_ button: UIButton, title: String, identifier: String, action: Selector) {

@@ -1,0 +1,58 @@
+import UIKit
+import XoppCore
+
+/// File actions plus the pen menu the existing tests open from `tool-options`.
+enum FileMenu {
+    struct State {
+        var penType: PenType
+        var stabilizer: StabilizerLevel
+        var fingerDraws: Bool
+        var showLatency: Bool
+    }
+
+    static func menu(
+        _ state: State,
+        onPenType: @escaping (PenType) -> Void,
+        onStabilizer: @escaping (StabilizerLevel) -> Void,
+        onFingerDraws: @escaping (Bool) -> Void,
+        onLatency: @escaping (Bool) -> Void,
+        onExport: @escaping () -> Void,
+        onShare: @escaping () -> Void,
+        onPrint: @escaping () -> Void,
+        onLibrary: @escaping () -> Void,
+        onHide: @escaping () -> Void
+    ) -> UIMenu {
+        let files = UIMenu(title: "", options: .displayInline, children: [
+            UIAction(title: "Export PDF", handler: { _ in onExport() }),
+            UIAction(title: "Share", handler: { _ in onShare() }),
+            UIAction(title: "Print", handler: { _ in onPrint() }),
+            UIAction(title: "Documents", handler: { _ in onLibrary() }),
+            UIAction(title: "Hide toolbar", handler: { _ in onHide() }),
+        ])
+        let fountain = UIAction(title: "Fountain pen", state: state.penType == .fountain ? .on : .off) { _ in
+            onPenType(.fountain)
+        }
+        let ball = UIAction(title: "Ball pen", state: state.penType == .ball ? .on : .off) { _ in
+            onPenType(.ball)
+        }
+        let off = UIAction(title: "Stabiliser off", state: state.stabilizer == .off ? .on : .off) { _ in
+            onStabilizer(.off)
+        }
+        let light = UIAction(title: "Stabiliser light", state: state.stabilizer == .light ? .on : .off) { _ in
+            onStabilizer(.light)
+        }
+        let strong = UIAction(title: "Stabiliser strong", state: state.stabilizer == .strong ? .on : .off) { _ in
+            onStabilizer(.strong)
+        }
+        let finger = UIAction(title: "Finger draws", state: state.fingerDraws ? .on : .off) { _ in
+            onFingerDraws(!state.fingerDraws)
+        }
+        let latency = UIAction(title: "Latency HUD", state: state.showLatency ? .on : .off) { _ in
+            onLatency(!state.showLatency)
+        }
+        return UIMenu(title: "File", children: [
+            files,
+            UIMenu(title: "Pen", options: .displayInline, children: [fountain, ball, off, light, strong, finger, latency]),
+        ])
+    }
+}

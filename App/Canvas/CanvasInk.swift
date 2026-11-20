@@ -380,6 +380,12 @@ extension CanvasViewController {
     }
 
     private func inkAccepts(_ touch: UITouch, _ event: UIEvent) -> Bool {
+        switch editorTool {
+        case .pen, .highlighter, .eraser:
+            break
+        case .select, .text, .shape:
+            return false
+        }
         let pencil = touch.type == .pencil
         if !pencil && !fingerDraws { return false }
         if !pencil && palm.shouldReject(touch) { return false }
@@ -391,7 +397,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is MiniToolbar { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill { return true }
             if item === self.view { break }
             current = item.superview
         }
@@ -853,7 +859,7 @@ extension CanvasViewController {
             drawingTool = .pen
         case .highlighter:
             drawingTool = .highlighter
-        case .eraser:
+        case .eraser, .select, .text, .shape:
             break
         }
         hover.cursorSuppressed = tool == .eraser
@@ -884,6 +890,7 @@ extension CanvasViewController {
         case .pen: widths = [0.85, 1.41, 2.26]
         case .highlighter: widths = [2.83, 8.5, 19.84]
         case .eraser: widths = [2.83, 8.5, 12]
+        case .select, .text, .shape: return
         }
         guard widths.indices.contains(index) else { return }
         let width = widths[index]
@@ -892,6 +899,26 @@ extension CanvasViewController {
         } else {
             inkWidth = width
         }
+    }
+
+    @objc func keyPen() { keyTool(.pen) }
+    @objc func keyHighlighter() { keyTool(.highlighter) }
+    @objc func keyEraser() { keyTool(.eraser) }
+    @objc func keySelect() { keyTool(.select) }
+    @objc func keyText() { keyTool(.text) }
+    @objc func keyShapes() { keyTool(.shape) }
+    @objc func keyUndo() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        performUndo()
+    }
+    @objc func keyRedo() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        performRedo()
+    }
+
+    private func keyTool(_ tool: CanvasTool) {
+        guard !EditorKeyCommands.typing(view) else { return }
+        setEditorTool(tool)
     }
 
     private func eraserHover(_ point: CGPoint?) {
