@@ -168,6 +168,15 @@ final class SyncControllerTests: XCTestCase {
         XCTAssertNil(notebookDeepLink(URL(string: "xournal://auth-callback")!))
         XCTAssertNil(notebookDeepLink(URL(string: "xournal://notebook/not-a-uuid")!))
         XCTAssertNil(notebookDeepLink(URL(string: "file:///tmp/a.xopp")!))
+        XCTAssertEqual(
+            notebookDeepLink(URL(string: "https://xournal.studyszn.com/?notebook=\(id)")!),
+            id.lowercased()
+        )
+        XCTAssertNil(notebookDeepLink(URL(string: "https://xournal.studyszn.com/")!))
+        XCTAssertNil(notebookDeepLink(URL(string: "https://xournal.studyszn.com/?notebook=not-a-uuid")!))
+        XCTAssertNil(notebookDeepLink(URL(string: "https://xournal.studyszn.com/other?notebook=\(id)")!))
+        XCTAssertNil(notebookDeepLink(URL(string: "https://example.com/?notebook=\(id)")!))
+        XCTAssertNil(notebookDeepLink(URL(string: "http://xournal.studyszn.com/?notebook=\(id)")!))
     }
 
     func testSaveThenANewSessionUpdatesTheSameRow() throws {

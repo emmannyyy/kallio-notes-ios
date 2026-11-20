@@ -57,12 +57,18 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "2"
         SWIFT_VERSION: "5.0"
-        DEVELOPMENT_TEAM: VCHP3V7CQM
+        # Team id lives in Config/Signing.local.xcconfig (scripts/make-signing.sh),
+        # included from Config/App.xcconfig. Automatic signing for a device archive.
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "Apple Development"
         "CODE_SIGN_STYLE[sdk=iphonesimulator*]": Manual
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         "CODE_SIGNING_REQUIRED[sdk=iphonesimulator*]": NO
+    entitlements:
+      path: App/Xournal.entitlements
+      properties:
+        com.apple.developer.associated-domains:
+          - applinks:xournal.studyszn.com
     info:
       path: App/Info.plist
       properties:
@@ -71,6 +77,9 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryUsageDescription: Xournal inserts a photo you pick into the notebook.
+        NSPhotoLibraryAddUsageDescription: Xournal saves an image to your photo library only when you choose Save Image from the share sheet.
         LSSupportsOpeningDocumentsInPlace: false
         UIFileSharingEnabled: true
         SupabaseHost: "$(SUPABASE_HOST)"

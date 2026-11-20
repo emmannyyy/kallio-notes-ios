@@ -19,13 +19,11 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            if let id = notebookDeepLink(url) {
-                model.noteDeepLink(id)
-                model.openPendingLink()
-                return
-            }
-            if url.scheme == "xournal" { return }
-            model.importExternal(url)
+            openIncoming(url)
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            guard let url = activity.webpageURL else { return }
+            openIncoming(url)
         }
         .onDrop(of: [.fileURL, .pdf], isTargeted: nil) { providers in
             model.receiveDrop(providers)
@@ -144,6 +142,17 @@ struct RootView: View {
             onSignOut: signOut,
             onRetry: { Task { await access.retry() } }
         )
+    }
+
+    private func openIncoming(_ url: URL) {
+        if let id = notebookDeepLink(url) {
+            model.noteDeepLink(id)
+            model.openPendingLink()
+            return
+        }
+        let scheme = url.scheme?.lowercased()
+        if scheme == "xournal" || scheme == "https" || scheme == "http" { return }
+        model.importExternal(url)
     }
 
     private func signOut() {

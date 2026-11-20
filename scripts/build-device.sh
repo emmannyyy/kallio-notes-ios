@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/build-lock.sh
 
+scripts/make-signing.sh
 xcodegen generate
 
 xcodebuild \

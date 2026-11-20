@@ -418,13 +418,29 @@ public func idsToEvict(
     return drop
 }
 
-/// `xournal://notebook/<uuid>`. Auth callbacks and other URLs are nil.
+/// `xournal://notebook/<uuid>`, or `https://xournal.studyszn.com/?notebook=<uuid>`.
+/// Auth callbacks and other URLs are nil.
 public func notebookDeepLink(_ url: URL) -> String? {
-    guard url.scheme?.lowercased() == "xournal" else { return nil }
-    guard url.host?.lowercased() == "notebook" else { return nil }
-    let raw = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    guard UUID(uuidString: raw) != nil else { return nil }
-    let id = raw.lowercased()
+    let scheme = url.scheme?.lowercased()
+    if scheme == "xournal" {
+        guard url.host?.lowercased() == "notebook" else { return nil }
+        return notebookId(url.path)
+    }
+    if scheme == "https" {
+        guard url.host?.lowercased() == "xournal.studyszn.com" else { return nil }
+        let path = url.path
+        guard path.isEmpty || path == "/" else { return nil }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let raw = items.first(where: { $0.name == "notebook" })?.value else { return nil }
+        return notebookId(raw)
+    }
+    return nil
+}
+
+private func notebookId(_ raw: String) -> String? {
+    let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard UUID(uuidString: trimmed) != nil else { return nil }
+    let id = trimmed.lowercased()
     guard LocalLayout.isSafeId(id) else { return nil }
     return id
 }

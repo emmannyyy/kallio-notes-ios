@@ -1,0 +1,17 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["VCHP3V7CQM.com.studyszn.xournal"],
+        "components": [
+          {
+            "/": "/",
+            "?": { "notebook": "*" },
+            "comment": "https://xournal.studyszn.com/?notebook=<uuid> opens that notebook in the app."
+          }
+        ]
+      }
+    ]
+  }
+}

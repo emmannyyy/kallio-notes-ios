@@ -33,7 +33,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4 review (canvas, gestures, layers) | done | Items 8–14, 16, 17 and should-fix 29–37, plus `\dfrac` / `\overrightarrow`. `scripts/test.sh`: 385 tests, 0 failures. App build and `build-for-testing` succeeded. UI suite not run (disk 2 GB). |
 | M6a Speed and memory | not started | |
 | M6b Look and small touches | not started | |
-| M6c Release prep | not started | |
+| M6c Release prep | done | Signing team comes from gitignored `Config/Signing.local.xcconfig` (team `VCHP3V7CQM`). Privacy manifest, photo usage strings, export compliance off, version 0.1.0 (1). `https://xournal.studyszn.com/?notebook=<id>` opens the notebook. `scripts/test.sh`: 385 tests, 0 failures. Simulator build succeeded. Archive did not sign: Apple PLA agreement, then no provisioning profile for `com.studyszn.xournal`. Not uploaded. |
 | M7 Optional extras | not started | Only if asked. |
 
 ## M4 review — canvas, gestures, layers
@@ -662,3 +662,19 @@ The Pages button opens a thumbnail drawer. Cells ask `PagePreviewStore` for a bi
 `scripts/test.sh`: `StructureTests` 12 passed, including `movePages` / `deletePages` undo order and each template's `<background type="solid" style="…">` round trip. `PageSidebarTests` on iPad Pro 11-inch (M5): a 20-page sidebar stays at or under 12 thumbnail renders, thumbnail 15 sets the indicator to 15, dragging 3 above 1 saves order 3,1,2 and undo restores 1,2,3, and a Graph page has grid pixels.
 
 iPad check: the sidebar opens quickly on a long PDF; thumbnails fill in as you scroll; drag reorder feels natural; dotted and graph pages look right in white and yellow.
+
+## M6c — Release prep
+
+Automatic signing. The team id is `VCHP3V7CQM` in gitignored `Config/Signing.local.xcconfig`, written by `scripts/make-signing.sh` and included from `Config/App.xcconfig`. Bundle id stays `com.studyszn.xournal`. Display name Xournal, version 0.1.0, build 1. `ITSAppUsesNonExemptEncryption` is false. Photo library usage strings are set. The camera is not used, so there is no camera usage string.
+
+`PrivacyInfo.xcprivacy` declares UserDefaults (`CA92.1`), file timestamps inside the app container (`C617.1`), the free-space check before an import (`E174.1`), and `systemUptime` / `CACurrentMediaTime` for stroke samples and the latency HUD (`35F9.1`). Tracking is off.
+
+`https://xournal.studyszn.com/?notebook=<uuid>` uses the same open path as `xournal://notebook/<uuid>`. The entitlement is `applinks:xournal.studyszn.com`. The association file is `docs/aasa.json`. The web host still has to serve it. Tester notes are in `docs/TESTERS.md`.
+
+`scripts/test.sh`: 385 tests, 0 failures. `scripts/build-app.sh` succeeded. `scripts/archive.sh` (no `--upload`) stopped before it compiled:
+
+`PLA Update available: You currently don't have access to this membership resource. To resolve this issue, agree to the latest Program License Agreement in your developer account.`
+
+`No profiles for 'com.studyszn.xournal' were found: Xcode couldn't find any iOS App Development provisioning profiles matching 'com.studyszn.xournal'.`
+
+Nothing was uploaded. The archive directory on the external volume stayed empty. UI tests were not part of this step.
