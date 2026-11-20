@@ -38,3 +38,31 @@ The rows below are filled on the owner's iPad. The simulator table above is CPU 
 | Date | Device | Median | p95 | Wet-draw CPU | Notes |
 | --- | --- | --- | --- | --- | --- |
 | | | | | | owner's iPad: HUD p50/p95, then the camera gaps |
+
+## Release checks (M6a)
+
+`scripts/test.sh -c release --filter Perf` on this Mac, 20 Nov 2026. These cases had no earlier sample. Stroke culling and the page-byte cache were already in the tree; the photo path was not. Before this pass a tile decoded every image at up to 3072 px on the long side, then asked whether the image touched the tile.
+
+| Check | Gate | Measured |
+| --- | --- | --- |
+| Tile render, 5,000-stroke page, 512 pt region | 20 ms | 0.104 ms |
+| One tile, 60 formulas + 20 photos | 50 ms, decode only what the tile touches | 2.546 ms, 2 decodes, 7,542 bytes |
+| Parse 300 plain pages | 0.8 s | 0.001 s (53,810 bytes) |
+| Eraser miss over 5,000 strokes | 0 point walks | 0 |
+| Lasso over 5,000 strokes | 20 ms | passed (the case, including building the page, was 2 ms) |
+| Save a 100-page notebook after one edit | rewrite 1 page | 1 write, 99 cache hits |
+| Second save of the 20.7 MB document | rewrite 1 page | 0.037 s, 1 write, 99 cache hits |
+
+Queue order is visible tiles, then the one-tile margin, then page previews, then sidebar thumbnails. A memory warning drops tiles, previews, backdrops, and decoded images outside the viewport. The debug button `debug-memory-warning` runs that same path.
+
+Cold launch: cloud prepare waits for the root view's first frame. The library list and cover decode start on the next turn. The console prints `launch-to-first-frame`. That line was not sampled. The simulator was not booted: `/System/Volumes/Data` had 2 GB free, and the guard wants 3.
+
+## Real iPad session
+
+Run this on the iPad. Leave Instruments off this Mac while a build is running. Use Time Profiler and Allocations.
+
+1. **300-page scanned PDF.** Open it, jump to the middle, draw for a minute, then scroll. The main thread should not spend a frame inside a page render. Tiles stay inside 128 MB and backdrops inside 96 MB. The console should show no memory warning. If one appears, off-screen caches drop and the page on screen stays sharp.
+2. **5,000-stroke page.** Draw across it, then erase in an empty corner. The eraser should not hitch. Write the HUD p50 and p95 into the table above.
+3. **60 formulas and 20 photos.** Scroll onto that page. The first tile should show up without a multi-second stall. In Allocations, ImageIO should not keep a full-resolution decode for a photo that only occupies a corner of the tile.
+4. **240 fps camera test.** Film the nib while drawing fast straight lines along a ruler. The gap between the nib and the ink head, in millimetres, divided by the pen speed, is the lag. Draw the same line in GoodNotes and in xournal-web on the same iPad. Write all three gaps in the table at the top. The gate is our gap ≤ GoodNotes' gap + about one frame (8 ms on ProMotion). If it misses, the next step is a Metal wet surface. That surface was not built in this pass.
+5. **Cold launch.** Force-quit, open the app, and read `launch-to-first-frame` in the console. The library chrome should be up in under 1 second. Covers and the cloud list fill in after that.

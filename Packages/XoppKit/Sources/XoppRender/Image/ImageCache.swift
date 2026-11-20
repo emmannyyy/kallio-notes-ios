@@ -26,6 +26,8 @@ public final class ImageCache: @unchecked Sendable {
         weak var box: ImageBox?
         var decoded: DecodedImage
         var cost: Int
+        /// Longest side requested for this decode. A later, larger request replaces it.
+        var maxPixel: Int
     }
 
     private struct FileEntry {
@@ -70,38 +72,73 @@ public final class ImageCache: @unchecked Sendable {
         return boxes[id]?.box === box
     }
 
-    func decoded(for box: ImageBox) -> DecodedImage? {
+    /// `maxPixelSize` is the longest side the caller will show. A cached bitmap
+    /// that is already at least that large is reused. Photos outside a tile
+    /// should not be decoded at all; the renderer culls them first.
+    func decoded(for box: ImageBox, maxPixelSize: Int = ImageDecoder.thumbnailMaxPixelSize) -> DecodedImage? {
+        let limit = min(ImageDecoder.thumbnailMaxPixelSize, max(1, maxPixelSize))
         let id = ObjectIdentifier(box)
         let key = Key.box(id)
         lock.lock()
         if let entry = boxes[id] {
-            if entry.box === box {
+            if entry.box === box, entry.maxPixel >= limit {
                 touch(key)
                 let decoded = entry.decoded
                 lock.unlock()
                 return decoded
             }
             release(key)
+            order.removeAll { $0 == key }
         }
         lock.unlock()
 
         guard let data = box.payload.decodedData(), !data.isEmpty,
-              let decoded = ImageDecoder.decode(data) else { return nil }
+              let decoded = ImageDecoder.decode(data, maxPixelSize: limit) else { return nil }
         let bytes = byteCost(decoded, dataCount: data.count)
+        let storedLimit = decodedPixelLimit(decoded, requested: limit)
 
         lock.lock()
         defer { lock.unlock() }
-        if let entry = boxes[id], entry.box === box {
+        if let entry = boxes[id], entry.box === box, entry.maxPixel >= limit {
             touch(key)
             return entry.decoded
         }
-        if boxes[id] != nil { release(key) }
+        if boxes[id] != nil {
+            release(key)
+            order.removeAll { $0 == key }
+        }
         decodedCount += 1
         evict(adding: bytes)
-        boxes[id] = Entry(box: box, decoded: decoded, cost: bytes)
+        boxes[id] = Entry(box: box, decoded: decoded, cost: bytes, maxPixel: storedLimit)
         order.append(key)
         cost += bytes
         return decoded
+    }
+
+    /// Drop decoded photos that are not on a visible page. `keepingFiles` are
+    /// pixmap backgrounds still on screen.
+    public func drop(keepingBoxes ids: Set<ObjectIdentifier>, keepingFiles names: Set<String>) {
+        lock.lock()
+        for id in Array(boxes.keys) where !ids.contains(id) {
+            release(.box(id))
+        }
+        for name in Array(files.keys) where !names.contains(name) {
+            release(.file(name))
+        }
+        order.removeAll { key in
+            switch key {
+            case .box(let id):
+                return boxes[id] == nil
+            case .file(let name):
+                return files[name] == nil
+            }
+        }
+        lock.unlock()
+    }
+
+    private func decodedPixelLimit(_ decoded: DecodedImage, requested: Int) -> Int {
+        if case .pdf = decoded { return Int.max }
+        return requested
     }
 
     /// Pixmap backgrounds. The key is the filename the page stores.

@@ -31,7 +31,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M5c Library screen | done | Signed-in library lists the cloud directory (preview store in UI tests) merged with local-only notebooks. `LibraryPreviewTests` 4 passed earlier on iPad Pro 11-inch (M5). `LibraryCloudTests` not run (disk 2 GB). |
 | M5d Open, save, sync | done | `SyncControllerTests` 20 passed (relaunch updates the same row, unsent upload, deleted-elsewhere, pdf and page count). App build succeeded. UI tests not run (disk 2 GB). |
 | M4 review (canvas, gestures, layers) | done | Items 8–14, 16, 17 and should-fix 29–37, plus `\dfrac` / `\overrightarrow`. `scripts/test.sh`: 385 tests, 0 failures. App build and `build-for-testing` succeeded. UI suite not run (disk 2 GB). |
-| M6a Speed and memory | not started | |
+| M6a Speed and memory | done | Release perf: 5,000-stroke tile 0.104 ms, formula+photo tile 2.546 ms (2 decodes), 300-page parse 0.001 s, eraser miss reads 0 points, 100-page save rewrites 1 page. `scripts/test.sh`: 391 tests, 0 failures. App build succeeded. `PerfUITests` not run (disk 2 GB). |
 | M6b Look and small touches | done | App icon from the web mark, launch screen `#1f2430`, Settings, and a one-time gesture sheet. Empty library copy matches the web. `scripts/test.sh`: 385 tests, 0 failures. App build succeeded. `ChromeTests` not run: `/System/Volumes/Data` had 2 GB free. |
 | M6c Release prep | done | Signing team comes from gitignored `Config/Signing.local.xcconfig` (team `VCHP3V7CQM`). Privacy manifest, photo usage strings, export compliance off, version 0.1.0 (1). `https://xournal.studyszn.com/?notebook=<id>` opens the notebook. `scripts/test.sh`: 385 tests, 0 failures. Simulator build succeeded. Archive did not sign: Apple PLA agreement, then no provisioning profile for `com.studyszn.xournal`. Not uploaded. |
 | M7 Optional extras | not started | Only if asked. |
@@ -688,3 +688,13 @@ Gesture tips list two-finger tap undo, three-finger tap redo, three-finger pinch
 An empty library says "Nothing here yet.", a search with no hits says "No documents match.", and Trash says "Trash is empty." A failed library load says "Could not load the library." A failed duplicate says "Could not duplicate that notebook." Open and save fallbacks use "Could not open that notebook.", "Could not open that file.", and "Could not save the file."
 
 `scripts/test.sh`: 385 tests, 0 failures, including `TouchCommandTests`. `scripts/build-app.sh` succeeded. `scripts/uitest.sh` was not run: `df -g /System/Volumes/Data` showed 2 GB free, and `scripts/sim-guard.sh` requires 3. `ChromeTests` covers Settings persistence and the one-time tips sheet.
+
+## M6a — Speed and memory
+
+Release numbers are in `docs/LATENCY.md`. A tile of a 5,000-stroke page rendered in 0.104 ms. One tile of a page with 60 formulas and 20 photos rendered in 2.546 ms and decoded only the two images that touch the tile (7,542 bytes). Opening 300 plain pages took 0.001 s. An eraser miss over 5,000 strokes walked 0 points. Saving a 100-page notebook after one edit rewrote 1 page and reused 99.
+
+Images are rejected from their page box before they are decoded, and a photo is decoded at the pixel size it occupies in the tile. The raster queue runs visible tiles, then the margin, then page previews, then sidebar thumbnails. A memory warning drops tiles, previews, backdrops, and decoded images that are not on screen. The same path is the Memory debug button. Cloud prepare waits until the root view's first frame. The library list and cover decode start on the following turn. The console line is `launch-to-first-frame`. It was not sampled here.
+
+`scripts/test.sh -c release --filter Perf`: 11 tests, 0 failures. `scripts/test.sh`: 391 tests, 0 failures. `scripts/build-app.sh` succeeded. `PerfUITests` (200-page PDF, jump to page 200, draw, `fullRepaints` unchanged; memory-warning hook) was not run. `/System/Volumes/Data` had 2 GB free, under the 3 GB line in `scripts/sim-guard.sh`.
+
+iPad check: the protocol at the bottom of `docs/LATENCY.md` (300-page scan, 5,000-stroke page, 60 formulas and 20 photos, 240 fps camera test against GoodNotes). The Metal wet surface stays unbuilt until that camera number misses the gate.

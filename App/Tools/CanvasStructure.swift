@@ -248,7 +248,7 @@ extension CanvasViewController {
     }
 
     func requestThumbnail(_ page: Int) {
-        _ = enqueuePreview(page: page, priority: 1, attach: false)
+        _ = enqueuePreview(page: page, priority: RasterPriority.sidebarThumbnail, attach: false)
     }
 
     func jumpToPage(_ index: Int) {

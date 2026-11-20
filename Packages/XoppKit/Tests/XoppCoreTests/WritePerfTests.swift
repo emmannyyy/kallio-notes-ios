@@ -69,6 +69,27 @@ final class WritePerfTests: XCTestCase {
         XCTAssertLessThan(elapsed, limit, String(format: "wrote in %.3f s", firstSeconds))
     }
 
+    /// A 100-page notebook: the second save rewrites only the page that changed.
+    func testHundredPagesReserialiseOnlyTheEditedPage() throws {
+        let document = milestoneLinedDocument(pageCount: 100)
+        document.saver.verifiesCache = false
+        _ = document.saver.xml(document)
+        XCTAssertEqual(document.saver.lastPageWrites, 100)
+        XCTAssertEqual(document.saver.lastPageCacheHits, 0)
+        _ = try insertStroke(document, pageIndex: 40, stroke: Stroke(
+            tool: "pen",
+            color: black,
+            width: 1,
+            points: [
+                StrokePoint(x: 12, y: 12, z: -1),
+                StrokePoint(x: 40, y: 18, z: -1),
+            ]
+        ))
+        _ = document.saver.xml(document)
+        XCTAssertEqual(document.saver.lastPageWrites, 1)
+        XCTAssertEqual(document.saver.lastPageCacheHits, 99)
+    }
+
     /// The main-thread piece of a local autosave: page-cache snapshot only. Gzip stays off this thread.
     func testTwentyPageSnapshotStaysOffThePenPath() throws {
         let document = milestoneLinedDocument(pageCount: 20)

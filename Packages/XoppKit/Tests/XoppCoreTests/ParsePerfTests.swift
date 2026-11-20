@@ -75,10 +75,41 @@ final class ParsePerfTests: XCTestCase {
         XCTAssertLessThan(clock.now - started, limit, String(format: "gunzipped in %.3f s", seconds))
     }
 
+    /// 300 plain pages, generated in memory and dropped when the test returns.
+    func testThreeHundredPagesParse() throws {
+        let data = plainPages(300)
+        let clock = ContinuousClock()
+        let started = clock.now
+        let document = try readXopp(data)
+        let elapsed = clock.now - started
+        let seconds = durationSeconds(elapsed)
+        print(String(format: "m6a parse 300 pages %.3f s (%d bytes)", seconds, data.count))
+        XCTAssertEqual(document.pages.count, 300)
+        XCTAssertEqual(document.pages[299].layers[0].elements.count, 1)
+        #if DEBUG
+        let limit = Duration.seconds(20)
+        #else
+        let limit = Duration.milliseconds(800)
+        #endif
+        XCTAssertLessThan(elapsed, limit, String(format: "parsed in %.3f s", seconds))
+    }
+
     private func durationSeconds(_ duration: Duration) -> Double {
         let parts = duration.components
         return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
     }
+}
+
+private func plainPages(_ count: Int) -> Data {
+    var data = Data()
+    data.reserveCapacity(count * 220 + 160)
+    data.append(contentsOf: "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal creator=\"perf\" fileversion=\"4\">\n<title>perf</title>\n".utf8)
+    let page = Data("<page width=\"595\" height=\"842\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/><layer><stroke tool=\"pen\" color=\"#000000ff\" width=\"1\">10 12 22 14</stroke></layer></page>\n".utf8)
+    for _ in 0..<count {
+        data.append(page)
+    }
+    data.append(contentsOf: "</xournal>\n".utf8)
+    return data
 }
 
 private func randomBase64(count: Int) -> Data {

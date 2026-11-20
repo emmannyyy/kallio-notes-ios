@@ -17,6 +17,8 @@ final class PagePreviewStore {
     private var order: [Key] = []
     private var bytes = 0
 
+    var count: Int { images.count }
+
     func image(page: Int, revision: Int, structure: Int) -> CGImage? {
         let key = Key(page: page, revision: revision, structure: structure)
         guard let image = images[key] else { return nil }

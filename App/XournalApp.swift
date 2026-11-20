@@ -16,6 +16,7 @@ struct XournalApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .background(FirstFrameProbe())
         }
     }
 }

@@ -63,7 +63,15 @@ public enum PageRenderer {
                     TextPainter.draw(box, in: ctx)
                 case .image(let box):
                     guard box.matrix != nil || box.legacy != nil else { continue }
-                    guard let decoded = cache.decoded(for: box) else { continue }
+                    let known = ElementFrames.pageBounds(box)
+                    if let known, !ElementFrames.intersects(known, region: region) { continue }
+                    let budget: Int
+                    if let known {
+                        budget = ElementFrames.pixelBudget(bounds: known, region: region, scale: scale)
+                    } else {
+                        budget = ImageDecoder.thumbnailMaxPixelSize
+                    }
+                    guard let decoded = cache.decoded(for: box, maxPixelSize: budget) else { continue }
                     guard ElementFrames.intersects(ElementFrames.imageBounds(box, decoded: decoded), region: region) else {
                         continue
                     }

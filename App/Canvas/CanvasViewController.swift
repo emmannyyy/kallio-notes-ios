@@ -127,6 +127,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var lastShareName = ""
     private var sampledPdfURL: URL?
     private var sampledPdfColor = false
+    private var memoryTrims = 0
+    private var memoryTrimDroppedTiles = 0
+    private let memoryButton = UIButton(type: .system)
+    /// Set when `-xwPdfPages` built a notebook. Opened in `viewDidLoad`.
+    private static var launchedPdfURL: URL?
 
     init(session: DocumentSession? = nil) {
         self.session = session
@@ -150,6 +155,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.insertSubview(wetView, aboveSubview: scrollView)
         if session != nil, let handle = AppModel.shared.takePDF() {
             rasterizer.pdfDocument = handle
+        } else if let url = Self.launchedPdfURL {
+            rasterizer.pdfDocument = try? PdfDocumentHandle(url: url)
         }
         scrollView.load(document)
         rasterizer.onBecameIdle = { [weak self] in
@@ -365,7 +372,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     private func syncPreview(_ pageView: PageView) -> Set<String> {
         let onScreen = scrollView.pageIntersectsViewport(pageView.index)
-        return enqueuePreview(page: pageView.index, priority: onScreen ? 40 : 15, attach: true)
+        return enqueuePreview(
+            page: pageView.index,
+            priority: onScreen ? RasterPriority.preview : RasterPriority.nearbyPreview,
+            attach: true
+        )
     }
 
     /// Pages within three of the viewport, so a fling does not land on a blank page.
@@ -377,7 +388,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         guard lower <= upper else { return [] }
         var keep: Set<String> = []
         for index in lower...upper where !mounted.contains(index) {
-            keep.formUnion(enqueuePreview(page: index, priority: 5, attach: false))
+            keep.formUnion(enqueuePreview(page: index, priority: RasterPriority.nearbyPreview, attach: false))
         }
         return keep
     }
@@ -456,7 +467,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 continue
             }
             if rasterizer.hasCurrentJob(id: key.id) { continue }
-            let priority = spec.inMargin ? 10 : 35
+            let priority = spec.inMargin ? RasterPriority.marginTile : RasterPriority.visibleTile
             rasterizer.renderTile(
                 key: key,
                 snapshot: snapshot,
@@ -570,7 +581,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func refreshPreviewsNow() {
         let mounted = scrollView.mountedPageIndexes()
         for pageView in scrollView.pageViews where mounted.contains(pageView.index) {
-            _ = enqueuePreview(page: pageView.index, priority: 20, attach: true)
+            _ = enqueuePreview(page: pageView.index, priority: RasterPriority.preview, attach: true)
         }
     }
 
@@ -672,17 +683,42 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func memoryWarning() {
+        applyMemoryWarning()
+    }
+
+    /// Drops tile, preview, backdrop, and image caches for pages that are not on screen.
+    /// The debug button and `UIApplication.didReceiveMemoryWarningNotification` both call this.
+    func applyMemoryWarning() {
         var onScreen = Set<Int>()
         for pageView in scrollView.pageViews where scrollView.pageIntersectsViewport(pageView.index) {
             onScreen.insert(pageView.index)
         }
+        var dropped = 0
         for pageView in scrollView.pageViews where !onScreen.contains(pageView.index) {
+            dropped += pageView.tiles.count
             pageView.releaseTiles()
             rasterizer.backdrops.release(page: pageView.index)
         }
+        memoryTrimDroppedTiles = dropped
+        memoryTrims += 1
         rasterizer.backdrops.setPinnedPages(onScreen)
         previews.drop(except: onScreen)
-        rasterizer.images.removeAll()
+        var keepBoxes = Set<ObjectIdentifier>()
+        var keepFiles = Set<String>()
+        for index in onScreen where document.pages.indices.contains(index) {
+            let page = document.pages[index]
+            if case .pixmap(let filename, _) = page.background, let filename {
+                keepFiles.insert(filename)
+            }
+            for layer in page.layers {
+                for element in layer.elements {
+                    if case .image(let box) = element {
+                        keepBoxes.insert(ObjectIdentifier(box))
+                    }
+                }
+            }
+        }
+        rasterizer.images.drop(keepingBoxes: keepBoxes, keepingFiles: keepFiles)
         rasterizer.cancelAll()
         lastFrameKey = nil
         sync(.settled)
@@ -704,6 +740,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         runReplayButton.frame = CGRect(x: 350, y: chromeY, width: 88, height: 32)
         forceRerenderButton.frame = CGRect(x: 446, y: chromeY, width: 108, height: 32)
         ghostButton.frame = CGRect(x: 560, y: chromeY, width: 72, height: 32)
+        memoryButton.frame = CGRect(x: 640, y: chromeY, width: 88, height: 32)
         hud.label.frame = CGRect(x: 12, y: chromeY + 40, width: min(460, width - 24), height: 62)
         exportButton.frame = CGRect(x: width - 250, y: chromeY, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: chromeY, width: 72, height: 32)
@@ -891,6 +928,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "tileRendersDuringDrag": selection?.rendersDuringDrag ?? 0,
             "moveSamples": selection?.moveSamples ?? 0,
             "lassoMs": selection?.lassoMilliseconds ?? 0,
+            "memoryTrims": memoryTrims,
+            "memoryTrimDroppedTiles": memoryTrimDroppedTiles,
+            "previewCount": previews.count,
+            "backdropCount": rasterizer.backdrops.count,
+            "imageCacheBytes": rasterizer.images.usedBytes,
+            "offscreenTiles": offscreenTileCount(),
             "selected": selection?.selection?.indexes.count ?? 0,
             "elementCount": elementCount(),
             "imageCount": imageCount(),
@@ -985,11 +1028,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
         style(forceRerenderButton, title: "Rerender", identifier: "force-rerender", action: #selector(forceRerender))
         style(ghostButton, title: "Ghost", identifier: "ghost-check", action: #selector(runGhostCheck))
+        style(memoryButton, title: "Memory", identifier: "debug-memory-warning", action: #selector(debugMemoryWarning))
+        memoryButton.isHidden = !debug.uiTest
         let hideDebugChrome = ProcessInfo.processInfo.arguments.contains("-xwHideDebugChrome")
         fingerButton.isHidden = hideDebugChrome || !debug.uiTest
         runReplayButton.isHidden = true
         forceRerenderButton.isHidden = hideDebugChrome || !debug.uiTest
         ghostButton.isHidden = hideDebugChrome || !debug.uiTest
+        memoryButton.isHidden = hideDebugChrome || !debug.uiTest
         if hideDebugChrome {
             newPdfButton.isHidden = true
             debugDrawButton.isHidden = true
@@ -1001,6 +1047,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(runReplayButton)
         view.addSubview(forceRerenderButton)
         view.addSubview(ghostButton)
+        view.addSubview(memoryButton)
         view.addSubview(toolbar)
         showToolbarButton.setImage(ToolbarIcon.show, for: .normal)
         showToolbarButton.tintColor = BarChrome.ink
@@ -1612,9 +1659,32 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         if args.contains("-xwMarkedPages"), let marked = markedPagesDocument() {
             return marked
         }
+        if let count = launchInt(args, "-xwPdfPages"), count > 0 {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("xournal-blank-\(count).pdf")
+            if (try? BlankPdf.write(pageCount: count, to: url)) != nil {
+                launchedPdfURL = url
+                let sizes = Array(repeating: (width: a4Width, height: a4Height), count: count)
+                return documentFromPdf(filename: url.lastPathComponent, pages: sizes)
+            }
+        }
         if let count = launchInt(args, "-xwPages") {
             return milestoneLinedDocument(pageCount: count)
         }
         return milestoneLinedDocument()
+    }
+
+    private func offscreenTileCount() -> Int {
+        var onScreen = Set<Int>()
+        for pageView in scrollView.pageViews where scrollView.pageIntersectsViewport(pageView.index) {
+            onScreen.insert(pageView.index)
+        }
+        return scrollView.pageViews.reduce(0) { total, pageView in
+            onScreen.contains(pageView.index) ? total : total + pageView.tiles.count
+        }
+    }
+
+    @objc private func debugMemoryWarning() {
+        applyMemoryWarning()
+        publishDebug()
     }
 }

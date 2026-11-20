@@ -31,6 +31,7 @@ struct CoverLoader: View {
         }
         .accessibilityIdentifier("cover-\(id)")
         .task(id: "\(id)|\(refresh)|\(updatedAt ?? "")") {
+            await Task.yield()
             let loaded = await CoverMemory.image(id: id, updatedAt: updatedAt)
             if !Task.isCancelled { image = loaded }
         }

@@ -73,9 +73,11 @@ final class AppModel {
         }
         let owner = LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId
         let preview = PreviewLibrary.isOn
-        Task { @MainActor in
-            CloudSession.shared.prepare(ownerId: owner, preview: preview)
-            CloudSession.shared.drainUnsent()
+        LaunchTiming.onFirstFrame {
+            Task { @MainActor in
+                CloudSession.shared.prepare(ownerId: owner, preview: preview)
+                CloudSession.shared.drainUnsent()
+            }
         }
     }
 

@@ -45,7 +45,9 @@ struct LibraryScreen: View {
             }
             .background(LibraryPalette.background(scheme))
         }
-        .onAppear { store.reload() }
+        .onAppear {
+            DispatchQueue.main.async { store.reload() }
+        }
         .onChange(of: model.notebooks.count) { _, _ in store.reload() }
         .onChange(of: model.libraryEpoch) { _, _ in store.reload() }
         .onReceive(NotificationCenter.default.publisher(for: .xournalCoverUpdated)) { _ in
