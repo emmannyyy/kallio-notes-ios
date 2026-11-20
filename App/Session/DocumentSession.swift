@@ -113,6 +113,9 @@ final class DocumentSession {
 
     /// Waits until the newest snapshot is on disk, the save fails, or 30 s passes.
     /// Does not spin the main run loop, so a second tap cannot re-enter the caller.
+    /// Isolated to the main actor: a nonisolated async method starts on the cooperative
+    /// pool even when the caller is already on the main actor, and the save state is main-thread only.
+    @MainActor
     func saveAndWait() async -> Bool {
         dispatchPrecondition(condition: .onQueue(.main))
         return await withCheckedContinuation { continuation in

@@ -12,7 +12,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1e Pen feel and latency numbers | done | `scripts/test.sh`: 222 tests, 0 failures after the review fixes. Full UI suite passed on iPad Pro 11-inch (M5), including the glide, strong-tail, and estimated-force replays. |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
 | M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. Review fixes landed at the start of M3a (137 tests). |
-| M2c Document session and local library | done | `scripts/test.sh`: 229 tests, 0 failures after the review fixes. App build succeeded. UI suite not run: the data volume had 1 GB free. |
+| M2c Document session and local library | done | `scripts/test.sh`: 229 tests, 0 failures after the review fixes. UI suite passed on iPad Pro 11-inch (M5) after isolating `saveAndWait` to the main actor. |
 | M2d Draw text, images, formulas, paper | done | `scripts/test.sh`: 131 tests, 0 failures. No simulator (disk). Review fixes landed at the start of M3b (156 tests). |
 | M3a PDF backgrounds | done | `scripts/test.sh`: 147 tests, 0 failures. Scanned 20-page loop peak growth 1.9 MB. `PdfBackgroundTests` passes. Review fixes at the start of M5a: 169 tests. |
 | M3b PDF export, print, covers | done | `scripts/test.sh`: 162 tests, 0 failures. Export vs direct render 0.000%. Scanned export 142,684 / 139,116 bytes (1.026×). `ExportPdfTests` passes. |
@@ -303,7 +303,9 @@ iPad check: AirDrop a `.xopp` from the Mac and open it in Xournal; edit; share i
 
 ### M2c review fixes
 
-`scripts/test.sh`: 229 tests, 0 failures (222 before, 7 new in `LocalLayoutTests`). `scripts/build-app.sh` succeeded. The UI suite was not run: `df -g /System/Volumes/Data` showed 1 GB free, under the 3 GB line, so the simulator was not booted.
+`scripts/test.sh`: 229 tests, 0 failures (222 before, 7 new in `LocalLayoutTests`). `scripts/build-app.sh` succeeded. The UI suite was not run with that commit: `df -g /System/Volumes/Data` showed 1 GB free, under the 3 GB line, so the simulator was not booted.
+
+UI verification of `90c552b`, run on 20 Nov 2026 on iPad Pro 11-inch (M5). First full suite: `SmokeTests`, `CanvasShellTests`, `InkTests`, and `ExportPdfTests` passed. `LibraryTests` and `PdfBackgroundTests` crashed. `saveAndWait()` is async and was not isolated to the main actor, so Swift started it on the cooperative pool and the main-queue precondition trapped (`DocumentSession.swift` `dispatchPrecondition`). Leaving the editor, sharing, and `debug-draw` all go through that method. `@MainActor` on `saveAndWait` keeps the save state on the main thread. Re-run of `LibraryTests` and `PdfBackgroundTests` passed, including save-failure, in-editor New from PDF, and the share name. iOS 26 nests each alert action as a button inside a button with the same label, so the save-failure test taps `save-try-again` and `save-discard`.
 
 - A failed save sets `lastError`, maps a full disk to "This iPad is out of storage.", and shows "Not saved – storage is full". Leaving, opening, or creating a notebook waits with `async`/`await` (no nested run loop). If that wait fails or times out, the open notebook stays and the alert offers Try again, Share a copy, and Discard changes. `-xwFailSaves` makes the write fail with `ENOSPC`.
 - UI tests use `Application Support/UITest/Notebooks`. `-xwResetLibrary` deletes that folder only, and only in a debug build. The real `Notebooks` folder is not a reset target (`testResetDoesNotTouchTheRealNotebooksRoot`). `-xwUITest` does not migrate `Xournal/current/`.

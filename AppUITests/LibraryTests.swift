@@ -73,10 +73,11 @@ final class LibraryTests: XCTestCase {
         let alert = app.alerts["Couldn’t save this notebook"]
         XCTAssertTrue(alert.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["page-indicator"].exists)
-        alert.buttons["Try again"].tap()
+        // iOS 26's alert exposes each action as a button nested in a button with the same label.
+        alert.buttons["save-try-again"].firstMatch.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["page-indicator"].exists)
-        alert.buttons["Discard changes"].tap()
+        alert.buttons["save-discard"].firstMatch.tap()
         XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 15))
     }
 
