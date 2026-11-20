@@ -1,0 +1,67 @@
+import Foundation
+import XoppSync
+
+/// Downloads a notebook onto this iPad and trims the cache to 2 GB, oldest first.
+enum NotebookDownloader {
+    static func download(
+        meta: NotebookMeta,
+        store: NotebookDirectory,
+        directory: LocalDirectory,
+        protecting: String? = nil,
+        progress: ((Int64, Int64) -> Void)? = nil
+    ) throws -> Data {
+        if let remote = store as? SupabaseStore {
+            remote.onProgress = { _, sent, expected in
+                progress?(sent, expected)
+            }
+        }
+        let data = try store.download(path: meta.xoppPath)
+        var local = LocalNotebookMeta(
+            id: meta.id,
+            title: meta.title,
+            pageCount: meta.pageCount,
+            createdAt: meta.createdAt,
+            updatedAt: meta.updatedAt,
+            hasBackground: meta.pdfPath != nil,
+            missingPdf: nil,
+            owner: meta.ownerId,
+            cloudId: meta.id,
+            baseVersion: meta.version,
+            unsent: false,
+            folderId: meta.folderId,
+            starred: meta.starred,
+            trashedAt: meta.trashedAt,
+            lastOpenedAt: meta.openedAt,
+            byteSize: data.count
+        )
+        if directory.fileURL(id: meta.id, name: LocalNotebookName.document) != nil,
+           FileManager.default.fileExists(atPath: directory.fileURL(id: meta.id, name: LocalNotebookName.document)?.path ?? "") {
+            try directory.writeDocument(id: meta.id, data: data)
+            try directory.writeMeta(local)
+        } else {
+            try directory.makeNotebook(local, xopp: data)
+        }
+        if let pdfPath = meta.pdfPath {
+            let pdf = try store.download(path: pdfPath)
+            if let url = directory.fileURL(id: meta.id, name: LocalNotebookName.background) {
+                try pdf.write(to: url, options: [.atomic])
+                local.hasBackground = true
+                try directory.writeMeta(local)
+            }
+        }
+        enforceCap(directory: directory, protecting: protecting ?? meta.id)
+        return data
+    }
+
+    static func enforceCap(directory: LocalDirectory, protecting: String?) {
+        let metas = (try? directory.list()) ?? []
+        let entries = metas.map { meta -> DownloadCacheEntry in
+            let bytes = meta.byteSize ?? ((try? directory.readDocument(id: meta.id).count) ?? 0)
+            let opened = LocalLayout.parseTimestamp(meta.lastOpenedAt ?? meta.updatedAt)?.timeIntervalSince1970 ?? 0
+            return DownloadCacheEntry(id: meta.id, bytes: bytes, openedAt: opened)
+        }
+        for id in idsToEvict(entries, protecting: protecting) {
+            directory.removeNotebook(id)
+        }
+    }
+}

@@ -4,6 +4,7 @@ import XoppSync
 struct RootView: View {
     @State private var model = AppModel.shared
     @State private var access = AccessStore.shared
+    @State private var cloud = CloudSession.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -18,6 +19,10 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
+            if let id = notebookDeepLink(url) {
+                model.open(id)
+                return
+            }
             if url.scheme == "xournal" { return }
             model.importExternal(url)
         }
@@ -52,14 +57,25 @@ struct RootView: View {
                     ZStack(alignment: .top) {
                         CanvasHost(session: session)
                             .ignoresSafeArea()
-                        if fromLibrary {
-                            Button("Library") {
-                                model.closeEditor()
+                        HStack {
+                            if fromLibrary {
+                                Button("Library") {
+                                    model.closeEditor()
+                                }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("back-to-library")
                             }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("back-to-library")
-                            .padding(.top, 8)
+                            Spacer()
+                            CloudStatusChip(
+                                label: cloud.label,
+                                title: cloud.title,
+                                tappable: cloud.tappable
+                            ) {
+                                cloud.saveToCloud()
+                            }
                         }
+                        .padding(.top, 8)
+                        .padding(.horizontal, 12)
                     }
                     .id(session.notebookId)
                 } else {
@@ -76,6 +92,11 @@ struct RootView: View {
                         .padding()
                 }
             }
+        }
+        .alert("Saved on another device", isPresented: cloudNoticeIsPresented) {
+            Button("OK", role: .cancel) { cloud.dismissNotice() }
+        } message: {
+            Text(cloud.notice ?? "")
         }
         .alert(model.alertTitle, isPresented: alertIsPresented) {
             if model.alertKind == .saveFailed {
@@ -118,6 +139,13 @@ struct RootView: View {
 
     private func signOut() {
         Task { await access.signOut() }
+    }
+
+    private var cloudNoticeIsPresented: Binding<Bool> {
+        Binding(
+            get: { cloud.notice != nil },
+            set: { if !$0 { cloud.dismissNotice() } }
+        )
     }
 
     private var alertIsPresented: Binding<Bool> {

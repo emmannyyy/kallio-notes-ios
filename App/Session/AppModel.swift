@@ -273,9 +273,13 @@ final class AppModel {
             }
         }
         session.saveForBackground {
-            if task != .invalid {
-                application.endBackgroundTask(task)
-                task = .invalid
+            Task { @MainActor in
+                CloudSession.shared.background {
+                    if task != .invalid {
+                        application.endBackgroundTask(task)
+                        task = .invalid
+                    }
+                }
             }
         }
     }
@@ -354,6 +358,7 @@ final class AppModel {
     @MainActor
     private func leaveEditor() async {
         guard await requireSave(.close) else { return }
+        await CloudSession.shared.leave()
         session?.scheduleCover(force: true)
         session = nil
         restoredPDF = nil
@@ -552,6 +557,8 @@ final class AppModel {
         restoredPDF = pdf
         restoredBanner = banner
         self.session = session
+        CloudSession.shared.prepare(ownerId: LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId, preview: PreviewLibrary.isOn)
+        CloudSession.shared.attach(session)
         LocalStore.rememberOpen(session.notebookId)
         if let meta = try? LocalStore.directory.readMeta(id: session.notebookId),
            meta.pageCount != session.document.pages.count || meta.missingPdf != session.missingPdf {

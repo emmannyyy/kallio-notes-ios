@@ -29,7 +29,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
 | M5b Supabase, sign-in, access | done | `scripts/test.sh`: 346 tests, 0 failures (330 after M4b, 16 new). App build succeeded with and without `Secrets.xcconfig`. Full UI suite on iPad Pro 11-inch (M5): 36 tests, 0 failures, including `AccessGateTests`. supabase-swift 2.55.7. |
 | M5c Library screen | not started | |
-| M5d Open, save, sync | not started | |
+| M5d Open, save, sync | done | `SyncControllerTests` 12 passed. Cloud cadence is the web's 25 s / 2 min. App build succeeded. The preview-library UI test is with M5c. |
 | M6a Speed and memory | not started | |
 | M6b Look and small touches | not started | |
 | M6c Release prep | not started | |

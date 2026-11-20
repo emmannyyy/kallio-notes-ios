@@ -175,6 +175,7 @@ final class DocumentSession {
                 self.coveredRevision = revision
                 self.lastCoverAt = Date()
                 self.coverPending = false
+                NotificationCenter.default.post(name: .xournalCoverUpdated, object: id)
             }
         }
     }
@@ -389,6 +390,10 @@ final class DocumentSession {
 private struct SaveFailure: LocalizedError {
     var message: String
     var errorDescription: String? { message }
+}
+
+extension Notification.Name {
+    static let xournalCoverUpdated = Notification.Name("xournal-cover-updated")
 }
 
 private final class ResumeGate {

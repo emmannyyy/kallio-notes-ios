@@ -589,6 +589,44 @@ public final class LocalDirectory: @unchecked Sendable {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    public func writePending(id: String, record: PendingSaveRecord) throws {
+        guard let directory = notebookDirectory(id),
+              let url = fileURL(id: id, name: LocalNotebookName.pending) else {
+            throw LocalLayoutError.badId
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(record)
+        try data.write(to: url, options: .atomic)
+    }
+
+    public func readPending(id: String) throws -> PendingSaveRecord? {
+        guard let url = fileURL(id: id, name: LocalNotebookName.pending) else {
+            throw LocalLayoutError.badId
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(PendingSaveRecord.self, from: data)
+    }
+
+    public func clearPending(id: String) {
+        guard let url = fileURL(id: id, name: LocalNotebookName.pending) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// The folder is excluded once the cloud has this notebook and nothing is unsent.
+    /// `thumb.png` is always excluded: an atomic replace would otherwise drop a flag set on the file.
+    public func setExcludedFromBackup(id: String, excluded: Bool) {
+        guard var folder = notebookDirectory(id) else { return }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = excluded
+        try? folder.setResourceValues(values)
+        if var thumb = fileURL(id: id, name: LocalNotebookName.thumbnail) {
+            var thumbValues = URLResourceValues()
+            thumbValues.isExcludedFromBackup = true
+            try? thumb.setResourceValues(thumbValues)
+        }
+    }
+
     public func writeThumbnail(id: String, data: Data) throws {
         guard !data.isEmpty else { throw LocalLayoutError.empty }
         guard let url = fileURL(id: id, name: LocalNotebookName.thumbnail) else {

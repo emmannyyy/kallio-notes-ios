@@ -40,21 +40,21 @@ final class AccessStore {
         allowsNetwork = !args.contains("-xwUITest")
         let endpoint = forcedOff ? nil : SupabaseClientProvider.endpoint()
         configured = endpoint != nil
+        let signedIn: AccessIdentity?
         if let endpoint, allowsNetwork {
             let client = SupabaseClientProvider.client(endpoint)
             self.client = client
             directory = SupabaseStore(client: client, endpoint: endpoint)
-            identity = client.auth.currentSession.flatMap(SupabaseClientProvider.identity(from:))
+            signedIn = client.auth.currentSession.flatMap(SupabaseClientProvider.identity(from:))
+            identity = signedIn
         } else {
             client = nil
             directory = nil
+            signedIn = nil
             identity = nil
         }
-        if identity == nil {
-            state = .local(configured: configured)
-        } else {
-            state = .checking
-        }
+        // `state` has to be set before any later read of `self`. A local keeps the same rule.
+        state = signedIn == nil ? .local(configured: configured) : .checking
         if allowsNetwork, configured {
             startAuthListener()
             startMonitor()
