@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="test" fileversion="4">
+<title>T</title>
+<page width="200" height="100">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer>
+
+<text font="Sans" size="12" x="1" y="2">keep</text></layer>
+</page>
+</xournal>

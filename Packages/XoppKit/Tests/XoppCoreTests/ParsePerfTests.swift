@@ -45,7 +45,7 @@ final class ParsePerfTests: XCTestCase {
 }
 
 /// About 20 MB: the image payload is 5 MB of `A`, and each stroke carries a few hundred bytes of points.
-private func largeDocument() -> Data {
+func largeDocument() -> Data {
     let pair = Data("12.5 34.25 ".utf8)
     var body = Data()
     body.reserveCapacity(256)

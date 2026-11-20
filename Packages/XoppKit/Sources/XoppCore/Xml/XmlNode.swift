@@ -53,6 +53,38 @@ public final class XmlText {
 
     var sourceByteCount: Int { holdsSourceRange ? end - start : 0 }
 
+    /// A second node that shares the source buffer. Does not decode the bytes.
+    func clone() -> XmlText {
+        if let owned { return XmlText(owned) }
+        if let source { return XmlText(source: source, start: start, end: end, cdata: cdata) }
+        return XmlText("")
+    }
+
+    /// `escapeText`. A plain source range is copied; nothing is stored back onto this node.
+    func appendSerialized(into data: inout Data) {
+        if let owned {
+            appendEscapedText(owned, into: &data)
+            return
+        }
+        guard let source else { return }
+        let copied: Bool = source.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            guard let base = bytes.baseAddress, start >= 0, end <= bytes.count, start <= end else { return false }
+            if cdata { return false }
+            for index in start..<end {
+                let byte = bytes[index]
+                if byte == UInt8(ascii: "&") || byte == UInt8(ascii: "<") || byte == UInt8(ascii: ">") {
+                    return false
+                }
+            }
+            data.append(base + start, count: end - start)
+            return true
+        }
+        if !copied {
+            appendEscapedText(materialized(), into: &data)
+        }
+    }
+
     /// Numbers from a not-yet-copied range. Nil once the text has been decoded into a `String`.
     func scanDoublesFromSource() -> [Double]? {
         guard owned == nil, let source else { return nil }
@@ -122,4 +154,23 @@ public final class XmlDocument {
 func isContentNode(_ node: XmlNode) -> Bool {
     guard let element = node.element else { return false }
     return element.name != "timestamp"
+}
+
+func cloneNode(_ node: XmlNode) -> XmlNode {
+    switch node {
+    case .text(let text):
+        return .text(text.clone())
+    case .comment(let comment):
+        return .comment(XmlComment(comment.text))
+    case .element(let element):
+        return .element(cloneElement(element))
+    }
+}
+
+func cloneElement(_ element: XmlElement) -> XmlElement {
+    XmlElement(
+        name: element.name,
+        attrs: element.attrs,
+        children: element.children.map(cloneNode)
+    )
 }

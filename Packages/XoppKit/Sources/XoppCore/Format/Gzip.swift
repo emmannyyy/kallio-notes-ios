@@ -65,6 +65,56 @@ private func gunzip(_ data: Data) throws -> Data {
     }
 }
 
+/// Gzip with zlib defaults. The compressed bytes are not meant to match any other writer;
+/// `gunzip` of the result is the XML that was passed in.
+public func encodeXopp(_ xml: Data) throws -> Data {
+    try xml.withUnsafeBytes { raw in
+        var stream = z_stream()
+        let opened = deflateInit2_(
+            &stream,
+            Z_DEFAULT_COMPRESSION,
+            Z_DEFLATED,
+            MAX_WBITS + 16,
+            8,
+            Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        guard opened == Z_OK else {
+            throw XoppFormatError("Could not start deflate")
+        }
+        defer { deflateEnd(&stream) }
+        if let base = raw.bindMemory(to: UInt8.self).baseAddress, raw.count > 0 {
+            stream.next_in = UnsafeMutablePointer(mutating: base)
+            stream.avail_in = uInt(raw.count)
+        }
+        var out = Data()
+        out.reserveCapacity(max(64, xml.count / 4))
+        let chunk = 64 * 1024
+        var buffer = [UInt8](repeating: 0, count: chunk)
+        var status = Z_OK
+        while status == Z_OK {
+            let step: (code: Int32, produced: Int) = buffer.withUnsafeMutableBytes { outRaw in
+                stream.next_out = outRaw.bindMemory(to: UInt8.self).baseAddress
+                stream.avail_out = uInt(chunk)
+                let code = deflate(&stream, Z_FINISH)
+                return (code, chunk - Int(stream.avail_out))
+            }
+            status = step.code
+            if step.produced > 0 {
+                out.append(contentsOf: buffer.prefix(step.produced))
+            }
+            if status == Z_OK && step.produced == 0 {
+                throw XoppFormatError("Could not finish deflate")
+            }
+        }
+        guard status == Z_STREAM_END else {
+            throw XoppFormatError("Could not finish deflate: \(gzipStatus(status))")
+        }
+        return out
+    }
+}
+
 private func gzipStatus(_ code: Int32) -> String {
     switch code {
     case Z_DATA_ERROR: return "data error"

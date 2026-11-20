@@ -2,8 +2,7 @@ import XCTest
 @testable import XoppCore
 
 /// Stroke cases from `edit/history.test.ts`.
-/// Eraser cases (`eraseAt`) wait until the eraser is ported. There is no XML parser yet,
-/// so the document is built from nodes and the saved stroke is checked on its node.
+/// The two `eraseAt` cases stay unported until the eraser exists.
 final class HistoryTests: XCTestCase {
     func testAppendsAStrokeAfterExistingElementsAndUndoesIt() throws {
         let (document, text) = documentWithText()
@@ -22,6 +21,12 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(node.value(forAttribute: "width"), "2")
         let kept = try XCTUnwrap(textNode(in: layer))
         XCTAssertEqual(kept.text, "keep")
+        let saved = String(decoding: serializeXml(document.xml), as: UTF8.self)
+        XCTAssertTrue(saved.contains(">keep<"))
+        XCTAssertTrue(saved.contains("tool=\"pen\""))
+        XCTAssertTrue(saved.contains("style=\"dash\""))
+        XCTAssertTrue(saved.contains("ts=\"9\""))
+        XCTAssertTrue(saved.contains("fn=\"a.mp3\""))
         if case .stroke(let stored) = layer.elements[1] {
             XCTAssertEqual(stored.dashes, [6, 3])
             XCTAssertEqual(stored.fn, "a.mp3")
@@ -34,6 +39,7 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(layer.elements.count, 1)
         XCTAssertTrue(layer.elements[0].text === text)
         XCTAssertNil(layer.node.children.compactMap(\.element).first { $0.name == "stroke" })
+        XCTAssertFalse(String(decoding: serializeXml(document.xml), as: UTF8.self).contains("<stroke"))
         XCTAssertEqual(document.pages[0].revision, 2)
         _ = history.redo(document)
         XCTAssertEqual(layer.elements.count, 2)

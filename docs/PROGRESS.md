@@ -11,7 +11,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M1d Wet ink and input pipeline | not started | |
 | M1e Pen feel and latency numbers | not started | |
 | M2a Read .xopp | done | `scripts/test.sh`: 87 tests, 0 failures. Release parse of a 20.7 MB document: 0.171 s. |
-| M2b Write .xopp and round trip | not started | |
+| M2b Write .xopp and round trip | done | `scripts/test.sh`: 108 tests, 0 failures. Release write of the 20.7 MB document: 0.123 s; second save reused 99 pages. |
 | M2c Document session and local library | not started | |
 | M2d Draw text, images, formulas, paper | not started | |
 | M3a PDF backgrounds | not started | |
@@ -152,3 +152,32 @@ Not ported, on purpose:
 - The write assertions in `elementXml.test.ts` (attribute order, `&#10;` inside a saved attribute, `resizeImage`). The parse-back values are covered by parsing the XML those writers emit.
 
 Deviation: an element or attribute name ends on a byte ≤ 32, `/`, or `>`. JavaScript's `\s` also treats a few Unicode spaces (for example U+00A0) as ending a name. None of the fixtures use those. Numbers go through C `strtod_l` with a nil locale; every fixture signature matched the web's `Number` scan.
+
+## M2b — Write `.xopp`, round trip, edits in the tree
+
+Serializer, element nodes, page-level save cache, gzip, and the rest of the element edits. `scripts/test.sh`: 108 tests, 0 failures (87 from M2a, 21 new). No simulator, no app build. Release check: `scripts/test.sh -c release --filter WritePerfTests`.
+
+- All 12 public fixtures: serialised XML equals `Fixtures/goldens/expected/<id>.xml` (the web's `serializeXml`) byte for byte. `gunzip(gzip(xml))` is that XML. Parse → write → parse keeps the model signature. Goldens come from `scripts/goldens/m2b.ts`. Nothing was written into xournal-web.
+- A stroke inserted at content index 1, with a `<timestamp>` between the neighbours, lands at child index 5, the same index the web's splice uses. `insertElements` and `replaceElement` match the web documents in `Fixtures/goldens/edits/`. Attribute order for text, link, image, and teximage matches `elementXml.test.ts`, including `&#10;` inside a teximage `text` attribute.
+- Appending a stroke, saving, undoing, and saving again restores the pre-edit XML byte for byte on every fixture. Image and teximage payloads are still source ranges after that save.
+- Perf, release, same 20,663,166 byte document as M2a: **0.123 s** to write (gzip 94,256 bytes). The 5 MB image is still a byte range afterwards. The next save, after one stroke on the last page, wrote **1** page and reused **99** (`0.047 s`, which still gzips the whole buffer). Debug allows 60 s (measured 1.629 s).
+
+Xournal++ check (`scripts/xournalpp-check.sh`, one file at a time, output in `.diff/`):
+
+- `.diff/m2b-strokes.xopp` → `.diff/m2b-strokes.png` ("Image file successfully created").
+- `.diff/m2b-image-fileversion-4.xopp` → `.diff/m2b-image-fileversion-4.png`.
+- `.diff/m2b-text-fileversion-5.xopp` aborted. The installed app is the 1.2 parser: it requires `x` and `y` on `<text>` and traps when they are absent. That fixture is `creator="xournalpp 1.3.7+dev"` `fileversion="5"` and stores text as `matrix` only. Our XML for it is byte-equal to the web reserialization, so the trap is the desktop version, not a writer difference.
+
+Not ported, on purpose:
+
+- `eraseAt` and the two eraser history cases (M4a).
+- `resizeImage` (M4e). A rebuilt image frame is checked by constructing the box.
+- Add-layer / insert-page from `edit/structure.ts` (M4i). The M1a case that creates a layer on an empty PDF page is unchanged.
+
+Deviations:
+
+- No byte differences against the web serializer on the 12 fixtures.
+- Gzip is zlib's default wrapper. It is not byte-identical to the web's fflate output. Inflating it returns the same XML.
+- Replacing or deleting an element and undoing it follows the web splice: a trailing newline that sat after the element ends up before the restored node, so that undo is not the original pretty-printed bytes. The saved undo matches `replace-text-undo.xml` and `remove-text-undo.xml`. Appending does restore the original bytes.
+- `imageToNode` shares one source-range payload instead of copying it into a `String`. The written bytes are the same.
+- The page cache lives on `XoppDocument.saver`, keyed by the page object and `page.revision`.

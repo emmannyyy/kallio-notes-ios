@@ -1,0 +1,22 @@
+{
+  "fixtures": 12,
+  "insertBetween": {
+    "contentIndex": 1,
+    "childIndex": 5
+  },
+  "replaceText": {
+    "elementIndex": 0,
+    "x": 30,
+    "y": 40,
+    "attributeOrder": [
+      "font",
+      "size",
+      "x",
+      "y",
+      "color"
+    ]
+  },
+  "removeText": {
+    "elementIndex": 0
+  }
+}

@@ -117,7 +117,7 @@ private func nextContent(_ children: [XmlNode], from: Int) -> Int {
     return i
 }
 
-private func item<T>(_ values: [T], _ index: Int) -> T? {
+func item<T>(_ values: [T], _ index: Int) -> T? {
     guard index >= 0, index < values.count else { return nil }
     return values[index]
 }

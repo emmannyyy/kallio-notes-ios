@@ -79,6 +79,52 @@ struct GoldenStabilizer: Decodable {
     var widthAttribute: String
 }
 
+func sampleHistoryStroke() -> Stroke {
+    Stroke(
+        tool: "pen",
+        color: Rgba(r: 255, g: 0, b: 0),
+        width: 2,
+        points: [
+            StrokePoint(x: 0, y: 10, z: -1),
+            StrokePoint(x: 100, y: 10, z: -1),
+        ],
+        fill: -1,
+        cap: .round,
+        dashes: [6, 3],
+        fn: "a.mp3",
+        ts: "9"
+    )
+}
+
+func addedHistoryText() -> TextBox {
+    TextBox(
+        kind: .text,
+        font: "Sans",
+        size: 14,
+        color: Rgba(r: 0, g: 0, b: 255),
+        matrix: .translation(x: 5, y: 6),
+        text: "added"
+    )
+}
+
+func xmlMismatch(_ actual: Data, _ expected: Data) -> String {
+    let count = min(actual.count, expected.count)
+    var index = 0
+    actual.withUnsafeBytes { rawA in
+        expected.withUnsafeBytes { rawB in
+            let a = rawA.bindMemory(to: UInt8.self)
+            let b = rawB.bindMemory(to: UInt8.self)
+            while index < count, a[index] == b[index] { index += 1 }
+        }
+    }
+    func slice(_ data: Data) -> String {
+        let start = max(0, index - 48)
+        let end = min(data.count, index + 48)
+        return String(decoding: data[start..<end], as: UTF8.self)
+    }
+    return "at byte \(index) (\(actual.count) vs \(expected.count)): [\(slice(actual))] != [\(slice(expected))]"
+}
+
 func assertPoints(
     _ actual: [StrokePoint],
     _ expected: [GoldenPoint],

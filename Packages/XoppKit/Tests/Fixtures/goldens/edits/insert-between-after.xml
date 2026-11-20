@@ -1,0 +1,12 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="test" fileversion="4">
+<title>T</title>
+<page width="200" height="100">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer>
+<text font="Sans" size="12" x="1" y="2">keep</text>
+<timestamp ts="1"/>
+<stroke tool="pen" ts="9" fn="a.mp3" color="#ff0000ff" width="2" capStyle="round" style="dash">0 10 100 10</stroke><stroke tool="pen" color="#000000ff" width="1">0 0 10 10</stroke>
+</layer>
+</page>
+</xournal>
