@@ -42,16 +42,20 @@ public final class XmlText {
     /// mutate, so a background reader and a main-thread save can share the node.
     /// Only the main thread may set `text`.
     public var text: String {
-        get {
-            if let owned { return owned }
-            return materialized()
-        }
+        get { copiedCharacters() }
         set {
             owned = newValue
             source = nil
             cdata = false
             needsEscape = false
         }
+    }
+
+    /// The same characters as `text`, spelled as a function so a signature walk
+    /// cannot be mistaken for a store back onto a source range.
+    func copiedCharacters() -> String {
+        if let owned { return owned }
+        return materialized()
     }
 
     /// True while the characters still live only in the source buffer.

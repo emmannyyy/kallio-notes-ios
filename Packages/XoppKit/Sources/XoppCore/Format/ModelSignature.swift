@@ -124,7 +124,7 @@ private func signatureElement(_ element: Element) -> JSONValue {
             "kind": .string(box.kind.rawValue),
             "matrix": box.matrix.map(signatureMatrix) ?? .null,
             "legacy": box.legacy.map(signatureLegacy) ?? .null,
-            "payload": .string(box.payload.text),
+            "payload": .string(payloadCharacters(box.payload)),
             "latex": box.latex.map(JSONValue.string) ?? .null,
             "attachment": box.attachment.map(JSONValue.string) ?? .null,
         ])
@@ -170,10 +170,18 @@ private func signatureLegacy(_ frame: LegacyFrame) -> JSONValue {
     return .object(fields)
 }
 
+/// Joined payload characters. Reads source bytes into the returned string and does not
+/// write them back onto a range node.
+private func payloadCharacters(_ payload: PayloadRef) -> String {
+    if payload.textNodes.isEmpty { return "" }
+    if payload.textNodes.count == 1 { return payload.textNodes[0].copiedCharacters() }
+    return payload.textNodes.map { $0.copiedCharacters() }.joined()
+}
+
 private func signatureRoot(_ node: XmlNode) -> JSONValue {
     switch node {
     case .text(let text):
-        return .string(text.text)
+        return .string(text.copiedCharacters())
     case .comment(let comment):
         return .object(["comment": .string(comment.text)])
     case .element(let element):
@@ -188,7 +196,7 @@ private func signatureRoot(_ node: XmlNode) -> JSONValue {
 private func signatureUnknown(_ node: XmlNode) -> JSONValue {
     switch node {
     case .text(let text):
-        return .string(text.text)
+        return .string(text.copiedCharacters())
     case .comment(let comment):
         return .object(["c": .string(comment.text)])
     case .element(let element):

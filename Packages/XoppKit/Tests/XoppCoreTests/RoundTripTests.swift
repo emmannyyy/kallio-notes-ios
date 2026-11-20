@@ -41,7 +41,7 @@ final class RoundTripTests: XCTestCase {
             let edited = try write(document)
             XCTAssertEqual(document.saver.lastPageWrites, 1, id)
             XCTAssertEqual(document.saver.lastPageCacheHits, document.pages.count - 1, id)
-            if dumpIDs.contains(id) {
+            if ProcessInfo.processInfo.environment["XOPP_DUMP"] == "1", dumpIDs.contains(id) {
                 try dumpEdited(id, edited)
             }
             let opened = try read(data: edited)

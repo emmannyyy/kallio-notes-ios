@@ -3,40 +3,70 @@ import Foundation
 /// Port of `format/xml.ts` `escapeText`, `escapeAttr`, and `serializeXml`.
 /// Text that is still a source range is copied when those bytes need no escaping,
 /// so a base64 image is not decoded into a `String`.
+/// Owned text scans for the next byte that needs an escape and appends each clean run at once.
+
+private let amp = Data("&amp;".utf8)
+private let lt = Data("&lt;".utf8)
+private let gt = Data("&gt;".utf8)
+private let quot = Data("&quot;".utf8)
+private let nl = Data("&#10;".utf8)
+private let cr = Data("&#13;".utf8)
+
+private enum EscapeMode {
+    case text
+    case attribute
+}
 
 func appendEscapedText(_ string: String, into data: inout Data) {
-    for byte in string.utf8 {
-        switch byte {
-        case UInt8(ascii: "&"):
-            data.append(contentsOf: "&amp;".utf8)
-        case UInt8(ascii: "<"):
-            data.append(contentsOf: "&lt;".utf8)
-        case UInt8(ascii: ">"):
-            data.append(contentsOf: "&gt;".utf8)
-        default:
-            data.append(byte)
-        }
-    }
+    appendEscapedUTF8(string, into: &data, mode: .text)
 }
 
 func appendEscapedAttr(_ string: String, into data: inout Data) {
-    for byte in string.utf8 {
-        switch byte {
-        case UInt8(ascii: "&"):
-            data.append(contentsOf: "&amp;".utf8)
-        case UInt8(ascii: "\""):
-            data.append(contentsOf: "&quot;".utf8)
-        case UInt8(ascii: "<"):
-            data.append(contentsOf: "&lt;".utf8)
-        case UInt8(ascii: ">"):
-            data.append(contentsOf: "&gt;".utf8)
-        case 0x0A:
-            data.append(contentsOf: "&#10;".utf8)
-        case 0x0D:
-            data.append(contentsOf: "&#13;".utf8)
-        default:
-            data.append(byte)
+    appendEscapedUTF8(string, into: &data, mode: .attribute)
+}
+
+private func appendEscapedUTF8(_ string: String, into data: inout Data, mode: EscapeMode) {
+    var copied = false
+    string.utf8.withContiguousStorageIfAvailable { buffer in
+        appendEscaped(buffer, into: &data, mode: mode)
+        copied = true
+    }
+    if copied { return }
+    Array(string.utf8).withUnsafeBufferPointer { appendEscaped($0, into: &data, mode: mode) }
+}
+
+private func appendEscaped(_ buffer: UnsafeBufferPointer<UInt8>, into data: inout Data, mode: EscapeMode) {
+    guard let base = buffer.baseAddress, !buffer.isEmpty else { return }
+    var start = 0
+    for index in 0..<buffer.count {
+        guard let replacement = escape(base[index], mode: mode) else { continue }
+        if index > start {
+            data.append(base + start, count: index - start)
         }
+        data.append(replacement)
+        start = index + 1
+    }
+    if start < buffer.count {
+        data.append(base + start, count: buffer.count - start)
+    }
+}
+
+private func escape(_ byte: UInt8, mode: EscapeMode) -> Data? {
+    switch byte {
+    case UInt8(ascii: "&"):
+        return amp
+    case UInt8(ascii: "<"):
+        return lt
+    case UInt8(ascii: ">"):
+        return gt
+    case UInt8(ascii: "\""):
+        return mode == .attribute ? quot : nil
+    case 0x0A:
+        return mode == .attribute ? nl : nil
+    case 0x0D:
+        return mode == .attribute ? cr : nil
+    default:
+        return nil
     }
 }
 

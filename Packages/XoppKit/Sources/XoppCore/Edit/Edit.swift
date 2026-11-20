@@ -39,14 +39,14 @@ public func applyEdit(_ document: XoppDocument, _ edit: Edit) {
     guard let page = item(document.pages, edit.pageIndex),
           let layer = item(page.layers, edit.layerIndex) else { return }
     spliceContent(layer, index: edit.index, removeCount: edit.removed.count, inserted: edit.inserted)
-    page.revision += 1
+    page.touch()
 }
 
 public func revertEdit(_ document: XoppDocument, _ edit: Edit) {
     guard let page = item(document.pages, edit.pageIndex),
           let layer = item(page.layers, edit.layerIndex) else { return }
     spliceContent(layer, index: edit.index, removeCount: edit.inserted.count, inserted: edit.removed)
-    page.revision += 1
+    page.touch()
 }
 
 /// The layer ink edits. An omitted index follows the page's active layer, else the top one.
@@ -82,6 +82,7 @@ private func ensureTopLayer(_ page: Page) {
     let node = XmlElement(name: "layer")
     page.node.children.append(.element(node))
     page.layers.append(Layer(name: nil, elements: [], node: node, visible: true))
+    page.touch()
 }
 
 /// Replace `removeCount` content nodes at content index `index` by `inserted`.

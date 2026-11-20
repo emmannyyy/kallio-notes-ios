@@ -1,21 +1,35 @@
 import Foundation
 
 private struct PageBytes {
+    /// Keeps this page alive so its address cannot be recycled onto a new page
+    /// that happens to share the old revision.
+    let page: Page
     var revision: Int
     var bytes: Data
 }
 
-/// Serialises a document, reusing each page's bytes while `page.revision` is unchanged.
-/// The tree walk stays on the caller. Gzip is `encodeXopp` on the joined buffer.
+/// Serialises a document, reusing each page's bytes while that same page's
+/// `revision` is unchanged. The tree walk stays on the caller. Gzip is
+/// `encodeXopp` on the joined buffer.
+///
+/// Call `xml` on the main thread. The returned `Data` owns its bytes, so
+/// `encodeXopp` can run on a background queue while the user keeps drawing.
+/// Nothing else may touch the tree or this writer off the main thread.
 public final class XoppWriter {
     /// Pages whose bytes were built on the last `xml` call.
     public private(set) var lastPageWrites = 0
     /// Pages copied from the cache on the last `xml` call.
     public private(set) var lastPageCacheHits = 0
+    /// When set, a debug cache hit compares the stored bytes with a fresh walk.
+    /// The large-document perf test turns this off.
+    public var verifiesCache = true
 
     private var cache: [ObjectIdentifier: PageBytes] = [:]
+    private var lastByteCount = 0
 
     public init() {}
+
+    var cachedPageCount: Int { cache.count }
 
     public func xml(_ document: XoppDocument) -> Data {
         lastPageWrites = 0
@@ -26,10 +40,16 @@ public final class XoppWriter {
             pages[ObjectIdentifier(page.node)] = page
         }
         var data = Data()
+        if lastByteCount > 0 {
+            data.reserveCapacity(lastByteCount + 4096)
+        }
         appendXmlDocument(document.xml, to: &data) { element in
             guard let page = pages[ObjectIdentifier(element)] else { return nil }
             return self.bytes(for: page)
         }
+        lastByteCount = data.count
+        let live = Set(document.pages.map(ObjectIdentifier.init))
+        cache = cache.filter { live.contains($0.key) }
         return data
     }
 
@@ -39,12 +59,20 @@ public final class XoppWriter {
 
     private func bytes(for page: Page) -> Data {
         let key = ObjectIdentifier(page)
-        if let hit = cache[key], hit.revision == page.revision {
+        if let hit = cache[key], hit.page === page, hit.revision == page.revision {
+            #if DEBUG
+            if verifiesCache {
+                assert(
+                    hit.bytes == serializeElement(page.node),
+                    "page cache diverged from the tree"
+                )
+            }
+            #endif
             lastPageCacheHits += 1
             return hit.bytes
         }
         let bytes = serializeElement(page.node)
-        cache[key] = PageBytes(revision: page.revision, bytes: bytes)
+        cache[key] = PageBytes(page: page, revision: page.revision, bytes: bytes)
         lastPageWrites += 1
         return bytes
     }

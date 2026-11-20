@@ -8,6 +8,7 @@ final class WritePerfTests: XCTestCase {
     func testLargeDocumentWritesAndReusesCachedPages() throws {
         let data = largeDocument()
         let document = try read(data: data)
+        document.saver.verifiesCache = false
         guard case .image(let image) = document.pages[0].layers[0].elements[0] else {
             return XCTFail("expected the image")
         }
