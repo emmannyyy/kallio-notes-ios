@@ -181,6 +181,12 @@ extension CanvasViewController {
         toolbar.onTextFont = { [weak self] font in self?.textTool.setFont(font) }
         toolbar.onTextSize = { [weak self] size in self?.textTool.setSize(size) }
         toolbar.onTextColor = { [weak self] color in self?.textTool.setColor(color) }
+        latex = LatexController()
+        latex.attach(self)
+        toolbar.onFormula = { [weak self] in
+            self?.textTool.commit()
+            self?.setEditorTool(.latex)
+        }
         FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
         FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
         FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
@@ -526,7 +532,7 @@ extension CanvasViewController {
         switch editorTool {
         case .pen, .highlighter, .eraser, .shape:
             break
-        case .select, .text:
+        case .select, .text, .latex:
             return false
         }
         if !pencil && !fingerDraws { return false }
@@ -539,7 +545,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is SelectionActionBar { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is SelectionActionBar || item is LatexDialog { return true }
             if item === self.view { break }
             current = item.superview
         }
@@ -1213,11 +1219,12 @@ extension CanvasViewController {
             drawingTool = .pen
         case .highlighter:
             drawingTool = .highlighter
-        case .eraser, .select, .text, .shape:
+        case .eraser, .select, .text, .shape, .latex:
             break
         }
         if tool != .text { textTool?.commit() }
         textTool?.setEnabled(tool == .text)
+        latex?.setEnabled(tool == .latex)
         hover.cursorSuppressed = tool == .eraser
         if tool != .eraser {
             eraser?.hideRing()

@@ -8,6 +8,7 @@ final class OptionsPill: UIView {
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
+    var onFormula: (() -> Void)?
     let whole = UIButton(type: .system)
     let split = UIButton(type: .system)
     let rect = UIButton(type: .system)
@@ -16,6 +17,7 @@ final class OptionsPill: UIView {
     private var fontButtons: [UIButton] = []
     private var sizeButtons: [UIButton] = []
     private var colorButtons: [UIButton] = []
+    private let formula = UIButton(type: .system)
     private var mode: Mode = .note
     private var textFont = TextFonts.default
     private var textSize = TextFonts.defaultSize
@@ -90,6 +92,16 @@ final class OptionsPill: UIView {
             colorButtons.append(button)
             addSubview(button)
         }
+        formula.setTitle("Formula", for: .normal)
+        formula.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        formula.setTitleColor(BarChrome.ink, for: .normal)
+        formula.backgroundColor = BarChrome.pressed
+        formula.layer.cornerRadius = 8
+        formula.accessibilityIdentifier = "tool-latex"
+        formula.accessibilityLabel = "Formula"
+        formula.addTarget(self, action: #selector(pickFormula), for: .touchUpInside)
+        formula.isHidden = true
+        addSubview(formula)
         isHidden = true
     }
 
@@ -186,7 +198,8 @@ final class OptionsPill: UIView {
             button.frame = CGRect(x: x, y: 44, width: 44, height: 32)
             x += 48
         }
-        x += 8
+        formula.frame = CGRect(x: x + 4, y: 44, width: 88, height: 32)
+        x = formula.frame.maxX + 8
         for button in colorButtons {
             button.frame = CGRect(x: x, y: 48, width: 24, height: 24)
             x += 28
@@ -225,6 +238,8 @@ final class OptionsPill: UIView {
         onTextSize?(textSize)
     }
 
+    @objc private func pickFormula() { onFormula?() }
+
     @objc private func pickColor(_ sender: UIButton) {
         guard paletteColors.indices.contains(sender.tag) else { return }
         textColor = paletteColors[sender.tag].color
@@ -236,6 +251,7 @@ final class OptionsPill: UIView {
         for button in fontButtons { button.isHidden = !text }
         for button in sizeButtons { button.isHidden = !text }
         for button in colorButtons { button.isHidden = !text }
+        formula.isHidden = !text
     }
 
     private func refreshText() {

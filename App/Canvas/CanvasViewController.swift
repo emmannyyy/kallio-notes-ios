@@ -74,6 +74,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var touchCommands: MultiTouchCommandRecognizer!
     var images: ImageInsertController!
     var textTool: TextToolController!
+    var latex: LatexController!
     var zoomBeforeThree: CGFloat?
     let layerPanel = LayerPanel()
     let pageSidebar = PageSidebar()
@@ -721,6 +722,27 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return (count, x, y, body)
     }
 
+    private func texFacts() -> (count: Int, text: String, left: Double, top: Double) {
+        var count = 0
+        var text = ""
+        var left = -1.0
+        var top = -1.0
+        for page in document.pages {
+            for layer in page.layers {
+                for element in layer.elements {
+                    guard case .image(let box) = element, box.kind == .teximage else { continue }
+                    if count == 0 {
+                        text = box.latex ?? ""
+                        left = box.legacy?.left ?? box.matrix?.x ?? -1
+                        top = box.legacy?.top ?? box.matrix?.y ?? -1
+                    }
+                    count += 1
+                }
+            }
+        }
+        return (count, text, left, top)
+    }
+
     private func imageCount() -> Int {
         document.pages.reduce(0) { pages, page in
             pages + page.layers.reduce(0) { count, layer in
@@ -750,6 +772,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let meter = wetView.meter
         let visible = visibleStrokeRect()
         let text = textFacts()
+        let tex = texFacts()
         var payload: [String: Any] = [
             "strokes": strokeCounts(),
             "undoDepth": coordinator?.undoCount ?? 0,
@@ -847,6 +870,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "textBody": text.body,
             "textEditor": textTool?.editorText ?? "",
             "textEditing": textTool?.isEditing ?? false,
+            "texCount": tex.count,
+            "texText": tex.text,
+            "texLeft": tex.left,
+            "texTop": tex.top,
+            "latexOpen": latex?.isOpen ?? false,
+            "latexSource": latex?.dialogSource ?? "",
             "strokeX": firstStrokePoint()?.x ?? -1,
             "strokeY": firstStrokePoint()?.y ?? -1,
             "replayScript": replayScript ?? "",

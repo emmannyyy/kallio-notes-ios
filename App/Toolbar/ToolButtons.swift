@@ -8,6 +8,7 @@ enum CanvasTool: String {
     case select
     case text
     case shape
+    case latex
 }
 
 /// The drawing tools. Each target stays 44 pt. The row does not grow when the tool changes.

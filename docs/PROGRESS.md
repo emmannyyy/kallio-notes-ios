@@ -23,7 +23,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M4e Select | done | Rectangle and lasso, sprite drag, action bar. `SelectionTests` 3 passed on iPad Pro 11-inch (M5). |
 | M4f Multi-finger commands, clipboard, images | done | Classifier tests passed. `TouchCommandUITests` 5 passed on iPad Pro 11-inch (M5). |
 | M4g Text tool | done | Tap to place, tap to edit. `scripts/test.sh`: 369 tests, 0 failures. App build succeeded. UI test not run (disk 2 GB). Xournal++ ink origin matches within 1 px. |
-| M4h LaTeX | not started | |
+| M4h LaTeX | done | SwiftMath 1.7.3. `LatexRendererTests` 4 passed. App build succeeded. UI test not run (disk). `xournalpp-check.sh` opened a saved `x^{2}`. |
 | M4i Layers and page actions | done | Layer panel and the File menu page actions. `LayerPageTests` 2 passed on iPad Pro 11-inch (M5). |
 | M4j Page sidebar and paper templates | done | Thumbnails, reorder, templates. `PageSidebarTests` 2 passed. `movePages` / `deletePages` / template round-trip in `StructureTests`. |
 | M5a Sync rules | done | `scripts/test.sh`: 206 tests, 0 failures (169 after the M3a review fixes, 37 new). No network. App build and `build-for-testing` succeeded. No UI test (no iPad check for this milestone). |
@@ -617,6 +617,20 @@ Tap places a text box; tap an existing box to edit it. Empty text writes nothing
 Deviation: the editor does not wrap. Xournal++ 1.2 stores no width, and a new box has none. Scribble is the system text view; it was not exercised here.
 
 iPad check: the keyboard does not shove the page when the field is already on screen; the glyphs do not jump when editing ends; fonts and sizes apply; Scribble writes into the field.
+
+## M4h — LaTeX
+
+SwiftMath 1.7.3 (`mgriebling/SwiftMath`, exact pin) draws the formula. There is no web view. The PNG is 3× the layout size, and the page box is that pixel size divided by 3, so the formula is about the height of the web's KaTeX preview (web is 1.21em of 16px, about 19.4px; SwiftMath is at its default 20pt). The frame is `left` / `top` / `right` / `bottom` plus `natural_size`, with the source in `text`. A bad formula shows the error in the dialog and does not replace the old image. Formula is a button on the text options; a tap on the page opens the dialog, and a tap on a formula opens it again with the same source.
+
+`LatexRendererTests`: `x^{2}`, a fraction, a square root, an aligned pair, and `\text{hello}` render as non-empty PNGs. `\notacommand` returns an error. The node round-trips. `scripts/xournalpp-check.sh` exported `/tmp/xournal-m4h/latex.xopp` (`Image file successfully created`).
+
+`LatexUITests` was not run. The internal disk was under 3 GB, so the simulator guard would refuse.
+
+SwiftMath 1.7.3 does draw `\vec`, `\begin{cases}`, and matrices (`pmatrix`). It does not draw `\dfrac` (use `\frac`), `\overrightarrow`, `\cancel`, or `\begin{array}`.
+
+Deviation: the web raster is 2× CSS pixels from KaTeX. This one is 3× from SwiftMath at 20pt, so the height is close to the web's, not identical. The dialog button says "Insert formula" for a new one and "Update formula" when editing.
+
+iPad check: type a few real H2 formulas; the preview updates as you type; the inserted formula is crisp at 400%; the file opens in desktop Xournal++ and on the web.
 
 ## M4i — Layers and page actions
 

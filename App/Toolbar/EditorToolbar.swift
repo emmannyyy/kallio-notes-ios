@@ -32,6 +32,7 @@ final class EditorToolbar: UIView {
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
+    var onFormula: (() -> Void)?
     private(set) var textFont = TextFonts.default
     private(set) var textSize = TextFonts.defaultSize
     private(set) var textColor = black
@@ -125,6 +126,7 @@ final class EditorToolbar: UIView {
             self?.textColor = color
             self?.onTextColor?(color)
         }
+        pill.onFormula = { [weak self] in self?.onFormula?() }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
         presets.onEndEditing = { [weak self] in self?.onEndEditing?() }
@@ -171,6 +173,11 @@ final class EditorToolbar: UIView {
             popover.isHidden = true
             parkPresets()
             pill.showText(font: textFont, size: textSize, color: textColor)
+        } else if tool == .latex {
+            optionsOpen = true
+            popover.isHidden = true
+            parkPresets()
+            pill.showNote("Tap the page to place a formula.")
         } else {
             optionsOpen = false
             popover.isHidden = true

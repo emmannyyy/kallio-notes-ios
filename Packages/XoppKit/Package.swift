@@ -14,6 +14,9 @@ let package = Package(
         .library(name: "XoppLatex", targets: ["XoppLatex"]),
         .library(name: "XoppSync", targets: ["XoppSync"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.7.3"),
+    ],
     targets: [
         .target(
             name: "XoppCore",
@@ -27,7 +30,10 @@ let package = Package(
         ),
         .target(
             name: "XoppLatex",
-            dependencies: ["XoppCore"]
+            dependencies: [
+                "XoppCore",
+                .product(name: "SwiftMath", package: "SwiftMath"),
+            ]
         ),
         .target(
             name: "XoppSync",
@@ -53,7 +59,7 @@ let package = Package(
         ),
         .testTarget(
             name: "XoppLatexTests",
-            dependencies: ["XoppLatex"],
+            dependencies: ["XoppLatex", "XoppCore"],
             path: "Tests/XoppLatexTests"
         ),
         .testTarget(
