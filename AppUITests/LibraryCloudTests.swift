@@ -34,7 +34,9 @@ final class LibraryCloudTests: XCTestCase {
         XCTAssertTrue(app.buttons["Open Old draft"].waitForExistence(timeout: 5))
         app.buttons["Actions for Old draft"].tap()
         app.buttons["Delete forever"].tap()
-        let confirm = app.buttons["confirm-delete-forever"]
+        // On iPad the dialog is a popover whose action shows up twice (UIKit action
+        // wrapping the SwiftUI button). Both are the same control.
+        let confirm = app.buttons.matching(identifier: "confirm-delete-forever").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Open Old draft"].exists)
         confirm.tap()

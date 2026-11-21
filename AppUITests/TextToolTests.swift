@@ -40,7 +40,9 @@ final class TextToolTests: XCTestCase {
         tapPage(app, debug, x: 320, y: 260)
         XCTAssertTrue(waitUntil(debug) { number($0, "textCount") == 0 }, debug.label)
         let depth = number(json(debug.label), "undoDepth")
-        app.buttons["undo"].tap()
+        // The tap above opens a fresh empty box, so the keyboard is up and its own
+        // "undo" key matches by label. Take the toolbar button by identifier.
+        app.buttons.matching(identifier: "undo").element(boundBy: 0).tap()
         XCTAssertTrue(waitUntil(debug) { report in
             number(report, "textCount") == 1
                 && report["textBody"] as? String == "Hello\nthere"

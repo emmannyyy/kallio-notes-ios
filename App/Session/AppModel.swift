@@ -419,7 +419,9 @@ final class AppModel {
         let instant = cloud is InMemoryStore
         Task { @MainActor in
             if instant {
-                try? await Task.sleep(nanoseconds: 400_000_000)
+                // The preview store has no network. Hold "Downloading…" long enough to be
+                // seen (and for a UI test's tap to finish waiting for idle before it looks).
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
             guard self.openToken == token else { return }
             self.downloadCloudNotebook(id, token: token, cloud: cloud, directory: directory)

@@ -698,3 +698,24 @@ Images are rejected from their page box before they are decoded, and a photo is 
 `scripts/test.sh -c release --filter Perf`: 11 tests, 0 failures. `scripts/test.sh`: 391 tests, 0 failures. `scripts/build-app.sh` succeeded. `PerfUITests` (200-page PDF, jump to page 200, draw, `fullRepaints` unchanged; memory-warning hook) was not run. `/System/Volumes/Data` had 2 GB free, under the 3 GB line in `scripts/sim-guard.sh`.
 
 iPad check: the protocol at the bottom of `docs/LATENCY.md` (300-page scan, 5,000-stroke page, 60 formulas and 20 photos, 240 fps camera test against GoodNotes). The Metal wet surface stays unbuilt until that camera number misses the gate.
+
+## UI test backlog (21 Nov 2026)
+
+The XCUITests listed as "not run" above, on iPad Pro 11-inch (M5), one class per `scripts/uitest.sh` run. `scripts/test.sh` first: 391 tests, 0 failures.
+
+| Class | Result | Change |
+|---|---|---|
+| `TextToolTests` | fixed, passes (3 runs) | Test: the toolbar Undo is taken by identifier. The tap-away opens a fresh empty box (as on the web), so the keyboard's own `assistantUndo` key also matched `buttons["undo"]` by label. App: under `-xwUITest` the text editor turns off autocorrect, spell check and inline prediction. A pending suggestion had swallowed the tap-away and appended a space ("Hello\nthere "), so nothing was committed. Real use keeps autocorrect. |
+| `LatexUITests` | passed | — |
+| `LibraryCloudTests` | fixed, 4/4 (2 runs) | App: the preview store's fake download holds "Downloading…" for 1.5 s instead of 0.4 s. The tap's wait-for-idle outlasted 0.4 s, so the overlay was gone before the test looked. Supabase downloads are unchanged. Test: `confirm-delete-forever` uses `firstMatch`, because the iPad popover dialog exposes the action twice (UIKit action wrapping the SwiftUI button). |
+| `LibraryPreviewTests` | passed 4/4 | — |
+| `LibraryTests.testInEditorNewFromPdfKeepsTheStrokeAndShowsThePdf` | passed | — |
+| `LayerPageTests` | passed 3/3, incl. `testSecondNotebookStillHasLayersAndTheSidebar` | — (first case took 104 s: long app-idle waits on a cold first launch) |
+| `SelectionTests` | passed 5/5, incl. move-undo and resting palm | — (`testMoveUndoKeepsInkAtTheOldPositionOnly` took 147 s, same idle waits) |
+| `TouchCommandUITests` | passed 8/8 (palm swipe, three-finger hold zoom, photo orientation, bundled image) | — |
+| `ChromeTests` | fixed, 2/2 (2 runs) | Test only. A tap on a SwiftUI `Toggle` row lands on its label and does not flip it. The test now taps the switch and waits for value 1 before leaving Settings, which is stricter than before. The Settings form is a lazy list, so the Gestures and About rows are not in the tree until scrolled to; the test scrolls to `settings-gesture-tips` and `settings-version`. Settings persistence itself was fine (pen type Ball persisted). |
+| `PerfUITests` | passed 2/2 | — |
+
+Simulator note: launching the runner a second time on a re-booted simulator failed with `SBMainWorkspace … Busy ("Application failed preflight checks")`. Uninstalling `com.studyszn.xournal.uitests.xctrunner` and `com.studyszn.xournal` before each run (boot, `bootstatus`, uninstall, shutdown, then `scripts/uitest.sh`) cleared it every time.
+
+`testLibraryScreenshots` rewrites `docs/screenshots/library-ios-*.png` on every run. Those re-captures were not committed.

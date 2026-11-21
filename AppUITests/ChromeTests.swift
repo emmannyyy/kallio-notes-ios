@@ -8,9 +8,11 @@ final class ChromeTests: XCTestCase {
         let finger = app.switches["settings-finger-draws"]
         XCTAssertTrue(finger.waitForExistence(timeout: 10))
         if finger.value as? String == "1" {
-            finger.tap()
+            flip(finger)
+            XCTAssertTrue(waitForValue(finger, "0"))
         }
-        finger.tap()
+        flip(finger)
+        XCTAssertTrue(waitForValue(finger, "1"), "Finger draws did not turn on")
         let ball = app.buttons["Ball"]
         XCTAssertTrue(ball.waitForExistence(timeout: 5))
         ball.tap()
@@ -23,7 +25,8 @@ final class ChromeTests: XCTestCase {
         XCTAssertTrue(fingerAgain.waitForExistence(timeout: 10))
         XCTAssertEqual(fingerAgain.value as? String, "1")
         XCTAssertEqual(again.staticTexts["settings-pen-value"].label, "Ball")
-        XCTAssertTrue(again.staticTexts["settings-version"].exists)
+        let version = again.descendants(matching: .any).matching(identifier: "settings-version").firstMatch
+        XCTAssertTrue(reveal(version, in: again))
     }
 
     func testGestureTipsShowOnceThenFromSettings() {
@@ -42,8 +45,35 @@ final class ChromeTests: XCTestCase {
         XCTAssertFalse(second.navigationBars["Gesture tips"].exists)
         XCTAssertEqual(second.staticTexts["library-empty"].label, "Nothing here yet.")
         second.buttons["open-settings"].tap()
-        second.buttons["settings-gesture-tips"].tap()
+        let tips = second.buttons["settings-gesture-tips"]
+        XCTAssertTrue(reveal(tips, in: second))
+        tips.tap()
         XCTAssertTrue(second.navigationBars["Gesture tips"].waitForExistence(timeout: 10))
+    }
+
+    /// A tap on a SwiftUI Toggle row lands on its label, which does not flip it. Tap the knob.
+    private func flip(_ toggle: XCUIElement) {
+        let knob = toggle.switches.firstMatch
+        if knob.exists {
+            knob.tap()
+        } else {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        }
+    }
+
+    private func waitForValue(_ element: XCUIElement, _ value: String) -> Bool {
+        let predicate = NSPredicate(format: "value == %@", value)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: 5) == .completed
+    }
+
+    /// The Settings form is a lazy list: rows below the fold are not in the tree until scrolled to.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        let form = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
+        for _ in 0..<6 {
+            if element.waitForExistence(timeout: 1) && element.isHittable { return true }
+            form.swipeUp()
+        }
+        return element.exists
     }
 
     private var base: [String] {
