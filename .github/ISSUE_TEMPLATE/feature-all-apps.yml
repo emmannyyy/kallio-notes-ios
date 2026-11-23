@@ -1,0 +1,29 @@
+name: Feature (all apps)
+description: A feature that should exist in web, iPad and Android
+labels: ["parity"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What and why
+      description: What the user can do, and why it matters. Plain words.
+    validations:
+      required: true
+  - type: textarea
+    id: rules
+    attributes:
+      label: Exact behaviour
+      description: Numbers, timings, wording. The web app is the reference.
+  - type: checkboxes
+    id: apps
+    attributes:
+      label: Apps
+      description: After creating this issue, add one sub-issue per native app in its repo.
+      options:
+        - label: Web (xournal-web)
+        - label: iPad (xournal-ios)
+        - label: Android (xournal-android)
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when

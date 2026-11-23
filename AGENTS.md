@@ -59,3 +59,10 @@ Up to two implementation agents may work in this checkout at the same time, each
 - Every build, test and simulator run goes through the scripts (`scripts/test.sh`, `build-app.sh`, `uitest.sh`, `build-device.sh`, `xournalpp-check.sh`) or `scripts/xcb.sh <xcodebuild args>` for ad-hoc xcodebuild. They take `/tmp/xournal-ios-build.lock` and wait for the other agent. Never call `swift test`, `swift build` or `xcodebuild` directly.
 - Stay inside your file area. If you must touch a shared file (`project.yml`, `docs/PROGRESS.md`, `AGENTS.md`), keep the edit small and re-read it just before committing.
 - Commit only your own paths (`git add <paths>`, never `git add -A` or `git commit -a`). Don't revert, reformat or "fix" the other agent's uncommitted changes. If the build breaks in the other agent's area, wait a few minutes and retry rather than editing their files.
+
+## Sister repos and parity
+
+This app has two sisters, all private under `emmannyyy`: `xournal-web` (the reference), `xournal-ios`, `xournal-android`. Local checkouts sit side by side in `~/Desktop/All Repos/`. See README.md "Sister apps".
+- When you finish a feature, check whether the other two apps have it. If not, say so in your report (and in the PR) so a sub-issue can be opened in that repo.
+- Never change the .xopp format or the Supabase tables in only one app without flagging it as a cross-app change.
+- Read-only access to sister checkouts unless your brief says otherwise.
