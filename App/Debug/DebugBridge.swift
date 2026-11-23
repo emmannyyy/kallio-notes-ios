@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import UIKit
 
 /// The `xw-debug` accessibility element. UI tests read its label as JSON.
@@ -31,6 +32,16 @@ enum PixelHash {
         var hash: UInt64 = 14_695_981_039_346_656_037
         for index in 0..<length {
             hash ^= UInt64(bytes[index])
+            hash &*= 1_099_511_628_211
+        }
+        return String(hash, radix: 16)
+    }
+
+    /// FNV-1a of raw bytes (used for saved XML equality checks in UI tests).
+    static func hex(_ data: Data) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in data {
+            hash ^= UInt64(byte)
             hash &*= 1_099_511_628_211
         }
         return String(hash, radix: 16)
