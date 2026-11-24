@@ -1,19 +1,19 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VisionKit
 import XoppRender
 
 /// Presents PhotosPicker (ordered multi-select) or VisionKit document camera to build a new notebook.
 final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, VNDocumentCameraViewControllerDelegate {
-    var onImageData: (([Data], String) -> Void)?
-    var onScannedImages: (([CGImage], String) -> Void)?
+    var onImageData: (([Data], [String?], String) -> Void)?
     var onError: ((String) -> Void)?
 
     func presentPhotos(from controller: UIViewController) {
         if ProcessInfo.processInfo.arguments.contains("-xwUITest") {
             let fixtures = Self.uiTestFixtureImages()
-            onImageData?(fixtures, "Photos")
+            onImageData?(fixtures, fixtures.indices.map { "photo-\($0 + 1).jpg" }, "Photos")
             return
         }
         var config = PHPickerConfiguration()
@@ -28,7 +28,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
     func presentScanner(from controller: UIViewController) {
         if ProcessInfo.processInfo.arguments.contains("-xwUITest") {
             let fixtures = Self.uiTestFixtureImages()
-            onImageData?(fixtures, "Scan")
+            onImageData?(fixtures, fixtures.indices.map { "scan-\($0 + 1).jpg" }, "Scan")
             return
         }
         guard VNDocumentCameraViewController.isSupported else {
@@ -45,30 +45,21 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         guard !results.isEmpty else { return }
         let firstSuggested = results.first?.itemProvider.suggestedName
         let title = PhotosPdfBuilder.notebookTitle(fromSuggestedName: firstSuggested)
+        let names = results.map { $0.itemProvider.suggestedName }
         let group = DispatchGroup()
-        var loaded = Array<CGImage?>(repeating: nil, count: results.count)
-        var firstFailedName: String?
+        var loaded = Array<Data?>(repeating: nil, count: results.count)
         var anyFailed = false
         let lock = NSLock()
+
         for (index, result) in results.enumerated() {
             let provider = result.itemProvider
-            let itemName = provider.suggestedName
-            guard provider.canLoadObject(ofClass: UIImage.self) else {
-                lock.lock()
-                anyFailed = true
-                if firstFailedName == nil { firstFailedName = itemName }
-                lock.unlock()
-                continue
-            }
             group.enter()
-            provider.loadObject(ofClass: UIImage.self) { object, _ in
-                let upright = (object as? UIImage).flatMap { Self.uprightCGImage($0) }
+            Self.loadCompressedImageData(from: provider) { data in
                 lock.lock()
-                if let upright {
-                    loaded[index] = upright
+                if let data, !data.isEmpty {
+                    loaded[index] = data
                 } else {
                     anyFailed = true
-                    if firstFailedName == nil { firstFailedName = itemName }
                 }
                 lock.unlock()
                 group.leave()
@@ -76,19 +67,51 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         }
         group.notify(queue: .main) { [weak self] in
             if anyFailed {
-                if let name = firstFailedName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-                    self?.onError?("Could not read “\(name)”. Choose a photo saved as JPEG or PNG.")
-                } else {
-                    self?.onError?("Could not make a notebook from those photos.")
-                }
+                self?.onError?("Could not make a notebook from those photos.")
                 return
             }
             let ordered = loaded.compactMap { $0 }
             if ordered.count != results.count || ordered.isEmpty {
                 self?.onError?("Could not make a notebook from those photos.")
             } else {
-                self?.onScannedImages?(ordered, title)
+                self?.onImageData?(ordered, names, title)
             }
+        }
+    }
+
+    /// Loads compressed image bytes (HEIC, JPEG, PNG, etc.) without keeping decoded bitmaps in memory.
+    /// Falls back to `UIImage` compressed immediately to JPEG inside an autoreleasepool if no file representation exists.
+    private static func loadCompressedImageData(
+        from provider: NSItemProvider,
+        completion: @escaping (Data?) -> Void
+    ) {
+        let imageType = UTType.image.identifier
+        if provider.hasItemConformingToTypeIdentifier(imageType) {
+            provider.loadFileRepresentation(forTypeIdentifier: imageType) { url, _ in
+                if let url, let bytes = try? Data(contentsOf: url), !bytes.isEmpty {
+                    completion(bytes)
+                    return
+                }
+                Self.loadImageObjectAsJpeg(from: provider, completion: completion)
+            }
+            return
+        }
+        Self.loadImageObjectAsJpeg(from: provider, completion: completion)
+    }
+
+    private static func loadImageObjectAsJpeg(
+        from provider: NSItemProvider,
+        completion: @escaping (Data?) -> Void
+    ) {
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+            completion(nil)
+            return
+        }
+        provider.loadObject(ofClass: UIImage.self) { object, _ in
+            let data: Data? = autoreleasepool {
+                (object as? UIImage)?.jpegData(compressionQuality: 0.9)
+            }
+            completion(data)
         }
     }
 
@@ -109,36 +132,21 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         didFinishWith scan: VNDocumentCameraScan
     ) {
         controller.dismiss(animated: true)
-        var images: [CGImage] = []
-        images.reserveCapacity(scan.pageCount)
+        var pages: [Data] = []
+        pages.reserveCapacity(scan.pageCount)
         for index in 0..<scan.pageCount {
-            let ui = scan.imageOfPage(at: index)
-            if let upright = Self.uprightCGImage(ui) {
-                images.append(upright)
+            let jpeg: Data? = autoreleasepool {
+                scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9)
+            }
+            if let jpeg, !jpeg.isEmpty {
+                pages.append(jpeg)
             }
         }
-        if images.isEmpty {
+        if pages.isEmpty {
             onError?("No pages were scanned.")
         } else {
-            onScannedImages?(images, "Scan")
+            onImageData?(pages, pages.indices.map { "Scan \($0 + 1)" }, "Scan")
         }
-    }
-
-    private static func uprightCGImage(_ image: UIImage) -> CGImage? {
-        if image.imageOrientation == .up, let cg = image.cgImage {
-            return cg
-        }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let size = CGSize(
-            width: max(1, (image.size.width * image.scale).rounded()),
-            height: max(1, (image.size.height * image.scale).rounded())
-        )
-        let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
-        return drawn.cgImage
     }
 
     /// Three deterministic synthetic fixture images (portrait, landscape, portrait) for UI tests.

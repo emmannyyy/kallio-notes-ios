@@ -64,14 +64,9 @@ final class AppModel {
         importer.onPick = { [weak self] url in
             self?.importExternal(url)
         }
-        photoImporter.onImageData = { [weak self] items, title in
+        photoImporter.onImageData = { [weak self] items, names, title in
             Task { @MainActor in
-                await self?.importPhotoData(items, title: title)
-            }
-        }
-        photoImporter.onScannedImages = { [weak self] images, title in
-            Task { @MainActor in
-                await self?.importScannedImages(images, title: title)
+                await self?.importPhotoData(items, names: names, title: title)
             }
         }
         photoImporter.onError = { [weak self] message in
@@ -647,7 +642,7 @@ final class AppModel {
     }
 
     @MainActor
-    private func importPhotoData(_ items: [Data], title: String) async {
+    private func importPhotoData(_ items: [Data], names: [String?], title: String) async {
         guard await requireSave(.newPhotos) else { return }
         let initial = items.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(items.count)…"
         let token = beginOpening(initial)
@@ -682,53 +677,17 @@ final class AppModel {
                         await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
                     }
                 }
-            } catch {
+            } catch PhotosPdfError.unreadableImage(let index) {
+                let rawName = names.indices.contains(index) ? names[index]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                let message = (rawName?.isEmpty == false)
+                    ? "Could not read “\(rawName!)”. Choose a photo saved as JPEG or PNG."
+                    : "Could not make a notebook from those photos."
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     self.openingText = nil
                     self.alertKind = .message
                     self.alertTitle = "Couldn’t create notebook"
-                    self.alertMessage = "Could not make a notebook from those photos."
-                }
-            }
-        }
-    }
-
-    @MainActor
-    private func importScannedImages(_ images: [CGImage], title: String) async {
-        guard await requireSave(.newPhotos) else { return }
-        let initial = images.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(images.count)…"
-        let token = beginOpening(initial)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let temp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(LocalLayout.newNotebookId())-\(title).pdf")
-            defer { try? FileManager.default.removeItem(at: temp) }
-            do {
-                let pdfBytes = try PhotosPdfBuilder.makePDF(cgImages: images) { index, count in
-                    DispatchQueue.main.async {
-                        guard let self, self.openToken == token else { return }
-                        self.openingText = count == 1 ? "Preparing your photo…" : "Preparing photo \(index) of \(count)…"
-                    }
-                }
-                try pdfBytes.write(to: temp, options: .atomic)
-                let opened = try LocalStore.createFromPDF(source: temp, displayName: "\(title).pdf", title: title) { index, count in
-                    DispatchQueue.main.async {
-                        guard let self, self.openToken == token else { return }
-                        self.openingText = "Preparing page \(index) of \(count)…"
-                    }
-                }
-                DispatchQueue.main.async {
-                    guard let self, self.openToken == token else { return }
-                    let session = DocumentSession(
-                        notebookId: opened.id,
-                        document: opened.document,
-                        history: History(),
-                        title: title,
-                        saved: true
-                    )
-                    Task { @MainActor in
-                        await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
-                    }
+                    self.alertMessage = message
                 }
             } catch {
                 DispatchQueue.main.async {
