@@ -11,7 +11,9 @@ public enum PdfExporter {
         document: XoppDocument,
         pdf: PdfDocumentHandle?,
         cache: ImageCache,
-        assets: PdfAssetBag
+        assets: PdfAssetBag,
+        onPage: ((Int, Int) -> Void)? = nil,
+        onFinish: (() -> Void)? = nil
     ) -> Data {
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return Data() }
@@ -24,7 +26,9 @@ public enum PdfExporter {
         )
         guard let context = CGContext(consumer: consumer, mediaBox: &media, nil) else { return Data() }
         let pages = document.pages.isEmpty ? [blankPage()] : document.pages
-        for page in pages {
+        let total = pages.count
+        for (index, page) in pages.enumerated() {
+            onPage?(index + 1, total)
             autoreleasepool {
                 var box = CGRect(x: 0, y: 0, width: page.width, height: page.height)
                 let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size) as CFData
@@ -37,6 +41,7 @@ public enum PdfExporter {
                 context.endPDFPage()
             }
         }
+        onFinish?()
         context.closePDF()
         return data as Data
     }

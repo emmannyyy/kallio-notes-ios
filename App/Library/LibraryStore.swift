@@ -1,5 +1,7 @@
 import Foundation
+import UIKit
 import XoppCore
+import XoppRender
 import XoppSync
 
 /// The library the screen shows. Preview mode (`-xwLibraryPreview`) is an in-memory directory
@@ -22,6 +24,7 @@ final class LibraryStore {
     var status: String?
     private let viewKey = "xournal-library-view"
     private var reloadGeneration = 0
+    private var savingCopy = false
 
     private init() {
         let stored = UserDefaults.standard.string(forKey: viewKey)
@@ -239,6 +242,100 @@ final class LibraryStore {
                     LibraryStore.shared.status = nil
                 }
                 LibraryStore.shared.notebooks.append(row)
+            }
+        }
+    }
+
+    /// Save a copy from the library card menu (`docs/SHARING.md`, Keeping work safe §3).
+    /// Downloads the latest cloud copy when available (or uses the cached copy on this device),
+    /// builds `<name> (YYYY-MM-DD).zip` or `.xopp`, and opens the system share sheet.
+    func saveCopy(_ id: String) {
+        guard !savingCopy, let note = notebooks.first(where: { $0.id == id }) else { return }
+        savingCopy = true
+        let title = note.title
+        status = "Saving a copy of “\(title)”…"
+        let directory = LocalStore.directory.pinned()
+        let cloud = Self.cloudDirectory()
+        let xoppPath = note.xoppPath
+        let pdfPath = note.pdfPath
+        // Cloud downloads must not hold the shared local-save queue; read local files on it, download elsewhere.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (localMeta, localXopp, localPdf) = directory.writer.sync { () -> (LocalNotebookMeta?, Data?, Data?) in
+                let localPdfURL = directory.fileURL(id: id, name: LocalNotebookName.background)
+                return (
+                    try? directory.readMeta(id: id),
+                    try? directory.readDocument(id: id),
+                    localPdfURL.flatMap { try? Data(contentsOf: $0) }
+                )
+            }
+
+            var xoppBytes: Data?
+            var pdfBytes: Data?
+            if let cloud, !xoppPath.isEmpty, localMeta?.unsent != true {
+                if let downloaded = try? cloud.download(path: xoppPath), !downloaded.isEmpty {
+                    xoppBytes = downloaded
+                    if let pdfPath, !pdfPath.isEmpty {
+                        pdfBytes = (try? cloud.download(path: pdfPath)) ?? localPdf
+                    } else {
+                        pdfBytes = localPdf
+                    }
+                }
+            }
+            if xoppBytes == nil, let localXopp, !localXopp.isEmpty {
+                xoppBytes = localXopp
+                pdfBytes = localPdf
+            }
+
+            guard let xopp = xoppBytes, !xopp.isEmpty else {
+                Task { @MainActor in
+                    LibraryStore.shared.savingCopy = false
+                    LibraryStore.shared.status = "This notebook is not on this device. Connect to the internet and try again."
+                }
+                return
+            }
+
+            do {
+                let exported = try XournalExport.buildNotebookCopy(
+                    title: title,
+                    xopp: xopp,
+                    pdf: pdfBytes
+                )
+                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                let fileURL = folder.appendingPathComponent(exported.name)
+                try exported.data.write(to: fileURL, options: [.atomic])
+                Task { @MainActor in
+                    LibraryStore.shared.savingCopy = false
+                    guard let controller = AppModel.shared.topController() else {
+                        try? FileManager.default.removeItem(at: folder)
+                        LibraryStore.shared.status = "Could not save a copy. Please try again."
+                        return
+                    }
+                    ShareController.present(
+                        urls: [fileURL],
+                        from: controller,
+                        source: controller.view,
+                        folder: folder
+                    ) { completed in
+                        Task { @MainActor in
+                            if completed {
+                                LibraryStore.shared.status = "Saved a copy of “\(title)”."
+                            } else {
+                                LibraryStore.shared.status = nil
+                            }
+                        }
+                    }
+                }
+            } catch let exportError as XournalExportError {
+                let message = exportError.localizedDescription
+                Task { @MainActor in
+                    LibraryStore.shared.savingCopy = false
+                    LibraryStore.shared.status = message
+                }
+            } catch {
+                Task { @MainActor in
+                    LibraryStore.shared.savingCopy = false
+                    LibraryStore.shared.status = "Could not save a copy. Please try again."
+                }
             }
         }
     }

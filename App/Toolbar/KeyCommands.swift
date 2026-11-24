@@ -46,6 +46,7 @@ enum EditorKeyCommands {
         commands.append(UIKeyCommand(title: "Cut", action: #selector(CanvasViewController.keyCut), input: "x", modifierFlags: .command))
         commands.append(UIKeyCommand(title: "Paste", action: #selector(CanvasViewController.keyPaste), input: "v", modifierFlags: .command))
         commands.append(UIKeyCommand(title: "Delete", action: #selector(CanvasViewController.keyDeleteSelection), input: UIKeyCommand.inputDelete))
+        commands.append(UIKeyCommand(title: "Close menu", action: #selector(CanvasViewController.keyEscape), input: UIKeyCommand.inputEscape))
         return commands
     }
 

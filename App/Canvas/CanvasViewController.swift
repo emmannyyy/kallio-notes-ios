@@ -133,6 +133,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var pickingForExisting = false
     private var autosaveSession: DocumentSession?
     private var lastShareName = ""
+    private var lastShareEntries: [String] = []
+    private var shareBusy = false
+    private let shareBanner = ShareStatusBanner()
+    private let shareScrim = UIControl()
     private var sampledPdfURL: URL?
     private var sampledPdfColor = false
     private var memoryTrims = 0
@@ -741,6 +745,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let bottom = view.safeAreaInsets.bottom
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
         toolbar.frame = CGRect(x: 0, y: top, width: width, height: EditorToolbar.barHeight)
+        shareScrim.frame = view.bounds
+        let bannerSize = shareBanner.sizeThatFits(view.bounds.size)
+        let bannerY = top + (toolbar.isHidden ? 10 : EditorToolbar.barHeight + 8)
+        shareBanner.frame = CGRect(
+            x: max(12, (width - bannerSize.width) / 2),
+            y: bannerY,
+            width: bannerSize.width,
+            height: bannerSize.height
+        )
         showToolbarButton.frame = CGRect(x: width - 60, y: top + 8, width: 44, height: 44)
         debug.view.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
         // Clear the options card, which hangs below the bar over this row.
@@ -753,8 +766,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         ghostButton.frame = CGRect(x: 560, y: chromeY, width: 72, height: 32)
         memoryButton.frame = CGRect(x: 640, y: chromeY, width: 88, height: 32)
         hud.label.frame = CGRect(x: 12, y: chromeY + 40, width: min(460, width - 24), height: 62)
-        exportButton.frame = CGRect(x: width - 250, y: chromeY, width: 112, height: 32)
-        printButton.frame = CGRect(x: width - 130, y: chromeY, width: 72, height: 32)
+        let rightChromeY = width < 980 ? chromeY + 40 : chromeY
+        exportButton.frame = CGRect(x: width - 250, y: rightChromeY, width: 112, height: 32)
+        printButton.frame = CGRect(x: width - 130, y: rightChromeY, width: 72, height: 32)
         shareButton.frame = CGRect(x: 12, y: view.bounds.height - bottom - 48, width: 88, height: 32)
         missingLabel.frame = CGRect(x: 12, y: chromeY + 40, width: max(120, width - 252), height: 36)
         pickPdfButton.frame = CGRect(x: width - 232, y: chromeY + 40, width: 124, height: 32)
@@ -910,6 +924,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "fileMatchesModel": session?.fileMatchesModel ?? false,
             "saveError": session?.lastError ?? "",
             "shareName": lastShareName,
+            "shareEntries": lastShareEntries.joined(separator: "|"),
             "pageNotWhite": pageHasColor(),
             "pdfAttached": rasterizer.pdfDocument != nil,
             "generation": document.generation,
@@ -1080,6 +1095,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(forceRerenderButton)
         view.addSubview(ghostButton)
         view.addSubview(memoryButton)
+        shareScrim.backgroundColor = .clear
+        shareScrim.isHidden = true
+        shareScrim.addTarget(self, action: #selector(dismissShareMenu), for: .touchUpInside)
+        view.addSubview(shareScrim)
+        view.addSubview(shareBanner)
         view.addSubview(toolbar)
         showToolbarButton.setImage(ToolbarIcon.show, for: .normal)
         showToolbarButton.tintColor = BarChrome.ink
@@ -1095,9 +1115,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func wireToolbarActions() {
-        toolbar.onExport = { [weak self] in self?.exportPDF() }
-        toolbar.onShare = { [weak self] in self?.shareNotebook() }
+        toolbar.onExport = { [weak self] in self?.runPdfExport(fromFileMenu: true, source: self?.toolbar.shareAnchor) }
+        toolbar.onShare = { [weak self] in self?.runXournalExport(dated: false, source: self?.toolbar.shareAnchor) }
         toolbar.onPrint = { [weak self] in self?.printPDF() }
+        toolbar.onShareAction = { [weak self] action in self?.runShareAction(action) }
+        toolbar.hasPdfProvider = { [weak self] in
+            guard let self else { return false }
+            return XournalExport.hasPdfBackground(self.document)
+        }
+        toolbar.onShareMenuChanged = { [weak self] open in
+            guard let self else { return }
+            self.shareScrim.isHidden = !open
+            if open {
+                self.view.bringSubviewToFront(self.shareScrim)
+                self.view.bringSubviewToFront(self.toolbar)
+            }
+        }
         toolbar.onLibrary = { AppModel.shared.closeEditor() }
         toolbar.onHide = { [weak self] in self?.hideToolbar() }
         toolbar.onPage = { [weak self] index in
@@ -1539,54 +1572,152 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         present(alert, animated: true)
     }
 
+    @objc private func dismissShareMenu() {
+        toolbar.closeShareMenu()
+    }
+
+    private func currentNotebookTitle() -> String {
+        if let title = session?.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return title
+        }
+        return "Notebook"
+    }
+
+    private func setShareBusy(_ busy: Bool) {
+        shareBusy = busy
+        toolbar.setShareBusy(busy)
+    }
+
+    private func showShareProgress(_ text: String) {
+        shareBanner.showProgress(text)
+        view.bringSubviewToFront(shareBanner)
+        view.bringSubviewToFront(toolbar)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    private func showShareError(_ text: String) {
+        shareBanner.showError(text)
+        view.bringSubviewToFront(shareBanner)
+        view.bringSubviewToFront(toolbar)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    private func runShareAction(_ action: ShareAction) {
+        switch action {
+        case .pdf:
+            runPdfExport(fromFileMenu: false, source: toolbar.shareAnchor)
+        case .print:
+            printPDF()
+        case .copy:
+            runXournalExport(dated: true, source: toolbar.shareAnchor)
+        case .xournal:
+            runXournalExport(dated: false, source: toolbar.shareAnchor)
+        }
+    }
+
     @objc private func exportPDF() {
-        preparePDF { [weak self] data in
-            self?.presentShare(data)
-        }
+        runPdfExport(fromFileMenu: true, source: exportButton.isHidden ? toolbar.shareAnchor : exportButton)
     }
 
-    @objc private func printPDF() {
-        preparePDF { data in
-            let controller = UIPrintInteractionController.shared
-            let info = UIPrintInfo.printInfo()
-            info.outputType = .general
-            info.jobName = "Notebook"
-            controller.printInfo = info
-            controller.printingItem = data
-            controller.present(animated: true) { _, _, _ in
-                UIPrintInteractionController.shared.printingItem = nil
-            }
-        }
-    }
-
-    /// Builds the PDF off the main thread. The bytes stay in memory.
-    private func preparePDF(_ deliver: @escaping (Data) -> Void) {
-        showOpening("Preparing PDF…")
+    private func runPdfExport(fromFileMenu: Bool, source: UIView?) {
+        guard !shareBusy else { return }
+        setShareBusy(true)
+        showShareProgress("Making your PDF…")
         let document = self.document
         let pdf = rasterizer.pdfDocument
         let cache = rasterizer.images
         let assets = rasterizer.assets
+        let baseName = ExportNames.exportBaseName(currentNotebookTitle())
+        let fileName = "\(baseName).pdf"
+        let anchor = source ?? toolbar.shareAnchor
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let data = PdfExporter.makePDF(document: document, pdf: pdf, cache: cache, assets: assets)
-            DispatchQueue.main.async {
-                self?.hideOpening()
-                deliver(data)
+            let data = PdfExporter.makePDF(
+                document: document,
+                pdf: pdf,
+                cache: cache,
+                assets: assets,
+                onPage: { page, total in
+                    DispatchQueue.main.async {
+                        self?.showShareProgress("Making your PDF… page \(page) of \(total)")
+                    }
+                },
+                onFinish: {
+                    DispatchQueue.main.async {
+                        self?.showShareProgress("Finishing your PDF…")
+                    }
+                }
+            )
+            guard !data.isEmpty else {
+                DispatchQueue.main.async {
+                    self?.setShareBusy(false)
+                    self?.showShareError(fromFileMenu ? "Could not export the PDF." : "Could not make the PDF. Please try again.")
+                }
+                return
+            }
+            do {
+                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                let fileURL = folder.appendingPathComponent(fileName)
+                try data.write(to: fileURL, options: [.atomic])
+                DispatchQueue.main.async {
+                    guard let self else {
+                        try? FileManager.default.removeItem(at: folder)
+                        return
+                    }
+                    self.setShareBusy(false)
+                    self.shareBanner.hide()
+                    self.lastShareName = fileName
+                    self.lastShareEntries = []
+                    self.publishDebug()
+                    ShareController.present(urls: [fileURL], from: self, source: anchor, folder: folder)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.setShareBusy(false)
+                    let message = fromFileMenu
+                        ? (error.localizedDescription.isEmpty ? "Could not export the PDF." : error.localizedDescription)
+                        : "Could not make the PDF. Please try again."
+                    self?.showShareError(message)
+                }
             }
         }
     }
 
-    private func presentShare(_ data: Data) {
-        let provider = NSItemProvider()
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { completion in
-            completion(data, nil)
-            return nil
+    @objc private func printPDF() {
+        guard !shareBusy else { return }
+        setShareBusy(true)
+        showShareProgress("Getting your pages ready to print…")
+        let document = self.document
+        let pdf = rasterizer.pdfDocument
+        let cache = rasterizer.images
+        let assets = rasterizer.assets
+        let jobName = ExportNames.exportBaseName(currentNotebookTitle())
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let data = PdfExporter.makePDF(document: document, pdf: pdf, cache: cache, assets: assets)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.setShareBusy(false)
+                self.shareBanner.hide()
+                guard !data.isEmpty else {
+                    self.showShareError("Could not print.")
+                    return
+                }
+                let controller = UIPrintInteractionController.shared
+                let info = UIPrintInfo.printInfo()
+                info.outputType = .general
+                info.jobName = jobName
+                controller.printInfo = info
+                controller.printingItem = data
+                controller.present(animated: true) { [weak self] _, _, error in
+                    UIPrintInteractionController.shared.printingItem = nil
+                    if let error {
+                        let message = error.localizedDescription.isEmpty ? "Could not print." : error.localizedDescription
+                        self?.showShareError(message)
+                    }
+                }
+            }
         }
-        let activity = UIActivityViewController(activityItems: [provider], applicationActivities: nil)
-        if let popover = activity.popoverPresentationController {
-            popover.sourceView = exportButton
-            popover.sourceRect = exportButton.bounds
-        }
-        present(activity, animated: true)
     }
 
     @objc private func debugDraw() {
@@ -1612,53 +1743,76 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func shareNotebook() {
-        Task { @MainActor in
-            await self.shareNotebookNow()
-        }
+        runXournalExport(dated: false, source: shareButton.isHidden ? toolbar.shareAnchor : shareButton)
     }
 
-    private func shareNotebookNow() async {
-        await ensureSession()
-        guard let session else { return }
-        let saved = await session.saveAndWait()
-        guard saved, session.lastError == nil else {
-            AppModel.shared.noteSaveFailed()
-            publishDebug()
-            return
-        }
-        guard let source = LocalStore.documentURL(id: session.notebookId) else { return }
-        let title = session.title
-        let pdf = LocalStore.pdfURL(id: session.notebookId)
-        let pdfName = pdfShareName(document)
-        let verify = debug.uiTest
-        showOpening("Saving…")
+    private func runXournalExport(dated: Bool, source: UIView?) {
+        guard !shareBusy else { return }
+        setShareBusy(true)
+        showShareProgress("Packing your notebook…")
+        let xmlData = document.saver.xml(document)
+        let title = currentNotebookTitle()
+        let existingAssets = rasterizer.assets
+        let loadedPdfURL = rasterizer.pdfDocument?.url
+        let storedPdfFilename = pdfShareName(document)
+        let anchor = source ?? toolbar.shareAnchor
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
-                let urls = try ShareStaging.stage(
+                var bag = existingAssets
+                if let loadedPdfURL, let pdfData = try? Data(contentsOf: loadedPdfURL), !pdfData.isEmpty {
+                    if let storedPdfFilename, !storedPdfFilename.isEmpty {
+                        bag.files[storedPdfFilename] = pdfData
+                        bag.files[PdfLookup.basename(storedPdfFilename)] = pdfData
+                    } else {
+                        bag.files[loadedPdfURL.lastPathComponent] = pdfData
+                    }
+                }
+                let exported = try XournalExport.buildXournalFile(
+                    xmlData: xmlData,
                     title: title,
-                    document: source,
-                    pdfSource: pdf,
-                    pdfFileName: pdfName,
-                    in: folder
+                    assets: bag,
+                    dated: dated
                 )
+                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                let fileURL = folder.appendingPathComponent(exported.name)
+                try exported.data.write(to: fileURL, options: [.atomic])
                 DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.hideOpening()
-                    self.lastShareName = urls.first?.lastPathComponent ?? ""
+                    guard let self else {
+                        try? FileManager.default.removeItem(at: folder)
+                        return
+                    }
+                    self.setShareBusy(false)
+                    self.shareBanner.hide()
+                    self.lastShareName = exported.name
+                    self.lastShareEntries = exported.entries
                     let present = {
                         self.publishDebug()
-                        ShareController.present(urls: urls, from: self, source: self.shareButton, folder: folder)
+                        ShareController.present(urls: [fileURL], from: self, source: anchor, folder: folder)
                     }
-                    if verify {
-                        session.verifyRoundTrip { _ in present() }
+                    if self.debug.uiTest, let session = self.session {
+                        // Export packs the live model; save first so the disk round-trip check is not stale.
+                        Task { @MainActor in
+                            _ = await session.saveAndWait()
+                            session.verifyRoundTrip { _ in present() }
+                        }
                     } else {
                         present()
                     }
                 }
+            } catch let exportError as XournalExportError {
+                let message = exportError.localizedDescription
+                DispatchQueue.main.async {
+                    self?.setShareBusy(false)
+                    self?.showShareError(message)
+                }
             } catch {
                 DispatchQueue.main.async {
-                    self?.hideOpening()
+                    self?.setShareBusy(false)
+                    self?.showShareError(
+                        dated
+                            ? "Could not save a copy. Please try again."
+                            : "Could not export for Xournal++. Please try again."
+                    )
                 }
             }
         }

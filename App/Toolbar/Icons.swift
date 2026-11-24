@@ -20,6 +20,7 @@ enum ToolbarIcon {
     static let redo = glyph(redoIcon)
     static let hide = glyph(hideIcon)
     static let show = glyph(showIcon)
+    static let share = glyph(shareIcon)
 
     private static func glyph(_ ops: [IconOp], dash: [IconOp] = []) -> UIImage {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
@@ -247,6 +248,19 @@ private let moreIcon: [IconOp] = [
 ]
 private let hideIcon: [IconOp] = [.move(6, 10), .line(12, 15), .line(18, 10)]
 private let showIcon: [IconOp] = [.move(6, 14), .line(12, 9), .line(18, 14)]
+private let shareIcon: [IconOp] = [
+    .move(12, 3.5), .line(12, 14.5),
+    .move(8, 7.5), .line(12, 3.5), .line(16, 7.5),
+    .move(8, 10.5), .line(6.5, 10.5),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 5, y: 12, relative: false),
+    .line(5, 19),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 6.5, y: 20.5, relative: false),
+    .line(17.5, 20.5),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 19, y: 19, relative: false),
+    .line(19, 12),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 17.5, y: 10.5, relative: false),
+    .line(16, 10.5),
+]
 
 enum BarChrome {
     static let bar = UIColor { traits in
