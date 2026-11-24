@@ -15,6 +15,8 @@ public struct NotebookMeta: Equatable, Sendable, Identifiable {
     public var thumbPath: String?
     public var openedAt: String?
     public var trashedAt: String?
+    /// SHA-256 hex digest of the background PDF (`pdf_sha256`, behind `CloudPdfHashColumn`).
+    public var pdfSha256: String?
 
     public init(
         id: String,
@@ -30,7 +32,8 @@ public struct NotebookMeta: Equatable, Sendable, Identifiable {
         starred: Bool = false,
         thumbPath: String? = nil,
         openedAt: String? = nil,
-        trashedAt: String? = nil
+        trashedAt: String? = nil,
+        pdfSha256: String? = nil
     ) {
         self.id = id
         self.ownerId = ownerId
@@ -46,6 +49,7 @@ public struct NotebookMeta: Equatable, Sendable, Identifiable {
         self.thumbPath = thumbPath
         self.openedAt = openedAt
         self.trashedAt = trashedAt
+        self.pdfSha256 = pdfSha256
     }
 }
 

@@ -7,11 +7,16 @@ enum CanvasInkGesture {
     case ruler
     case shape
     case edge
+    case laser
 }
 
 extension CanvasViewController {
     func setupInk() {
         pipeline = InkInputPipeline(surface: wetView, counters: counters)
+        laserController = LaserController(overlay: laserView, scrollView: scrollView)
+        laserController.onStateChange = { [weak self] in
+            self?.publishDebug()
+        }
         eraser = EraserController()
         eraser.mode = EraserController.storedMode()
         eraser.attach(to: wetView)
@@ -28,7 +33,7 @@ extension CanvasViewController {
         pencil.onSwitchEraser = { [weak self] in self?.switchEraserFromPencil() }
         pencil.onSwitchPrevious = { [weak self] in self?.switchToPreviousTool() }
         pencil.onColor = { [weak self] color in
-            guard let self, !self.penDown else { return }
+            guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
@@ -61,14 +66,14 @@ extension CanvasViewController {
             self.publishDebug()
         }
         toolbar.onWidth = { [weak self] width in
-            guard let self, !self.penDown else { return }
+            guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkWidth = width
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
             self.publishDebug()
         }
         toolbar.onColor = { [weak self] color in
-            guard let self, !self.penDown else { return }
+            guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
@@ -532,7 +537,7 @@ extension CanvasViewController {
             }
         }
         switch editorTool {
-        case .pen, .highlighter, .eraser, .shape:
+        case .pen, .highlighter, .eraser, .shape, .laser:
             break
         case .select, .text, .latex:
             return false
@@ -547,7 +552,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is SelectionActionBar || item is LatexDialog { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is MoreToolsPopover || item is SelectionActionBar || item is LatexDialog { return true }
             if item === self.view { break }
             current = item.superview
         }
@@ -616,6 +621,14 @@ extension CanvasViewController {
             if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
             return
         }
+        if editorTool == .laser {
+            inkGesture = .laser
+            self.anchor = anchor
+            if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
+            let clamped = InkGeometry.pagePoint(screen: screen, anchor: anchor)
+            laserController.begin(page: anchor.pageIndex, x: clamped.x, y: clamped.y)
+            return
+        }
         if shapeTool.wantsSpline(tool: editorTool) || shapeTool.wantsDrag(tool: editorTool) {
             inkGesture = .shape
             self.anchor = anchor
@@ -668,6 +681,17 @@ extension CanvasViewController {
     }
 
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
+        if inkGesture == .laser, let anchor {
+            if touch.type == .pencil {
+                palm.notePen(at: touch.timestamp * 1000)
+            }
+            let samples = event.coalescedTouches(for: touch) ?? [touch]
+            for sample in samples {
+                let point = InkGeometry.pagePoint(screen: sample.preciseLocation(in: wetView), anchor: anchor)
+                laserController.move(x: point.x, y: point.y)
+            }
+            return
+        }
         if inkGesture == .ruler, let anchor {
             let screen = touch.preciseLocation(in: wetView)
             let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
@@ -723,6 +747,25 @@ extension CanvasViewController {
     }
 
     private func inkEnded(_ touch: UITouch, _ event: UIEvent) {
+        if inkGesture == .laser {
+            if let anchor {
+                let samples = event.coalescedTouches(for: touch) ?? [touch]
+                for sample in samples {
+                    let point = InkGeometry.pagePoint(screen: sample.preciseLocation(in: wetView), anchor: anchor)
+                    laserController.move(x: point.x, y: point.y)
+                }
+            }
+            if touch.type == .pencil {
+                palm.notePen(at: touch.timestamp * 1000)
+            }
+            inkGesture = .draw
+            setPenDown(false)
+            anchor = nil
+            laserController.end()
+            applyPendingFingerOff()
+            publishDebug()
+            return
+        }
         if inkGesture == .ruler {
             rulerController.endDrag()
             inkGesture = .draw
@@ -799,6 +842,13 @@ extension CanvasViewController {
     private func inkCancelled() {
         if eraser.isActive {
             eraser.cancel()
+        }
+        if inkGesture == .laser {
+            if penDown {
+                laserController.end()
+            } else {
+                laserController.cancelActive()
+            }
         }
         if inkGesture == .ruler { rulerController.endDrag() }
         if inkGesture == .shape { shapeTool.cancel() }
@@ -1222,7 +1272,7 @@ extension CanvasViewController {
             drawingTool = .pen
         case .highlighter:
             drawingTool = .highlighter
-        case .eraser, .select, .text, .shape, .latex:
+        case .eraser, .select, .text, .shape, .latex, .laser:
             break
         }
         if tool != .text { textTool?.commit() }
@@ -1302,6 +1352,7 @@ extension CanvasViewController {
     @objc func keySelect() { keyTool(.select) }
     @objc func keyText() { keyTool(.text) }
     @objc func keyShapes() { keyTool(.shape) }
+    @objc func keyLaser() { keyTool(.laser) }
     func runTouchCommand(_ command: TouchCommand) {
         switch command {
         case .undo:

@@ -46,11 +46,13 @@ final class EditorToolbar: UIView {
     let pill = OptionsPill()
     let popover = ToolPopover()
     let sharePopover = ShareMenuPopover()
+    let morePopover = MoreToolsPopover()
     let pages = PageJumpField()
     let zoom = ZoomControls()
     private let documents = UIButton(type: .system)
     private let pagesButton = UIButton(type: .system)
     private let fileButton = UIButton(type: .system)
+    private let moreButton = UIButton(type: .system)
     private let rulerButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
@@ -83,6 +85,7 @@ final class EditorToolbar: UIView {
         icon(pagesButton, ToolbarIcon.pages, "Pages", "toolbar-pages")
         icon(fileButton, ToolbarIcon.file, "File", "tool-options")
         fileButton.showsMenuAsPrimaryAction = true
+        icon(moreButton, ToolbarIcon.more, "More tools", "more-tools")
         icon(rulerButton, ToolbarIcon.ruler, "Ruler", "tool-ruler")
         icon(undoButton, ToolbarIcon.undo, "Undo", "undo")
         icon(redoButton, ToolbarIcon.redo, "Redo", "redo")
@@ -91,6 +94,7 @@ final class EditorToolbar: UIView {
         shareButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         shareButton.setTitleColor(BarChrome.ink, for: .normal)
         documents.addTarget(self, action: #selector(documentsTapped), for: .touchUpInside)
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         rulerButton.addTarget(self, action: #selector(rulerTapped), for: .touchUpInside)
         undoButton.addTarget(self, action: #selector(undoTapped), for: .touchUpInside)
         redoButton.addTarget(self, action: #selector(redoTapped), for: .touchUpInside)
@@ -98,7 +102,7 @@ final class EditorToolbar: UIView {
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for view in [documents, pagesButton, fileButton, tools, presets, rulerButton, undoButton, redoButton, pages, zoom, hideButton, shareButton] {
+        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, rulerButton, undoButton, redoButton, pages, zoom, hideButton, shareButton] {
             addSubview(view)
         }
         addSubview(pill)
@@ -108,9 +112,17 @@ final class EditorToolbar: UIView {
             self?.closeShareMenu()
             self?.onShareAction?(action)
         }
+        addSubview(morePopover)
         wirePopover()
         loadShapePrefs()
         tools.onTool = { [weak self] tool in self?.select(tool) }
+        morePopover.onTool = { [weak self] tool in
+            guard let self else { return }
+            self.morePopover.isHidden = true
+            if tool != self.tools.tool {
+                self.select(tool)
+            }
+        }
         presets.onColor = { [weak self] color in
             self?.onColor?(color)
             self?.refreshPopover()
@@ -173,6 +185,12 @@ final class EditorToolbar: UIView {
     func reflect(tool: CanvasTool, mode: EraserMode) {
         eraserMode = mode
         tools.reflect(tool)
+        let laserActive = tool == .laser
+        moreButton.setImage(laserActive ? ToolbarIcon.laser : ToolbarIcon.more, for: .normal)
+        BarChrome.chip(moreButton, on: laserActive)
+        moreButton.accessibilityValue = laserActive ? "selected" : nil
+        morePopover.reflect(tool: tool)
+        morePopover.isHidden = true
         applyPresetView(for: tool)
         if tool == .eraser {
             optionsOpen = true
@@ -230,7 +248,7 @@ final class EditorToolbar: UIView {
         super.layoutSubviews()
         let wide = bounds.width >= Self.widePresets
         let showShareWord = bounds.width >= Self.wideShareLabel
-        let margin: CGFloat = wide ? 8 : 6
+        let margin: CGFloat = wide ? 8 : 4
         let gap: CGFloat = wide ? 4 : 2
         let y = (bounds.height - 44) / 2
         var x: CGFloat = margin
@@ -249,28 +267,30 @@ final class EditorToolbar: UIView {
         hideButton.frame = CGRect(x: shareButton.frame.minX - gap - 44, y: y, width: 44, height: 44)
         let zoomWidth: CGFloat = wide ? 64 : 56
         zoom.frame = CGRect(x: hideButton.frame.minX - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
-        let pagesWidth: CGFloat = wide ? 88 : 78
+        let pagesWidth: CGFloat = wide ? 88 : 74
         pages.frame = CGRect(x: zoom.frame.minX - gap - pagesWidth, y: y, width: pagesWidth, height: 44)
-        let undoGap: CGFloat = wide ? 8 : 4
+        let undoGap: CGFloat = wide ? 8 : 2
         redoButton.frame = CGRect(x: pages.frame.minX - undoGap - 44, y: y, width: 44, height: 44)
         undoButton.frame = CGRect(x: redoButton.frame.minX - 2 - 44, y: y, width: 44, height: 44)
         let rightStart = undoButton.frame.minX - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
-        let presetsWidth: CGFloat = wide ? 200 : 0
-        let cluster = toolWidth + 2 + 44 + (wide ? 8 + presetsWidth : 0)
+        let presetsWidth: CGFloat = wide ? 196 : 0
+        let cluster = toolWidth + 2 + 44 + 2 + 44 + (wide ? 4 + presetsWidth : 0)
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
         x += toolWidth + 2
+        moreButton.frame = CGRect(x: x, y: y, width: 44, height: 44)
+        x += 44 + 2
         rulerButton.frame = CGRect(x: x, y: y, width: 44, height: 44)
-        x += 44 + 8
+        x += 44 + 4
         if popover.isHidden, wide {
             if presets.superview !== self {
                 presets.removeFromSuperview()
                 addSubview(presets)
             }
-            presets.isHidden = false
+            presets.isHidden = tools.tool == .laser
             presets.setInline(true)
             presets.frame = CGRect(x: x, y: y, width: presetsWidth, height: 44)
         } else if popover.isHidden {
@@ -293,6 +313,10 @@ final class EditorToolbar: UIView {
         let shareSize = sharePopover.sizeThatFits(bounds.size)
         let shareX = min(max(8, shareButton.frame.maxX - shareSize.width), max(8, bounds.width - 8 - shareSize.width))
         sharePopover.frame = CGRect(x: shareX, y: bounds.height + 6, width: shareSize.width, height: shareSize.height)
+        let moreSize = morePopover.sizeThatFits(bounds.size)
+        var moreX = moreButton.frame.midX - moreSize.width / 2
+        moreX = min(max(8, moreX), max(8, bounds.width - 8 - moreSize.width))
+        morePopover.frame = CGRect(x: moreX, y: bounds.height + 6, width: moreSize.width, height: moreSize.height)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -301,7 +325,8 @@ final class EditorToolbar: UIView {
         if !sharePopover.isHidden, sharePopover.point(inside: sharePopover.convert(point, from: self), with: event) { return true }
         if !pill.isHidden, pill.frame.contains(point) { return true }
         if !popover.isHidden, popover.point(inside: popover.convert(point, from: self), with: event) { return true }
-        if presets.point(inside: presets.convert(point, from: self), with: event) { return true }
+        if !morePopover.isHidden, morePopover.frame.contains(point) { return true }
+        if !presets.isHidden, presets.point(inside: presets.convert(point, from: self), with: event) { return true }
         if zoom.point(inside: zoom.convert(point, from: self), with: event) { return true }
         return false
     }
@@ -311,6 +336,9 @@ final class EditorToolbar: UIView {
         if !sharePopover.isHidden {
             let local = sharePopover.convert(point, from: self)
             if let hit = sharePopover.hitTest(local, with: event) { return hit }
+        if !morePopover.isHidden {
+            let local = morePopover.convert(point, from: self)
+            if let hit = morePopover.hitTest(local, with: event) { return hit }
         }
         if !popover.isHidden {
             let local = popover.convert(point, from: self)
@@ -320,8 +348,10 @@ final class EditorToolbar: UIView {
             let local = pill.convert(point, from: self)
             if let hit = pill.hitTest(local, with: event) { return hit }
         }
-        let presetPoint = presets.convert(point, from: self)
-        if let hit = presets.hitTest(presetPoint, with: event), hit !== presets { return hit }
+        if !presets.isHidden {
+            let presetPoint = presets.convert(point, from: self)
+            if let hit = presets.hitTest(presetPoint, with: event), hit !== presets { return hit }
+        }
         let zoomPoint = zoom.convert(point, from: self)
         if let hit = zoom.hitTest(zoomPoint, with: event), hit !== zoom { return hit }
         return super.hitTest(point, with: event)
@@ -329,6 +359,7 @@ final class EditorToolbar: UIView {
 
     private func select(_ tool: CanvasTool) {
         closeShareMenu()
+        morePopover.isHidden = true
         if tool == tools.tool {
             toggleOptions(tool)
             return
@@ -390,7 +421,7 @@ final class EditorToolbar: UIView {
         }
         let wide = bounds.width >= Self.widePresets
         presets.setInline(wide)
-        presets.isHidden = !wide
+        presets.isHidden = !wide || tools.tool == .laser
         presets.closeEditors()
     }
 
@@ -459,6 +490,7 @@ final class EditorToolbar: UIView {
 
     func closePresetEditors() {
         presets.closeEditors()
+        morePopover.isHidden = true
     }
 
     func presetSizes(for tool: CanvasTool) -> [Double] {
@@ -536,6 +568,18 @@ final class EditorToolbar: UIView {
     @objc private func documentsTapped() {
         closeShareMenu()
         onLibrary?()
+    @objc private func moreTapped() {
+        let opening = morePopover.isHidden
+        if opening {
+            closeShareMenu()
+            optionsOpen = false
+            popover.isHidden = true
+            pill.hide()
+            parkPresets()
+            morePopover.reflect(tool: tools.tool)
+        }
+        morePopover.isHidden = !opening
+        setNeedsLayout()
     }
     @objc private func rulerTapped() {
         closeShareMenu()
@@ -587,6 +631,7 @@ final class EditorToolbar: UIView {
         pill.hide()
         parkPresets()
         presets.closeEditors()
+        morePopover.isHidden = true
         sharePopover.update(hasPdf: hasPdfProvider?() ?? false, busy: shareBusy)
         sharePopover.isHidden = false
         BarChrome.chip(shareButton, on: true)

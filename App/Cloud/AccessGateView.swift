@@ -17,7 +17,7 @@ struct AccessGateView: View {
                 Text("\(email) doesn't have Xournal access yet.")
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("access-denied")
-                Text("Approved StudySzn students and teachers can sign in. If your StudySzn account is still waiting for approval, ask your teacher. You can also sign out and annotate files on this device only.")
+                Text("Approved StudySzn students and teachers can sign in. If your StudySzn account is still waiting for approval, ask your teacher. You can also sign out and work on notebooks on this device only.")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                 Button("Sign out", action: onSignOut)

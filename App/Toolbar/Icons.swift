@@ -14,6 +14,8 @@ enum ToolbarIcon {
     static let text = glyph(textIcon)
     static let select = glyph(selectCorners, dash: selectDash)
     static let ruler = glyph(rulerIcon)
+    static let laser = glyph(laserIcon)
+    static let more = glyph(moreIcon)
     static let undo = glyph(undoIcon)
     static let redo = glyph(redoIcon)
     static let hide = glyph(hideIcon)
@@ -94,6 +96,9 @@ struct IconShape: Shape {
                     path.addLine(to: map(point.x, point.y))
                 }
                 cursor = end
+            case .curve(let c1x, let c1y, let c2x, let c2y, let x, let y):
+                path.addCurve(to: map(x, y), control1: map(c1x, c1y), control2: map(c2x, c2y))
+                cursor = CGPoint(x: x, y: y)
             }
         }
         return path
@@ -109,6 +114,8 @@ enum IconOp {
     case circle(CGFloat, CGFloat, CGFloat)
     /// SVG arc. `relative` is the lowercase command (deltas from the current point).
     case arc(rx: CGFloat, ry: CGFloat, large: Bool, sweep: Bool, x: CGFloat, y: CGFloat, relative: Bool)
+    /// Absolute cubic Bezier curve in the 24-unit view box.
+    case curve(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)
 }
 
 enum IconArc {
@@ -226,6 +233,18 @@ private let rulerIcon: [IconOp] = [
     .move(9.5, 9.5), .line(11.7, 11.7),
     .move(12, 7), .line(13.6, 8.6),
     .move(14.5, 4.5), .line(16.7, 6.7),
+]
+/// Matches `LaserIcon` in `xournal-web/src/ui/icons.tsx`:
+/// `<circle cx="17" cy="7" r="2.5" /><path d="M4 20c3-6 7-9 11-11" />`
+private let laserIcon: [IconOp] = [
+    .circle(17, 7, 2.5),
+    .move(4, 20),
+    .curve(7, 14, 11, 11, 15, 9),
+]
+private let moreIcon: [IconOp] = [
+    .circle(6, 12, 1.0),
+    .circle(12, 12, 1.0),
+    .circle(18, 12, 1.0),
 ]
 private let hideIcon: [IconOp] = [.move(6, 10), .line(12, 15), .line(18, 10)]
 private let showIcon: [IconOp] = [.move(6, 14), .line(12, 9), .line(18, 14)]

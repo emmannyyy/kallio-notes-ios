@@ -35,6 +35,8 @@ enum NotebookDownloader {
             byteSize: data.count,
             cloudPdfPath: meta.pdfPath
         )
+        // Keep the PDF fingerprint across pulls so "You already have notes on this PDF" still finds it.
+        local.pdfHash = meta.pdfSha256 ?? (try? directory.readMeta(id: meta.id))?.pdfHash
         if directory.fileURL(id: meta.id, name: LocalNotebookName.document) != nil,
            FileManager.default.fileExists(atPath: directory.fileURL(id: meta.id, name: LocalNotebookName.document)?.path ?? "") {
             try directory.writeDocument(id: meta.id, data: data)
@@ -47,6 +49,9 @@ enum NotebookDownloader {
             if let url = directory.fileURL(id: meta.id, name: LocalNotebookName.background) {
                 try pdf.write(to: url, options: [.atomic])
                 local.hasBackground = true
+                if local.pdfHash == nil {
+                    local.pdfHash = PdfHash.sha256Hex(data: pdf)
+                }
                 try directory.writeMeta(local)
             }
         }
