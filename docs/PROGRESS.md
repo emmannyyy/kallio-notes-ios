@@ -719,3 +719,12 @@ The XCUITests listed as "not run" above, on iPad Pro 11-inch (M5), one class per
 Simulator note: launching the runner a second time on a re-booted simulator failed with `SBMainWorkspace … Busy ("Application failed preflight checks")`. Uninstalling `com.studyszn.xournal.uitests.xctrunner` and `com.studyszn.xournal` before each run (boot, `bootstatus`, uninstall, shutdown, then `scripts/uitest.sh`) cleared it every time.
 
 `testLibraryScreenshots` rewrites `docs/screenshots/library-ios-*.png` on every run. Those re-captures were not committed.
+
+## Notebooks, not file types — entry point, blank paper picker, clean wording (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web` #1, #2, and #4 (wording synced with `docs/NOTEBOOK_FLOWS.md` on `xournal-web` `feat/notebook-entry`).
+
+- Library **New** menu (`new-notebook`): `Notebook from a PDF`, `Blank notebook`, `New folder` (no `.xopp` or `Import` wording). Moved `Import from Xournal++` under a separate **More** menu (`library-more`). Landing button changed from `Open a file` to `Open a PDF`.
+- `BlankNotebookSheet` + `blankDocument(style:orientation:)` in `XoppCore`: Plain, Lined, Grid (`graph`), Dotted (`dotted`) A4 pages in Portrait or Landscape with real `PageRenderer` previews, persisted via `xournal-blank-paper-style` / `xournal-blank-paper-orientation`. `blankLinedDocument()` stays byte-identical.
+- Everyday wording cleanup: `titleFromFilename` strips `.pdf` (`Worksheet 3.pdf` → `Worksheet 3`), removed "Background PDF" and "annotate files" wording.
+- `scripts/test.sh`: 394 tests, 0 failures (+3 `CreateDocumentTests`, updated `SyncTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `NewNotebookTests` 2/2, `SmokeTests` 1/1, `AccessGateTests` 2/2, `LibraryTests` 7/7 passed.

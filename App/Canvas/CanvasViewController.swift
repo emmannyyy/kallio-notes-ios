@@ -902,6 +902,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "generation": document.generation,
             "savedGeneration": session?.savedGeneration ?? -1,
             "notebookId": session?.notebookId ?? "",
+            "notebookTitle": session?.title ?? "",
             "replayDone": replayDone,
             "rasterIdle": rasterizer.isIdle,
             "pinchTrackerApplies": scrollView.pinchTrackerApplies,
@@ -995,7 +996,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     private func configureChrome() {
         style(newPdfButton, title: "New from PDF", identifier: "new-from-pdf", action: #selector(newFromPdf))
-        style(pickPdfButton, title: "Pick its PDF", identifier: "pick-pdf", action: #selector(pickPdf))
+        style(pickPdfButton, title: "Choose PDF", identifier: "pick-pdf", action: #selector(pickPdf))
         style(exportButton, title: "Export PDF", identifier: "export-pdf", action: #selector(exportPDF))
         style(printButton, title: "Print", identifier: "print-pdf", action: #selector(printPDF))
         style(shareButton, title: "Share", identifier: "share-xopp", action: #selector(shareNotebook))
@@ -1163,7 +1164,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             missingLabel.isHidden = false
             pickPdfButton.isHidden = false
         } else if let missingPdfName {
-            missingLabel.text = "Background PDF “\(missingPdfName)” was not next to the file."
+            missingLabel.text = "\(missingPdfName) is missing, so these pages are blank."
             missingLabel.isHidden = false
             pickPdfButton.isHidden = false
         } else {

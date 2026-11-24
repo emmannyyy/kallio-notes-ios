@@ -7,9 +7,9 @@ struct LandingView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button("Open a file") { model.importFile() }
+            Button("Open a PDF") { model.newFromPDF() }
                 .buttonStyle(.bordered)
-                .accessibilityIdentifier("open-a-file")
+                .accessibilityIdentifier("open-a-pdf")
             if cloud?.showSignIn == true {
                 Button("Sign in with Google") { cloud?.onSignIn() }
                     .buttonStyle(.borderedProminent)

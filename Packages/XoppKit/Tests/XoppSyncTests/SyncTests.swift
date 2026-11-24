@@ -20,6 +20,8 @@ final class SyncTests: XCTestCase {
     func testTitleFromFilenameStripsTheExtension() {
         XCTAssertEqual(titleFromFilename("Marked script.xopp"), "Marked script")
         XCTAssertEqual(titleFromFilename("old.XOJ"), "old")
+        XCTAssertEqual(titleFromFilename("Worksheet 3.pdf"), "Worksheet 3")
+        XCTAssertEqual(titleFromFilename("EXAM.PDF"), "EXAM")
         XCTAssertEqual(titleFromFilename("  "), "Untitled")
     }
 

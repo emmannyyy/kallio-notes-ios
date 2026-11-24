@@ -4,12 +4,12 @@ import XCTest
 final class LibraryTests: XCTestCase {
     func testNewBlankStrokeSurvivesLeavingAndReopening() {
         let app = launchLibrary()
-        app.buttons["new-blank"].tap()
+        createBlankNotebook(app)
         let debug = debugLabel(app)
         drawOneStroke(app, debug: debug)
 
         app.buttons["back-to-library"].tap()
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notebook-'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         card.tap()
@@ -22,7 +22,10 @@ final class LibraryTests: XCTestCase {
 
     func testImportStrokesFixtureMatchesPageCount() {
         let app = launchLibrary()
-        app.buttons["import-xopp"].tap()
+        app.buttons["library-more"].tap()
+        let importButton = app.buttons["Import from Xournal++"]
+        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
+        importButton.tap()
         let debug = debugLabel(app)
         XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
             number(report, "pageCount") == 1 && strokes(report) == [12]
@@ -31,7 +34,7 @@ final class LibraryTests: XCTestCase {
 
     func testShareReadsBackEqual() {
         let app = launchLibrary()
-        app.buttons["new-blank"].tap()
+        createBlankNotebook(app)
         let debug = debugLabel(app)
         XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
         app.buttons["debug-draw"].tap()
@@ -45,7 +48,7 @@ final class LibraryTests: XCTestCase {
 
     func testShareUsesTheNotebookTitle() {
         let app = launchLibrary()
-        app.buttons["new-blank"].tap()
+        createBlankNotebook(app)
         let debug = debugLabel(app)
         app.buttons["share-xopp"].tap()
         XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
@@ -59,8 +62,8 @@ final class LibraryTests: XCTestCase {
             "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1", "-xwFailSaves", "1",
         ]
         app.launch()
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
-        app.buttons["new-blank"].tap()
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
+        createBlankNotebook(app)
         let debug = debugLabel(app)
         XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
         app.buttons["debug-draw"].tap()
@@ -78,12 +81,12 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(alert.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["page-indicator"].exists)
         alert.buttons["save-discard"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 15))
     }
 
     func testInEditorNewFromPdfKeepsTheStrokeAndShowsThePdf() {
         let app = launchLibrary()
-        app.buttons["new-blank"].tap()
+        createBlankNotebook(app)
         let debug = debugLabel(app)
         XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
         app.buttons["debug-draw"].tap()
@@ -116,8 +119,8 @@ final class LibraryTests: XCTestCase {
             "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1",
         ]
         app.launch()
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
-        app.buttons["new-blank"].tap()
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
+        createBlankNotebook(app)
         let debug = debugLabel(app)
         drawOneStroke(app, debug: debug)
         let fresh = json(debug.label)
@@ -138,8 +141,18 @@ final class LibraryTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1"]
         app.launch()
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         return app
+    }
+
+    private func createBlankNotebook(_ app: XCUIApplication) {
+        app.buttons["new-notebook"].tap()
+        let blank = app.buttons["Blank notebook"]
+        XCTAssertTrue(blank.waitForExistence(timeout: 5))
+        blank.tap()
+        let create = app.buttons["create-blank-notebook"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
     }
 
     private func debugLabel(_ app: XCUIApplication) -> XCUIElement {

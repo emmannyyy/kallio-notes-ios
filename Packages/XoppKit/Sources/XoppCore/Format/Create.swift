@@ -7,22 +7,82 @@ public let xoppTitle = "Xournal++ document - see https://xournalpp.github.io/"
 public let xoppDeclaration = "<?xml version=\"1.0\" standalone=\"no\"?>"
 public let a4Width = 595.275591
 public let a4Height = 841.889764
+private let a4WidthText = "595.275591"
+private let a4HeightText = "841.889764"
 
-public func blankLinedDocument() -> XoppDocument {
+/// Paper choices offered when creating a blank notebook.
+/// Raw values are the Xournal++ `<background style="…">` values.
+public enum BlankPaperStyle: String, CaseIterable, Equatable, Sendable {
+    case plain
+    case lined
+    case graph
+    case dotted
+
+    public var label: String {
+        switch self {
+        case .plain: return "Plain"
+        case .lined: return "Lined"
+        case .graph: return "Grid"
+        case .dotted: return "Dotted"
+        }
+    }
+}
+
+public enum PageOrientation: String, CaseIterable, Equatable, Sendable {
+    case portrait
+    case landscape
+
+    public var label: String {
+        switch self {
+        case .portrait: return "Portrait"
+        case .landscape: return "Landscape"
+        }
+    }
+
+    public var a4Size: (width: Double, height: Double) {
+        switch self {
+        case .portrait: return (a4Width, a4Height)
+        case .landscape: return (a4Height, a4Width)
+        }
+    }
+
+    fileprivate var a4SizeText: (width: String, height: String) {
+        switch self {
+        case .portrait: return (a4WidthText, a4HeightText)
+        case .landscape: return (a4HeightText, a4WidthText)
+        }
+    }
+}
+
+public func storedBlankPaper(
+    style rawStyle: String?,
+    orientation rawOrientation: String?
+) -> (style: BlankPaperStyle, orientation: PageOrientation) {
+    let style = rawStyle.flatMap(BlankPaperStyle.init(rawValue:)) ?? .lined
+    let orientation = rawOrientation.flatMap(PageOrientation.init(rawValue:)) ?? .portrait
+    return (style, orientation)
+}
+
+public func blankDocument(
+    style: BlankPaperStyle = .lined,
+    orientation: PageOrientation = .portrait
+) -> XoppDocument {
+    let size = orientation.a4Size
+    let sizeText = orientation.a4SizeText
     let background = XmlElement(
         name: "background",
         attrs: [
             XmlAttr(name: "type", value: "solid"),
             XmlAttr(name: "color", value: "#ffffffff"),
-            XmlAttr(name: "style", value: "lined"),
+            XmlAttr(name: "style", value: style.rawValue),
         ]
     )
     let layerNode = XmlElement(name: "layer")
     let pageNode = XmlElement(
         name: "page",
         attrs: [
-            XmlAttr(name: "width", value: "595.275591"),
-            XmlAttr(name: "height", value: "841.889764"),
+            XmlAttr(name: "width", value: sizeText.width),
+            XmlAttr(name: "height", value: sizeText.height),
         ],
         children: [
             .text(XmlText("\n")),
@@ -49,9 +109,9 @@ public func blankLinedDocument() -> XoppDocument {
     )
     let layer = Layer(name: nil, elements: [], node: layerNode, visible: true)
     let page = Page(
-        width: a4Width,
-        height: a4Height,
-        background: .solid(color: white, style: "lined", config: ""),
+        width: size.width,
+        height: size.height,
+        background: .solid(color: white, style: style.rawValue, config: ""),
         layers: [layer],
         node: pageNode
     )
@@ -62,6 +122,10 @@ public func blankLinedDocument() -> XoppDocument {
         pages: [page],
         xml: XmlDocument(declaration: xoppDeclaration, root: root)
     )
+}
+
+public func blankLinedDocument() -> XoppDocument {
+    blankDocument(style: .lined, orientation: .portrait)
 }
 
 /// One PDF-background page per PDF page. `pageno` in the file is 1-based.
