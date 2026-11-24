@@ -31,8 +31,9 @@ final class AppModel {
 
     private enum PendingLeave {
         case close
-        case newBlank
+        case newBlank(BlankPaperStyle, PageOrientation)
         case newPDF
+        case newPhotos
         case importFile
         case open(String)
     }
@@ -57,6 +58,7 @@ final class AppModel {
     private var accountSwitch = 0
     private var accountBusy = false
     private let importer = ImportController()
+    private let photoImporter = PhotoNotebookController()
 
     private init() {
         ShareController.cleanup()
@@ -76,6 +78,16 @@ final class AppModel {
             Task { @MainActor in
                 await self?.importXournalFiles(urls)
             }
+        }
+        photoImporter.onImageData = { [weak self] items, names, title in
+            Task { @MainActor in
+                await self?.importPhotoData(items, names: names, title: title)
+            }
+        }
+        photoImporter.onError = { [weak self] message in
+            self?.alertKind = .message
+            self?.alertTitle = "Couldn’t create notebook"
+            self?.alertMessage = message
         }
         let uiTest = args.contains("-xwUITest")
         if args.contains("-xwOpenLast"), let id = LocalStore.lastOpenedId {
@@ -159,9 +171,9 @@ final class AppModel {
         return banner
     }
 
-    func newBlank() {
+    func newBlank(style: BlankPaperStyle = .lined, orientation: PageOrientation = .portrait) {
         Task { @MainActor in
-            await self.makeBlank()
+            await self.makeBlank(style: style, orientation: orientation)
         }
     }
 
@@ -175,6 +187,16 @@ final class AppModel {
         }
         guard let controller = topController() else { return }
         importer.presentPDF(from: controller)
+    }
+
+    func newFromPhotos() {
+        guard let controller = topController() else { return }
+        photoImporter.presentPhotos(from: controller)
+    }
+
+    func newFromCameraScan() {
+        guard let controller = topController() else { return }
+        photoImporter.presentScanner(from: controller)
     }
 
     func importFile() {
@@ -264,10 +286,12 @@ final class AppModel {
             switch retry {
             case .close:
                 await self.leaveEditor()
-            case .newBlank:
-                await self.makeBlank()
+            case .newBlank(let style, let orientation):
+                await self.makeBlank(style: style, orientation: orientation)
             case .newPDF:
                 self.newFromPDF()
+            case .newPhotos:
+                self.newFromPhotos()
             case .importFile:
                 self.importFile()
             case .open(let id):
@@ -284,7 +308,7 @@ final class AppModel {
         pendingLeave = nil
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "Could not save the file."
+        let detail = session?.lastError ?? "Could not save this notebook."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
@@ -443,9 +467,9 @@ final class AppModel {
     }
 
     @MainActor
-    private func makeBlank() async {
-        guard await requireSave(.newBlank) else { return }
-        let document = blankLinedDocument()
+    private func makeBlank(style: BlankPaperStyle, orientation: PageOrientation) async {
+        guard await requireSave(.newBlank(style, orientation)) else { return }
+        let document = blankDocument(style: style, orientation: orientation)
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
@@ -759,6 +783,66 @@ final class AppModel {
     }
 
     @MainActor
+    private func importPhotoData(_ items: [Data], names: [String?], title: String) async {
+        guard await requireSave(.newPhotos) else { return }
+        let initial = items.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(items.count)…"
+        let token = beginOpening(initial)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(LocalLayout.newNotebookId())-\(title).pdf")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            do {
+                let pdfBytes = try PhotosPdfBuilder.makePDF(imageData: items) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = count == 1 ? "Preparing your photo…" : "Preparing photo \(index) of \(count)…"
+                    }
+                }
+                try pdfBytes.write(to: temp, options: .atomic)
+                let opened = try LocalStore.createFromPDF(source: temp, displayName: "\(title).pdf", title: title) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = "Preparing page \(index) of \(count)…"
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    let session = DocumentSession(
+                        notebookId: opened.id,
+                        document: opened.document,
+                        history: History(),
+                        title: title,
+                        saved: true
+                    )
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
+                    }
+                }
+            } catch PhotosPdfError.unreadableImage(let index) {
+                let rawName = names.indices.contains(index) ? names[index]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                let message = (rawName?.isEmpty == false)
+                    ? "Could not read “\(rawName!)”. Choose a photo saved as JPEG or PNG."
+                    : "Could not make a notebook from those photos."
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.alertKind = .message
+                    self.alertTitle = "Couldn’t create notebook"
+                    self.alertMessage = message
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.alertKind = .message
+                    self.alertTitle = "Couldn’t create notebook"
+                    self.alertMessage = "Could not make a notebook from those photos."
+                }
+            }
+        }
+    }
+
+    @MainActor
     private func importPDF(
         _ url: URL,
         displayName: String,
@@ -899,7 +983,7 @@ final class AppModel {
         pendingLeave = retry
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "Could not save the file."
+        let detail = session?.lastError ?? "Could not save this notebook."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
@@ -1068,7 +1152,7 @@ final class AppModel {
     private func topController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         guard var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
-        while let presented = controller.presentedViewController {
+        while let presented = controller.presentedViewController, !presented.isBeingDismissed {
             controller = presented
         }
         return controller

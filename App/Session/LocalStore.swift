@@ -175,6 +175,7 @@ enum LocalStore {
         source: URL,
         displayName: String,
         pdfHash: String? = nil,
+        title explicitTitle: String? = nil,
         onPage: ((Int, Int) -> Void)? = nil
     ) throws -> OpenedPDF {
         let id = LocalLayout.newNotebookId()
@@ -188,7 +189,7 @@ enum LocalStore {
             let xml = document.saver.xml(document)
             let data = try encodeXopp(xml)
             let now = LocalLayout.timestamp()
-            let title = titleFromFilename(displayName)
+            let title = explicitTitle ?? titleFromFilename(displayName)
             let meta = LocalNotebookMeta(
                 id: id,
                 title: title,

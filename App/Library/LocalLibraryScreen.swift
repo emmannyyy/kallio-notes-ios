@@ -22,20 +22,17 @@ struct LocalLibraryScreen: View {
             Text("Notebooks")
                 .font(.largeTitle.bold())
             HStack(spacing: 12) {
-                Button("New blank") { model.newBlank() }
+                Button("Blank notebook") { model.newBlank() }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("new-blank")
-                Button("New from PDF") { model.newFromPDF() }
+                Button("Notebook from a PDF") { model.newFromPDF() }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("new-from-pdf")
-                Button("Import") { model.importFile() }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("import-xopp")
             }
             HStack(spacing: 12) {
-                Button("Open a file") { model.importFile() }
+                Button("Open a PDF") { model.newFromPDF() }
                     .buttonStyle(.bordered)
-                    .accessibilityIdentifier("open-a-file")
+                    .accessibilityIdentifier("open-a-pdf")
                 if cloud?.showSignIn == true {
                     Button("Sign in with Google") { cloud?.onSignIn() }
                         .buttonStyle(.borderedProminent)
@@ -80,7 +77,7 @@ struct LocalLibraryScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("notebook-\(notebook.id)")
                         .contextMenu {
-                            Button("Share file") { model.shareStored(notebook.id) }
+                            Button("Share notebook") { model.shareStored(notebook.id) }
                             Button("Delete", role: .destructive) { model.deleteNotebook(notebook.id) }
                         }
                     }

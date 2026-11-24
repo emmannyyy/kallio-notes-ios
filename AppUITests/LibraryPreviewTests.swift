@@ -9,7 +9,7 @@ final class LibraryPreviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["Open Physics"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Open Kinematics worksheet"].exists)
 
-        app.buttons["New"].tap()
+        app.buttons["new-notebook"].tap()
         let newFolder = app.buttons["New folder"]
         XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
         newFolder.tap()
@@ -83,7 +83,7 @@ final class LibraryPreviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 15))
         app.buttons["debug-draw"].tap()
         app.buttons["back-to-library"].tap()
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         let updated = app.descendants(matching: .any)["cover-\(PreviewIds.kinematics)"]
         XCTAssertTrue(updated.waitForExistence(timeout: 10))
         let saved = app.descendants(matching: .any)["cloud-status"]
@@ -138,7 +138,7 @@ final class LibraryPreviewTests: XCTestCase {
         app.launchArguments = args
         app.launch()
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         if grid, app.buttons["Grid view"].waitForExistence(timeout: 2) {
             app.buttons["Grid view"].tap()
         }

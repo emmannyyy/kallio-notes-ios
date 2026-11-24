@@ -14,11 +14,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     let counters = PerfCounters()
     let debug = DebugBridge()
     let wetView = WetInkView()
+    let laserView = LaserOverlayView()
     let toolbar = EditorToolbar()
     let showToolbarButton = UIButton(type: .system)
     let strokeGesture = StrokeGestureRecognizer()
     var pipeline: InkInputPipeline!
     var coordinator: CommitCoordinator!
+    var laserController: LaserController!
     var penDown = false
     var fingerDraws = false
     var publishHashes = false
@@ -159,6 +161,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         scrollView.frame = view.bounds
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
+        view.insertSubview(laserView, aboveSubview: wetView)
         if session != nil, let handle = AppModel.shared.takePDF() {
             rasterizer.pdfDocument = handle
         } else if let url = Self.launchedPdfURL {
@@ -174,6 +177,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 self.dropHeldInk()
             }
             self.selection?.viewportChanged()
+            self.laserController?.viewportChanged()
             self.sync(event)
         }
 
@@ -219,6 +223,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let previousOffset = scrollView.contentOffset
         scrollView.frame = view.bounds
         wetView.frame = scrollView.frame
+        laserView.frame = scrollView.frame
         if penDown, previousBounds.size != scrollView.bounds.size {
             // Rotation or a split-view resize: the anchor's canvas size is stale. Cancelling
             // the recognizer delivers touchesCancelled.
@@ -910,6 +915,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "generation": document.generation,
             "savedGeneration": session?.savedGeneration ?? -1,
             "notebookId": session?.notebookId ?? "",
+            "notebookTitle": session?.title ?? "",
             "replayDone": replayDone,
             "rasterIdle": rasterizer.isIdle,
             "pinchTrackerApplies": scrollView.pinchTrackerApplies,
@@ -971,7 +977,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "inkBits": inkProbeBits(),
             "scriptZoom": scriptZoom,
             "layerPage": layerPanel.isHidden ? -1 : layerPanel.pageIndex + 1,
+            "laserActive": laserController?.isActive ?? false,
+            "laserAnimating": laserController?.isAnimating ?? false,
+            "laserTrails": laserController?.trailCount ?? 0,
+            "laserPoints": laserController?.totalPoints ?? 0,
+            "laserFrames": laserController?.framesPainted ?? 0,
+            "laserLastFadeMs": laserController?.lastFadeMs ?? -1,
         ]
+        if document.pages.count <= 5 && elementCount() < 100 {
+            payload["documentXMLHash"] = PixelHash.hex(document.saver.xml(document))
+        }
         if let replayError {
             payload["replayError"] = replayError
         }
@@ -1163,6 +1178,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         AppModel.shared.onAttachDroppedPdf = nil
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        laserController?.clear()
+    }
+
     private func style(_ button: UIButton, title: String, identifier: String, action: Selector) {
         button.setTitle(title, for: .normal)
         button.accessibilityIdentifier = identifier
@@ -1276,6 +1296,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         tilesStale = false
         wetView.clearHeld()
         pipeline?.cancel()
+        laserController?.clear()
         ClipboardService.shared.clear()
         selection?.clear()
         session?.missingPdf = missing

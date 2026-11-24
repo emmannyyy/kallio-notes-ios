@@ -11,6 +11,8 @@ struct LibraryScreen: View {
     @State private var cloud = CloudSession.shared
     @State private var sidebarOpen = false
     @State private var showImportXournal = false
+    @State private var showPhotosSheet = false
+    @State private var showBlankSheet = false
     @State private var newFolder = false
     @State private var folderName = ""
     @State private var moving: [String] = []
@@ -61,6 +63,21 @@ struct LibraryScreen: View {
                         }
                     )
                 }
+                if showPhotosSheet {
+                    FromPhotosSheet(
+                        onChoosePhotos: {
+                            showPhotosSheet = false
+                            model.newFromPhotos()
+                        },
+                        onScanCamera: {
+                            showPhotosSheet = false
+                            model.newFromCameraScan()
+                        },
+                        onCancel: {
+                            showPhotosSheet = false
+                        }
+                    )
+                }
             }
         }
         .onAppear {
@@ -70,6 +87,15 @@ struct LibraryScreen: View {
         .onChange(of: model.libraryEpoch) { _, _ in store.reload() }
         .onReceive(NotificationCenter.default.publisher(for: .xournalCoverUpdated)) { _ in
             coverRefresh += 1
+        }
+        .sheet(isPresented: $showBlankSheet) {
+            BlankNotebookSheet(
+                onCreate: { style, orientation in
+                    showBlankSheet = false
+                    model.newBlank(style: style, orientation: orientation)
+                },
+                onCancel: { showBlankSheet = false }
+            )
         }
         .sheet(isPresented: $newFolder) {
             newFolderSheet
@@ -122,22 +148,24 @@ struct LibraryScreen: View {
 
     private var createRow: some View {
         HStack(spacing: 12) {
-            Button("New blank") { model.newBlank() }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("new-blank")
-            Button("New from PDF") { model.newFromPDF() }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("new-from-pdf")
-            Button("Import") { model.importFile() }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("import-xopp")
-            Menu("New") {
+            Menu {
+                Button("Notebook from a PDF") { model.newFromPDF() }
+                    .accessibilityIdentifier("new-from-pdf")
+                Button("Blank notebook") { showBlankSheet = true }
+                    .accessibilityIdentifier("new-blank")
+                Button("Notebook from photos") { showPhotosSheet = true }
+                    .accessibilityIdentifier("new-from-photos")
+                Divider()
                 Button("New folder") {
                     folderName = ""
                     newFolder = true
                 }
+                .accessibilityIdentifier("new-folder")
+            } label: {
+                Label("New", systemImage: "plus")
             }
-            .accessibilityIdentifier("new-menu")
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("new-notebook")
             Menu {
                 Button("Import from Xournal++") {
                     showImportXournal = true

@@ -34,7 +34,7 @@ One milestone per session. Update this file at the end of each milestone: what l
 | M6a Speed and memory | done | Release perf: 5,000-stroke tile 0.104 ms, formula+photo tile 2.546 ms (2 decodes), 300-page parse 0.001 s, eraser miss reads 0 points, 100-page save rewrites 1 page. `scripts/test.sh`: 391 tests, 0 failures. App build succeeded. `PerfUITests` not run (disk 2 GB). |
 | M6b Look and small touches | done | App icon from the web mark, launch screen `#1f2430`, Settings, and a one-time gesture sheet. Empty library copy matches the web. `scripts/test.sh`: 385 tests, 0 failures. App build succeeded. `ChromeTests` not run: `/System/Volumes/Data` had 2 GB free. |
 | M6c Release prep | done | Signing team comes from gitignored `Config/Signing.local.xcconfig` (team `VCHP3V7CQM`). Privacy manifest, photo usage strings, export compliance off, version 0.1.0 (1). `https://xournal.studyszn.com/?notebook=<id>` opens the notebook. `scripts/test.sh`: 385 tests, 0 failures. Simulator build succeeded. Archive did not sign: Apple PLA agreement, then no provisioning profile for `com.studyszn.xournal`. Not uploaded. |
-| M7 Optional extras | not started | Only if asked. |
+| M7 Optional extras | in progress | Laser pointer (#5): `scripts/test.sh` 402 tests, 0 failures (+11 `LaserTests`). `LaserUITests` and toolbar layout checks passed on iPad Pro 11-inch (M5). |
 
 ## M4 review — canvas, gestures, layers
 
@@ -719,6 +719,34 @@ The XCUITests listed as "not run" above, on iPad Pro 11-inch (M5), one class per
 Simulator note: launching the runner a second time on a re-booted simulator failed with `SBMainWorkspace … Busy ("Application failed preflight checks")`. Uninstalling `com.studyszn.xournal.uitests.xctrunner` and `com.studyszn.xournal` before each run (boot, `bootstatus`, uninstall, shutdown, then `scripts/uitest.sh`) cleared it every time.
 
 `testLibraryScreenshots` rewrites `docs/screenshots/library-ios-*.png` on every run. Those re-captures were not committed.
+
+## Laser pointer (#5, 24 Nov 2026)
+
+Parity with `xournal-web` (`src/ink/laser.ts`, Round 10) and `xournal-android` (PR #11).
+
+- `Laser` / `LaserTrail` in `Packages/XoppKit/Sources/XoppCore/Ink/Laser.swift`: pure Swift fade/prune model (1.5 s linear fade from each trail's own pen-up, overlapping trails on independent clocks, web colours `#ff2b2b` core 3.5 pt over `rgba(255, 60, 60, 0.35)` glow 9 pt, non-finite point guard).
+- `LaserOverlayView` + `LaserController`: viewport-sized sibling above `WetInkView` outside all tiles; maps page points live from `scrollView.zoomScale`, `contentOffset`, and `pageView.frame` so trails follow pan and zoom while keeping constant screen widths; `CADisplayLink` runs only while a trail is visible and stops on the final clear frame.
+- Input routes through `StrokeGestureRecognizer` (`inkAccepts`, palm rejection, Finger draws rule, Pencil double-tap unchanged) and never touches `InkInputPipeline`, `CommitCoordinator`, undo, dirty state, autosave, or `.xopp`.
+- Toolbar: `More tools` (`more-tools`) popover with `Laser pointer` (`tool-laser`, exact web SVG icon path); the More button shows the laser icon when active; hardware keyboard shortcut `L`; colour/size options hidden and ignored while active.
+- `scripts/test.sh`: 402 tests, 0 failures (11 new `LaserTests` ported from web + Android). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `LaserUITests` (1/1 — Finger draws off ignored, visible red trail on screen, gone after ~1.5 s, `CADisplayLink` stops, undo/dirty/generation/saved XML/tiles/wet ink unchanged) and `ToolbarTests` (`testPortraitControlsDoNotOverlap` incl. `more-tools`, `testSwitchingToolsDoesNotMoveThePage`, 2/2) passed.
+
+## Notebooks, not file types — entry point, blank paper picker, clean wording (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web` #1, #2, and #4 (wording synced with `docs/NOTEBOOK_FLOWS.md` on `xournal-web` `feat/notebook-entry`).
+
+- Library **New** menu (`new-notebook`): `Notebook from a PDF`, `Blank notebook`, `New folder` (no `.xopp` or `Import` wording). Moved `Import from Xournal++` under a separate **More** menu (`library-more`). Landing button changed from `Open a file` to `Open a PDF`.
+- `BlankNotebookSheet` + `blankDocument(style:orientation:)` in `XoppCore`: Plain, Lined, Grid (`graph`), Dotted (`dotted`) A4 pages in Portrait or Landscape with real `PageRenderer` previews, persisted in UserDefaults key `xournal-new-paper` as `style:orientation` (same as web). `blankLinedDocument()` stays byte-identical.
+- Everyday wording cleanup: `titleFromFilename` strips `.pdf` (`Worksheet 3.pdf` → `Worksheet 3`), removed "Background PDF" and "annotate files" wording.
+- `scripts/test.sh`: 394 tests, 0 failures (+3 `CreateDocumentTests`, updated `SyncTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `NewNotebookTests` 2/2, `SmokeTests` 1/1, `AccessGateTests` 2/2, `LibraryTests` 7/7 passed.
+
+## New notebook from photos or a scan (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web#3`.
+
+- `PhotosPdfBuilder` in `XoppRender/Pdf/PhotosPdfBuilder.swift`: turns one or more photos or camera scans into a multi-page PDF sized to fit A4 while keeping each image's aspect ratio (portrait or landscape), applying EXIF orientation, downscaling long sides to 2400 px, and embedding JPEG bytes so files stay small.
+- `PhotoNotebookController` & `FromPhotosSheet` in `App/Library/PhotoImportController.swift`: `PHPickerViewController` with ordered multi-selection (`selection = .ordered`, `selectionLimit = 0`) and VisionKit `VNDocumentCameraViewController` for camera document scans. Added `NSCameraUsageDescription` to `project.yml`.
+- Library **New** menu gains `From photos`; builds the PDF off the main thread and opens a standard `.xopp` + `background.pdf` notebook via `LocalStore.createFromPDF`.
+- `scripts/test.sh`: 395 tests, 0 failures (+4 `PhotosPdfBuilderTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `FromPhotosTests` 1/1 passed (3 fixture images → 3-page notebook, draw on page 2, save, reload, export PDF share sheet).
 
 ## Import from Xournal++, Missing PDF dialog, and Same-PDF detection (Part of #1, 24 Nov 2026)
 
