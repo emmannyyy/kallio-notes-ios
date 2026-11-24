@@ -258,11 +258,16 @@ final class LibraryStore {
         let cloud = Self.cloudDirectory()
         let xoppPath = note.xoppPath
         let pdfPath = note.pdfPath
-        directory.writer.async {
-            let localMeta = try? directory.readMeta(id: id)
-            let localXopp = try? directory.readDocument(id: id)
-            let localPdfURL = directory.fileURL(id: id, name: LocalNotebookName.background)
-            let localPdf = localPdfURL.flatMap { try? Data(contentsOf: $0) }
+        // Cloud downloads must not hold the shared local-save queue; read local files on it, download elsewhere.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (localMeta, localXopp, localPdf) = directory.writer.sync { () -> (LocalNotebookMeta?, Data?, Data?) in
+                let localPdfURL = directory.fileURL(id: id, name: LocalNotebookName.background)
+                return (
+                    try? directory.readMeta(id: id),
+                    try? directory.readDocument(id: id),
+                    localPdfURL.flatMap { try? Data(contentsOf: $0) }
+                )
+            }
 
             var xoppBytes: Data?
             var pdfBytes: Data?

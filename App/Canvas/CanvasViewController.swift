@@ -1657,7 +1657,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                         ShareController.present(urls: [fileURL], from: self, source: anchor, folder: folder)
                     }
                     if self.debug.uiTest, let session = self.session {
-                        session.verifyRoundTrip { _ in present() }
+                        // Export packs the live model; save first so the disk round-trip check is not stale.
+                        Task { @MainActor in
+                            _ = await session.saveAndWait()
+                            session.verifyRoundTrip { _ in present() }
+                        }
                     } else {
                         present()
                     }
