@@ -23,7 +23,7 @@ final class AppModel {
 
     private enum PendingLeave {
         case close
-        case newBlank
+        case newBlank(BlankPaperStyle, PageOrientation)
         case newPDF
         case importFile
         case open(String)
@@ -143,9 +143,9 @@ final class AppModel {
         return banner
     }
 
-    func newBlank() {
+    func newBlank(style: BlankPaperStyle = .lined, orientation: PageOrientation = .portrait) {
         Task { @MainActor in
-            await self.makeBlank()
+            await self.makeBlank(style: style, orientation: orientation)
         }
     }
 
@@ -204,8 +204,8 @@ final class AppModel {
             switch retry {
             case .close:
                 await self.leaveEditor()
-            case .newBlank:
-                await self.makeBlank()
+            case .newBlank(let style, let orientation):
+                await self.makeBlank(style: style, orientation: orientation)
             case .newPDF:
                 self.newFromPDF()
             case .importFile:
@@ -224,7 +224,7 @@ final class AppModel {
         pendingLeave = nil
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "Could not save the file."
+        let detail = session?.lastError ?? "Could not save this notebook."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
@@ -352,9 +352,9 @@ final class AppModel {
     }
 
     @MainActor
-    private func makeBlank() async {
-        guard await requireSave(.newBlank) else { return }
-        let document = blankLinedDocument()
+    private func makeBlank(style: BlankPaperStyle, orientation: PageOrientation) async {
+        guard await requireSave(.newBlank(style, orientation)) else { return }
+        let document = blankDocument(style: style, orientation: orientation)
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
@@ -727,7 +727,7 @@ final class AppModel {
         pendingLeave = retry
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "Could not save the file."
+        let detail = session?.lastError ?? "Could not save this notebook."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 

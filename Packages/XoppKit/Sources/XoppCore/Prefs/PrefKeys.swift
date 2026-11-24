@@ -13,4 +13,6 @@ public enum PrefKeys {
     public static let eraserMode = "xournal-eraser-mode"
     /// `"0"` turns scribble-to-erase off. Missing means on.
     public static let squiggle = "xournal-squiggle"
+    /// Last paper style and orientation chosen in the paper picker (`style:orientation`, e.g. `graph:landscape`).
+    public static let newPaper = "xournal-new-paper"
 }

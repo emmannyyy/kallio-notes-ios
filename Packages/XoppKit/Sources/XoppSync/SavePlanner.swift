@@ -2,9 +2,12 @@ import Foundation
 
 public func titleFromFilename(_ filename: String) -> String {
     var trimmed = filename.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.lowercased().hasSuffix(".xopp") {
+    let lower = trimmed.lowercased()
+    if lower.hasSuffix(".xopp") {
         trimmed = String(trimmed.dropLast(5))
-    } else if trimmed.lowercased().hasSuffix(".xoj") {
+    } else if lower.hasSuffix(".xoj") {
+        trimmed = String(trimmed.dropLast(4))
+    } else if lower.hasSuffix(".pdf") {
         trimmed = String(trimmed.dropLast(4))
     }
     let name = trimmed.trimmingCharacters(in: .whitespacesAndNewlines)

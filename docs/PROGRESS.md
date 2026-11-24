@@ -729,3 +729,12 @@ Parity with `xournal-web` (`src/ink/laser.ts`, Round 10) and `xournal-android` (
 - Input routes through `StrokeGestureRecognizer` (`inkAccepts`, palm rejection, Finger draws rule, Pencil double-tap unchanged) and never touches `InkInputPipeline`, `CommitCoordinator`, undo, dirty state, autosave, or `.xopp`.
 - Toolbar: `More tools` (`more-tools`) popover with `Laser pointer` (`tool-laser`, exact web SVG icon path); the More button shows the laser icon when active; hardware keyboard shortcut `L`; colour/size options hidden and ignored while active.
 - `scripts/test.sh`: 402 tests, 0 failures (11 new `LaserTests` ported from web + Android). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `LaserUITests` (1/1 — Finger draws off ignored, visible red trail on screen, gone after ~1.5 s, `CADisplayLink` stops, undo/dirty/generation/saved XML/tiles/wet ink unchanged) and `ToolbarTests` (`testPortraitControlsDoNotOverlap` incl. `more-tools`, `testSwitchingToolsDoesNotMoveThePage`, 2/2) passed.
+
+## Notebooks, not file types — entry point, blank paper picker, clean wording (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web` #1, #2, and #4 (wording synced with `docs/NOTEBOOK_FLOWS.md` on `xournal-web` `feat/notebook-entry`).
+
+- Library **New** menu (`new-notebook`): `Notebook from a PDF`, `Blank notebook`, `New folder` (no `.xopp` or `Import` wording). Moved `Import from Xournal++` under a separate **More** menu (`library-more`). Landing button changed from `Open a file` to `Open a PDF`.
+- `BlankNotebookSheet` + `blankDocument(style:orientation:)` in `XoppCore`: Plain, Lined, Grid (`graph`), Dotted (`dotted`) A4 pages in Portrait or Landscape with real `PageRenderer` previews, persisted in UserDefaults key `xournal-new-paper` as `style:orientation` (same as web). `blankLinedDocument()` stays byte-identical.
+- Everyday wording cleanup: `titleFromFilename` strips `.pdf` (`Worksheet 3.pdf` → `Worksheet 3`), removed "Background PDF" and "annotate files" wording.
+- `scripts/test.sh`: 394 tests, 0 failures (+3 `CreateDocumentTests`, updated `SyncTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `NewNotebookTests` 2/2, `SmokeTests` 1/1, `AccessGateTests` 2/2, `LibraryTests` 7/7 passed.

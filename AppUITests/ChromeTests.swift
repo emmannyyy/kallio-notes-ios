@@ -35,13 +35,13 @@ final class ChromeTests: XCTestCase {
         first.launch()
         XCTAssertTrue(first.navigationBars["Gesture tips"].waitForExistence(timeout: 20))
         first.buttons["gesture-tips-dismiss"].tap()
-        XCTAssertTrue(first.buttons["new-blank"].waitForExistence(timeout: 10))
+        XCTAssertTrue(first.buttons["new-notebook"].waitForExistence(timeout: 10))
         first.terminate()
 
         let second = XCUIApplication()
         second.launchArguments = base + ["-xwShowTips", "1"]
         second.launch()
-        XCTAssertTrue(second.buttons["new-blank"].waitForExistence(timeout: 20))
+        XCTAssertTrue(second.buttons["new-notebook"].waitForExistence(timeout: 20))
         XCTAssertFalse(second.navigationBars["Gesture tips"].exists)
         XCTAssertEqual(second.staticTexts["library-empty"].label, "Nothing here yet.")
         second.buttons["open-settings"].tap()
