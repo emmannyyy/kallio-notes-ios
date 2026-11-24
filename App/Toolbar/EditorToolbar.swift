@@ -336,6 +336,7 @@ final class EditorToolbar: UIView {
         if !sharePopover.isHidden {
             let local = sharePopover.convert(point, from: self)
             if let hit = sharePopover.hitTest(local, with: event) { return hit }
+        }
         if !morePopover.isHidden {
             let local = morePopover.convert(point, from: self)
             if let hit = morePopover.hitTest(local, with: event) { return hit }
@@ -568,6 +569,7 @@ final class EditorToolbar: UIView {
     @objc private func documentsTapped() {
         closeShareMenu()
         onLibrary?()
+    }
     @objc private func moreTapped() {
         let opening = morePopover.isHidden
         if opening {
