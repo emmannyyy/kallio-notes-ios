@@ -1183,6 +1183,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func updateMissingBanner() {
+        if pendingWrongPages {
+            // The page-count dialog is showing; keep it up whatever banner is set.
+            missingLabel.isHidden = true
+            pickPdfButton.isHidden = true
+            dismissMissingButton.isHidden = true
+            return
+        }
         if let bannerText {
             missingOverlay.hide()
             missingLabel.text = bannerText
@@ -1193,12 +1200,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         guard let missingPdfName else {
             missingOverlay.hide()
-            missingLabel.isHidden = true
-            pickPdfButton.isHidden = true
-            dismissMissingButton.isHidden = true
-            return
-        }
-        if pendingWrongPages {
             missingLabel.isHidden = true
             pickPdfButton.isHidden = true
             dismissMissingButton.isHidden = true
@@ -1246,8 +1247,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func useMismatchedPdfAnyway() {
-        guard let id = session?.notebookId else { return }
+        guard let id = session?.notebookId, pendingWrongPages else { return }
         pendingWrongPages = false
+        missingOverlay.hide()
         showOpening("Opening the PDF…")
         commitStagedPdfAndAttach(id: id)
     }
