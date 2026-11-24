@@ -396,20 +396,50 @@ final class AppModel {
 
     func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
         if pendingSamePdf != nil { return false }
-        var accepted = false
+        var tasks: [(index: Int, provider: NSItemProvider, type: String?)] = []
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                accepted = true
-                loadDroppedFileURL(provider)
+                tasks.append((tasks.count, provider, nil))
             } else if provider.hasItemConformingToTypeIdentifier("com.studyszn.xopp") {
-                accepted = true
-                loadDroppedRepresentation(provider, type: "com.studyszn.xopp")
+                tasks.append((tasks.count, provider, "com.studyszn.xopp"))
             } else if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
-                accepted = true
-                loadDroppedRepresentation(provider, type: UTType.pdf.identifier)
+                tasks.append((tasks.count, provider, UTType.pdf.identifier))
             }
         }
-        return accepted
+        guard !tasks.isEmpty else { return false }
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var collected = Array<URL?>(repeating: nil, count: tasks.count)
+
+        for task in tasks {
+            group.enter()
+            let finish: (URL?) -> Void = { url in
+                lock.lock()
+                collected[task.index] = url
+                lock.unlock()
+                group.leave()
+            }
+            if let type = task.type {
+                loadDroppedRepresentation(task.provider, type: type, completion: finish)
+            } else {
+                loadDroppedFileURL(task.provider, completion: finish)
+            }
+        }
+
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            let urls = collected.compactMap { $0 }
+            guard !urls.isEmpty else { return }
+            if urls.count == 1 {
+                self.importExternal(urls[0])
+            } else {
+                Task { @MainActor in
+                    await self.importXournalFiles(urls)
+                }
+            }
+        }
+        return true
     }
 
     @MainActor
@@ -909,7 +939,23 @@ final class AppModel {
         return "Could not open that file."
     }
 
-    private func loadDroppedFileURL(_ provider: NSItemProvider) {
+    private func copyDropPreservingFilename(from sourceURL: URL) -> URL? {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Drop-\(LocalLayout.newNotebookId())", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let dest = dir.appendingPathComponent(sourceURL.lastPathComponent)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: dest)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+
+    private func loadDroppedFileURL(_ provider: NSItemProvider, completion: @escaping (URL?) -> Void) {
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
             let url: URL?
             if let item = item as? URL {
@@ -919,48 +965,35 @@ final class AppModel {
             } else {
                 url = nil
             }
-            guard let url else { return }
+            guard let self, let url else {
+                completion(nil)
+                return
+            }
             let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+            }
             let coordinator = NSFileCoordinator()
             var coordinationError: NSError?
+            var copied: URL?
             coordinator.coordinate(readingItemAt: url, options: [.withoutChanges], error: &coordinationError) { readURL in
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(LocalLayout.newNotebookId() + "-" + readURL.lastPathComponent)
-                do {
-                    if FileManager.default.fileExists(atPath: dest.path) {
-                        try FileManager.default.removeItem(at: dest)
-                    }
-                    try FileManager.default.copyItem(at: readURL, to: dest)
-                    DispatchQueue.main.async {
-                        if scoped { url.stopAccessingSecurityScopedResource() }
-                        self?.importExternal(dest)
-                    }
-                } catch {
-                    if scoped { url.stopAccessingSecurityScopedResource() }
-                }
+                copied = self.copyDropPreservingFilename(from: readURL)
             }
-            if coordinationError != nil, scoped {
-                url.stopAccessingSecurityScopedResource()
-            }
+            completion(copied)
         }
     }
 
-    private func loadDroppedRepresentation(_ provider: NSItemProvider, type: String) {
+    private func loadDroppedRepresentation(
+        _ provider: NSItemProvider,
+        type: String,
+        completion: @escaping (URL?) -> Void
+    ) {
         provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, _ in
-            guard let url else { return }
-            let dest = FileManager.default.temporaryDirectory
-                .appendingPathComponent(LocalLayout.newNotebookId() + "-" + url.lastPathComponent)
-            do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.copyItem(at: url, to: dest)
-            } catch {
+            guard let self, let url else {
+                completion(nil)
                 return
             }
-            DispatchQueue.main.async {
-                self?.importExternal(dest)
-            }
+            completion(self.copyDropPreservingFilename(from: url))
         }
     }
 

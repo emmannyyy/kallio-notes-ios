@@ -35,7 +35,11 @@ struct ImportXournalDialog: View {
             .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
             .shadow(color: .black.opacity(0.22), radius: 24, y: 8)
             .padding(24)
-            .onDrop(of: [.fileURL, .pdf], isTargeted: nil, perform: onDropFiles)
+            .onDrop(
+                of: [.fileURL, .pdf, UTType("com.studyszn.xopp") ?? .data],
+                isTargeted: nil,
+                perform: onDropFiles
+            )
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("import-xopp-dialog")

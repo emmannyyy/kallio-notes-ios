@@ -1248,7 +1248,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func useMismatchedPdfAnyway() {
         guard let id = session?.notebookId else { return }
         pendingWrongPages = false
-        missingOverlay.hide()
         showOpening("Opening the PDF…")
         commitStagedPdfAndAttach(id: id)
     }
@@ -1496,6 +1495,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                 LocalStore.discardStagedPDF(id)
                 DispatchQueue.main.async {
                     self?.hideOpening()
+                    self?.updateMissingBanner()
                     self?.presentPDFError(error)
                 }
             }
