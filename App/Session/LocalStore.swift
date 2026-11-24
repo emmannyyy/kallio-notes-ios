@@ -174,6 +174,7 @@ enum LocalStore {
     static func createFromPDF(
         source: URL,
         displayName: String,
+        pdfHash: String? = nil,
         title explicitTitle: String? = nil,
         onPage: ((Int, Int) -> Void)? = nil
     ) throws -> OpenedPDF {
@@ -181,6 +182,7 @@ enum LocalStore {
         do {
             _ = try stagePDF(source, notebook: id)
             let stored = try commitStagedPDF(id)
+            let hash = pdfHash ?? (try? PdfHash.sha256Hex(url: stored))
             let handle = try PdfDocumentHandle(url: stored, onPage: onPage)
             let sizes = handle.pageSizes.map { (width: $0.width, height: $0.height) }
             let document = documentFromPdf(filename: displayName, pages: sizes)
@@ -195,7 +197,8 @@ enum LocalStore {
                 createdAt: now,
                 updatedAt: now,
                 hasBackground: true,
-                missingPdf: nil
+                missingPdf: nil,
+                pdfHash: hash
             )
             try directory.storeNotebook(meta, xopp: data)
             rememberOpen(id)
@@ -204,6 +207,15 @@ enum LocalStore {
             discardStagedPDF(id)
             removeNotebook(id)
             throw error
+        }
+    }
+
+    static func recordPdfHash(_ hash: String, for notebookId: String) {
+        let dir = directory.pinned()
+        dir.writer.async {
+            guard var meta = try? dir.readMeta(id: notebookId) else { return }
+            meta.pdfHash = hash
+            try? dir.writeMeta(meta)
         }
     }
 

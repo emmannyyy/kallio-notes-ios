@@ -108,13 +108,19 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private let indicator = UILabel()
     private let newPdfButton = UIButton(type: .system)
     private let pickPdfButton = UIButton(type: .system)
+    private let dismissMissingButton = UIButton(type: .system)
     private let exportButton = UIButton(type: .system)
     private let printButton = UIButton(type: .system)
     private let debugDrawButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
     private let missingLabel = UILabel()
+    private let missingOverlay = MissingPdfOverlayView()
     private let openingOverlay = UIView()
     private let openingLabel = UILabel()
+    private var missingBannerDismissed = false
+    private var missingDialogDeferred = false
+    private var missingDialogError: String?
+    private var pendingWrongPages = false
     private var fittedWidth: CGFloat = -1
     private var fittedHeight: CGFloat = -1
     private var fittedScale: CGFloat = 0
@@ -750,8 +756,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         exportButton.frame = CGRect(x: width - 250, y: chromeY, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: chromeY, width: 72, height: 32)
         shareButton.frame = CGRect(x: 12, y: view.bounds.height - bottom - 48, width: 88, height: 32)
-        missingLabel.frame = CGRect(x: 12, y: chromeY + 40, width: width - 160, height: 36)
-        pickPdfButton.frame = CGRect(x: width - 140, y: chromeY + 40, width: 128, height: 32)
+        missingLabel.frame = CGRect(x: 12, y: chromeY + 40, width: max(120, width - 252), height: 36)
+        pickPdfButton.frame = CGRect(x: width - 232, y: chromeY + 40, width: 124, height: 32)
+        dismissMissingButton.frame = CGRect(x: width - 100, y: chromeY + 40, width: 88, height: 32)
+        missingOverlay.frame = view.bounds
         openingOverlay.frame = view.bounds
         openingLabel.frame = CGRect(x: 24, y: view.bounds.midY - 24, width: width - 48, height: 48)
     }
@@ -1011,6 +1019,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private func configureChrome() {
         style(newPdfButton, title: "New from PDF", identifier: "new-from-pdf", action: #selector(newFromPdf))
         style(pickPdfButton, title: "Choose PDF", identifier: "pick-pdf", action: #selector(pickPdf))
+        style(dismissMissingButton, title: "Dismiss", identifier: "dismiss-missing-pdf", action: #selector(dismissMissingBanner))
         style(exportButton, title: "Export PDF", identifier: "export-pdf", action: #selector(exportPDF))
         style(printButton, title: "Print", identifier: "print-pdf", action: #selector(printPDF))
         style(shareButton, title: "Share", identifier: "share-xopp", action: #selector(shareNotebook))
@@ -1022,6 +1031,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         missingLabel.numberOfLines = 2
         missingLabel.isHidden = true
         pickPdfButton.isHidden = true
+        dismissMissingButton.isHidden = true
+        missingOverlay.onChoosePdf = { [weak self] in self?.pickPdf() }
+        missingOverlay.onContinueBlank = { [weak self] in self?.continueOnBlankPages() }
+        missingOverlay.onChooseAnother = { [weak self] in self?.chooseAnotherPdfAfterMismatch() }
+        missingOverlay.onUseAnyway = { [weak self] in self?.useMismatchedPdfAnyway() }
+        missingOverlay.onDropPdf = { [weak self] url in self?.attachPDF(url) }
         openingOverlay.isHidden = true
         openingOverlay.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.92)
         openingOverlay.isUserInteractionEnabled = true
@@ -1038,6 +1053,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(shareButton)
         view.addSubview(missingLabel)
         view.addSubview(pickPdfButton)
+        view.addSubview(dismissMissingButton)
+        view.addSubview(missingOverlay)
         view.addSubview(openingOverlay)
         style(fingerButton, title: "Finger draws", identifier: "finger-draws", action: #selector(toggleFingerDraws))
         style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
@@ -1151,6 +1168,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        AppModel.shared.onAttachDroppedPdf = { [weak self] url in
+            self?.attachPDF(url)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        AppModel.shared.onAttachDroppedPdf = nil
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -1178,24 +1203,85 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func updateMissingBanner() {
+        if pendingWrongPages {
+            // The page-count dialog is showing; keep it up whatever banner is set.
+            missingLabel.isHidden = true
+            pickPdfButton.isHidden = true
+            dismissMissingButton.isHidden = true
+            return
+        }
         if let bannerText {
+            missingOverlay.hide()
             missingLabel.text = bannerText
             missingLabel.isHidden = false
             pickPdfButton.isHidden = false
-        } else if let missingPdfName {
+            dismissMissingButton.isHidden = true
+            return
+        }
+        guard let missingPdfName else {
+            missingOverlay.hide()
+            missingLabel.isHidden = true
+            pickPdfButton.isHidden = true
+            dismissMissingButton.isHidden = true
+            return
+        }
+        if !missingDialogDeferred {
+            missingOverlay.show(.missing(name: missingPdfName, error: missingDialogError))
+            view.bringSubviewToFront(missingOverlay)
+            missingLabel.isHidden = true
+            pickPdfButton.isHidden = true
+            dismissMissingButton.isHidden = true
+        } else if !missingBannerDismissed {
+            missingOverlay.hide()
             missingLabel.text = "\(missingPdfName) is missing, so these pages are blank."
             missingLabel.isHidden = false
             pickPdfButton.isHidden = false
+            dismissMissingButton.isHidden = false
         } else {
+            missingOverlay.hide()
             missingLabel.isHidden = true
             pickPdfButton.isHidden = true
+            dismissMissingButton.isHidden = true
         }
+    }
+
+    private func continueOnBlankPages() {
+        missingDialogDeferred = true
+        missingDialogError = nil
+        pendingWrongPages = false
+        updateMissingBanner()
+    }
+
+    @objc private func dismissMissingBanner() {
+        missingBannerDismissed = true
+        updateMissingBanner()
+    }
+
+    private func chooseAnotherPdfAfterMismatch() {
+        pendingWrongPages = false
+        if let id = session?.notebookId {
+            LocalStore.discardStagedPDF(id)
+        }
+        updateMissingBanner()
+        pickPdf()
+    }
+
+    private func useMismatchedPdfAnyway() {
+        guard let id = session?.notebookId, pendingWrongPages else { return }
+        pendingWrongPages = false
+        missingOverlay.hide()
+        showOpening("Opening the PDF…")
+        commitStagedPdfAndAttach(id: id)
     }
 
     private func install(_ document: XoppDocument, pdf: PdfDocumentHandle?, missing: String?, banner: String? = nil) {
         self.document = document
         missingPdfName = missing
         bannerText = banner
+        missingBannerDismissed = false
+        missingDialogDeferred = false
+        missingDialogError = nil
+        pendingWrongPages = false
         rasterizer.pdfDocument = pdf
         rasterizer.images.removeAll()
         rasterizer.assets = PdfAssetBag()
@@ -1272,6 +1358,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func pickPdf() {
+        missingDialogError = nil
         if debug.uiTest, let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
             attachPDF(url)
             return
@@ -1354,22 +1441,51 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             hideOpening()
             return
         }
-        let needed = pdfPagesNeeded(document)
+        let expected = PdfLookup.expectedPdfPageCount(document)
+        let chosenName = url.lastPathComponent
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let staged = try LocalStore.stagePDF(url, notebook: id)
-                if needed > staged.pageCount {
-                    LocalStore.discardStagedPDF(id)
-                    let message = "That PDF has \(staged.pageCount) pages, this notebook needs \(needed)."
+                LocalStore.deleteImportedCopy(url)
+                if expected > 0 && staged.pageCount != expected {
                     DispatchQueue.main.async {
                         guard let self else { return }
                         self.hideOpening()
-                        self.bannerText = message
+                        self.pendingWrongPages = true
+                        self.missingDialogError = nil
+                        self.missingOverlay.show(.wrongPages(expected: expected, actual: staged.pageCount))
+                        self.view.bringSubviewToFront(self.missingOverlay)
                         self.updateMissingBanner()
                     }
                     return
                 }
+                self?.commitStagedPdfAndAttach(id: id)
+            } catch {
+                LocalStore.discardStagedPDF(id)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.hideOpening()
+                    if let name = self.missingPdfName {
+                        self.missingDialogDeferred = false
+                        self.pendingWrongPages = false
+                        self.missingDialogError = "Could not open “\(chosenName)”. Choose another PDF."
+                        self.missingOverlay.show(.missing(name: name, error: self.missingDialogError))
+                        self.view.bringSubviewToFront(self.missingOverlay)
+                    } else {
+                        self.presentPDFError(error)
+                    }
+                }
+            }
+        }
+    }
+
+    private func commitStagedPdfAndAttach(id: String) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
                 let stored = try LocalStore.commitStagedPDF(id)
+                if let hash = try? PdfHash.sha256Hex(url: stored) {
+                    LocalStore.recordPdfHash(hash, for: id)
+                }
                 let handle = try PdfDocumentHandle(url: stored) { index, count in
                     DispatchQueue.main.async { [weak self] in
                         self?.showOpening("Preparing page \(index) of \(count)…")
@@ -1380,6 +1496,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                     self.rasterizer.pdfDocument = handle
                     self.missingPdfName = nil
                     self.bannerText = nil
+                    self.missingDialogError = nil
+                    self.pendingWrongPages = false
+                    self.missingDialogDeferred = false
+                    self.missingBannerDismissed = false
                     self.session?.missingPdf = nil
                     self.session?.refreshListing()
                     self.rasterizer.backdrops.removeAll()
@@ -1392,25 +1512,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                     self.updateMissingBanner()
                     self.hideOpening()
                     self.sync(.settled)
+                    self.publishDebug()
                 }
             } catch {
                 LocalStore.discardStagedPDF(id)
                 DispatchQueue.main.async {
                     self?.hideOpening()
+                    self?.updateMissingBanner()
                     self?.presentPDFError(error)
                 }
             }
         }
-    }
-
-    private func pdfPagesNeeded(_ document: XoppDocument) -> Int {
-        var needed = 0
-        for page in document.pages {
-            if case .pdf(let index, _, _) = page.background {
-                needed = max(needed, index + 1)
-            }
-        }
-        return needed
     }
 
     private func presentPDFError(_ error: Error) {

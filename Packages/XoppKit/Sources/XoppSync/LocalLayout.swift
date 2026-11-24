@@ -192,6 +192,8 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
     public var coverUpdatedAt: String?
     /// Object path of the background PDF already stored in the cloud. Nil until that upload lands.
     public var cloudPdfPath: String?
+    /// SHA-256 hex digest of the background PDF bytes, used to detect re-opening the same PDF.
+    public var pdfHash: String?
 
     public init(
         id: String,
@@ -212,7 +214,8 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         lastOpenedAt: String? = nil,
         byteSize: Int? = nil,
         coverUpdatedAt: String? = nil,
-        cloudPdfPath: String? = nil
+        cloudPdfPath: String? = nil,
+        pdfHash: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -233,11 +236,12 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         self.byteSize = byteSize
         self.coverUpdatedAt = coverUpdatedAt
         self.cloudPdfPath = cloudPdfPath
+        self.pdfHash = pdfHash
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, pageCount, createdAt, updatedAt, hasBackground, missingPdf
-        case owner, cloudId, baseVersion, unsent, folderId, starred, trashedAt, lastOpenedAt, byteSize, coverUpdatedAt, cloudPdfPath
+        case owner, cloudId, baseVersion, unsent, folderId, starred, trashedAt, lastOpenedAt, byteSize, coverUpdatedAt, cloudPdfPath, pdfHash
     }
 
     /// Everything after `id` is optional, so a later field never makes an older library disappear.
@@ -262,6 +266,7 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         byteSize = try container.decodeIfPresent(Int.self, forKey: .byteSize)
         coverUpdatedAt = try container.decodeIfPresent(String.self, forKey: .coverUpdatedAt)
         cloudPdfPath = try container.decodeIfPresent(String.self, forKey: .cloudPdfPath)
+        pdfHash = try container.decodeIfPresent(String.self, forKey: .pdfHash)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -285,6 +290,7 @@ public struct LocalNotebookMeta: Codable, Equatable, Sendable, Identifiable {
         try container.encodeIfPresent(byteSize, forKey: .byteSize)
         try container.encodeIfPresent(coverUpdatedAt, forKey: .coverUpdatedAt)
         try container.encodeIfPresent(cloudPdfPath, forKey: .cloudPdfPath)
+        try container.encodeIfPresent(pdfHash, forKey: .pdfHash)
     }
 }
 

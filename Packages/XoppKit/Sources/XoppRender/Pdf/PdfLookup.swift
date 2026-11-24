@@ -107,4 +107,87 @@ public enum PdfLookup {
         }
         return nil
     }
+
+    /// Highest 1-based PDF page number referenced by any PDF background page in `document`.
+    public static func expectedPdfPageCount(_ document: XoppDocument) -> Int {
+        var needed = 0
+        for page in document.pages {
+            if case .pdf(let index, _, _) = page.background {
+                needed = max(needed, index + 1)
+            }
+        }
+        return needed
+    }
+
+    /// Exact warning copy from `docs/NOTEBOOK_FLOWS.md` ("The page count doesn’t match").
+    public static func pageCountMismatchMessage(notebookPages: Int, pdfPages: Int) -> String {
+        let nb = notebookPages == 1 ? "1 page" : "\(notebookPages) pages"
+        let pdf = pdfPages == 1 ? "1 page" : "\(pdfPages) pages"
+        return "This notebook was written on a PDF with \(nb). The one you chose has \(pdf), so your writing may not line up with the right pages."
+    }
+
+    /// Classifies a multi-file selection from "Import from Xournal++" per `docs/NOTEBOOK_FLOWS.md`.
+    public static func pickFiles(_ urls: [URL]) -> PickedImportFiles {
+        var notebooks: [URL] = []
+        var pdfs: [URL] = []
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            if ext == "xopp" || ext == "xoj" {
+                notebooks.append(url)
+            } else if ext == "pdf" {
+                pdfs.append(url)
+            }
+        }
+        return PickedImportFiles(notebook: notebooks.last, pdfs: pdfs)
+    }
+
+    /// Matches a picked PDF to an already-parsed `.xopp` following `docs/NOTEBOOK_FLOWS.md` rules 1–6:
+    /// 1. No PDF pages → `.noneNeeded` (any picked PDF is ignored).
+    /// 2–3. Exact filename match (basename) against stored PDF name.
+    /// 4. Case-insensitive basename match (first in picked order).
+    /// 5. Exactly one PDF picked → use it even under another name.
+    /// 6. Otherwise → `.missing(expectedName)`.
+    public static func matchPickedPdf(for document: XoppDocument, pickedPdfs: [URL]) -> MatchedImportPdf {
+        guard let expectedRaw = firstPdfFilename(in: document) else {
+            return .noneNeeded
+        }
+        let expected = basename(expectedRaw)
+        if let exact = pickedPdfs.first(where: { $0.lastPathComponent == expected }) {
+            return .matched(url: exact, expectedName: expected)
+        }
+        let lowerExpected = expected.lowercased()
+        if let insensitive = pickedPdfs.first(where: { $0.lastPathComponent.lowercased() == lowerExpected }) {
+            return .matched(url: insensitive, expectedName: expected)
+        }
+        if pickedPdfs.count == 1, let only = pickedPdfs.first {
+            return .matched(url: only, expectedName: expected)
+        }
+        return .missing(expectedName: expected)
+    }
+
+    private static func firstPdfFilename(in document: XoppDocument) -> String? {
+        for page in document.pages {
+            if case .pdf(_, let filename, _) = page.background {
+                if let filename, !filename.isEmpty { return filename }
+                return "background.pdf"
+            }
+        }
+        return nil
+    }
+}
+
+public struct PickedImportFiles: Equatable, Sendable {
+    public var notebook: URL?
+    public var pdfs: [URL]
+
+    public init(notebook: URL?, pdfs: [URL]) {
+        self.notebook = notebook
+        self.pdfs = pdfs
+    }
+}
+
+public enum MatchedImportPdf: Equatable, Sendable {
+    case noneNeeded
+    case matched(url: URL, expectedName: String)
+    case missing(expectedName: String)
 }

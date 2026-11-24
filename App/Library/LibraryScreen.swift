@@ -10,6 +10,7 @@ struct LibraryScreen: View {
     @State private var store = LibraryStore.shared
     @State private var cloud = CloudSession.shared
     @State private var sidebarOpen = false
+    @State private var showImportXournal = false
     @State private var showPhotosSheet = false
     @State private var showBlankSheet = false
     @State private var newFolder = false
@@ -47,6 +48,21 @@ struct LibraryScreen: View {
             }
             .background(LibraryPalette.background(scheme))
             .overlay {
+                if showImportXournal {
+                    ImportXournalDialog(
+                        onChoose: {
+                            showImportXournal = false
+                            model.importXournalFilesPicker()
+                        },
+                        onCancel: {
+                            showImportXournal = false
+                        },
+                        onDropFiles: { providers in
+                            showImportXournal = false
+                            return model.receiveDrop(providers)
+                        }
+                    )
+                }
                 if showPhotosSheet {
                     FromPhotosSheet(
                         onChoosePhotos: {
@@ -151,8 +167,10 @@ struct LibraryScreen: View {
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("new-notebook")
             Menu {
-                Button("Import from Xournal++") { model.importFile() }
-                    .accessibilityIdentifier("import-xournalpp")
+                Button("Import from Xournal++") {
+                    showImportXournal = true
+                }
+                .accessibilityIdentifier("import-xournalpp")
             } label: {
                 Label("More", systemImage: "ellipsis.circle")
             }
