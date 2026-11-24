@@ -11,6 +11,7 @@ struct BlankNotebookSheet: View {
 
     @State private var style: BlankPaperStyle
     @State private var orientation: PageOrientation
+    @State private var created = false
     @Environment(\.colorScheme) private var scheme
 
     init(
@@ -60,9 +61,13 @@ struct BlankNotebookSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
+                        // A second tap while the sheet closes would make a second "Untitled".
+                        guard !created else { return }
+                        created = true
                         Self.save(style: style, orientation: orientation)
                         onCreate(style, orientation)
                     }
+                    .disabled(created)
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("create-blank-notebook")
                 }
