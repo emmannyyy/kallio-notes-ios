@@ -5,9 +5,7 @@ import XCTest
 final class ShareExportTests: XCTestCase {
     func testToolbarShareMenuOrderHintsAndBlankPaperExport() {
         let app = launchLibrary()
-        let newBlank = app.buttons["new-blank"]
-        XCTAssertTrue(newBlank.waitForExistence(timeout: 20))
-        newBlank.tap()
+        app.newBlankNotebook()
 
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
@@ -61,9 +59,7 @@ final class ShareExportTests: XCTestCase {
 
     func testPdfNotebookShareMenuExportsZipAndFlattenedPdf() {
         let app = launchLibrary()
-        let newPdf = app.buttons["new-from-pdf"]
-        XCTAssertTrue(newPdf.waitForExistence(timeout: 20))
-        newPdf.tap()
+        app.newNotebookFromPdf()
 
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
@@ -109,9 +105,7 @@ final class ShareExportTests: XCTestCase {
 
     func testLibraryCardSaveACopyOpensShareSheet() {
         let app = launchLibrary()
-        let newBlank = app.buttons["new-blank"]
-        XCTAssertTrue(newBlank.waitForExistence(timeout: 20))
-        newBlank.tap()
+        app.newBlankNotebook()
 
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
@@ -188,4 +182,24 @@ private func number(_ object: [String: Any], _ key: String) -> Double {
 
 private func strokes(_ object: [String: Any]) -> [Int] {
     (object["strokes"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+}
+
+private extension XCUIApplication {
+    func tapNewMenuItem(_ label: String) {
+        let menu = buttons["new-notebook"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let item = buttons[label]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+    }
+
+    func newNotebookFromPdf() { tapNewMenuItem("Notebook from a PDF") }
+
+    func newBlankNotebook() {
+        tapNewMenuItem("Blank notebook")
+        let create = buttons["create-blank-notebook"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+    }
 }

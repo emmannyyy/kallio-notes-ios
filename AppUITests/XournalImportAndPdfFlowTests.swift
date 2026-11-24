@@ -91,7 +91,7 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
 
     func testReopeningSamePdfOffersContinueAndFreshCopy() {
         let app = launchLibrary()
-        app.buttons["new-from-pdf"].tap()
+        app.newNotebookFromPdf()
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
         XCTAssertTrue(waitUntil(debug, timeout: 25) { report in
@@ -106,10 +106,9 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
         XCTAssertFalse(firstId.isEmpty, debug.label)
 
         app.buttons["back-to-library"].tap()
-        XCTAssertTrue(app.buttons["new-from-pdf"].waitForExistence(timeout: 20))
 
         // Open the same PDF again -> prompt offers Continue your notes / Start a fresh copy.
-        app.buttons["new-from-pdf"].tap()
+        app.newNotebookFromPdf()
         let continueBtn = app.buttons["same-pdf-continue"]
         XCTAssertTrue(continueBtn.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["same-pdf-fresh"].exists)
@@ -123,8 +122,7 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
 
         // Back again -> pick Start a fresh copy -> new notebook with 0 strokes.
         app.buttons["back-to-library"].tap()
-        XCTAssertTrue(app.buttons["new-from-pdf"].waitForExistence(timeout: 20))
-        app.buttons["new-from-pdf"].tap()
+        app.newNotebookFromPdf()
         let freshBtn = app.buttons["same-pdf-fresh"]
         XCTAssertTrue(freshBtn.waitForExistence(timeout: 15))
         freshBtn.tap()
@@ -179,4 +177,24 @@ private func number(_ object: [String: Any], _ key: String) -> Double {
 
 private func strokes(_ object: [String: Any]) -> [Int] {
     (object["strokes"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+}
+
+private extension XCUIApplication {
+    func tapNewMenuItem(_ label: String) {
+        let menu = buttons["new-notebook"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 20))
+        menu.tap()
+        let item = buttons[label]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+    }
+
+    func newNotebookFromPdf() { tapNewMenuItem("Notebook from a PDF") }
+
+    func newBlankNotebook() {
+        tapNewMenuItem("Blank notebook")
+        let create = buttons["create-blank-notebook"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+    }
 }

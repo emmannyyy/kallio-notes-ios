@@ -26,6 +26,9 @@ final class LibraryTests: XCTestCase {
         let importButton = app.buttons["Import from Xournal++"]
         XCTAssertTrue(importButton.waitForExistence(timeout: 5))
         importButton.tap()
+        let choose = app.buttons["import-xopp-choose"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        choose.tap()
         let debug = debugLabel(app)
         XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
             number(report, "pageCount") == 1 && strokes(report) == [12]
