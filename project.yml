@@ -81,6 +81,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: Xournal inserts a photo you pick into the notebook.
         NSPhotoLibraryAddUsageDescription: Xournal saves an image to your photo library only when you choose Save Image from the share sheet.
+        NSCameraUsageDescription: Xournal scans pages with the camera to start a new notebook.
         LSSupportsOpeningDocumentsInPlace: false
         UIFileSharingEnabled: true
         SupabaseHost: "$(SUPABASE_HOST)"

@@ -719,3 +719,12 @@ The XCUITests listed as "not run" above, on iPad Pro 11-inch (M5), one class per
 Simulator note: launching the runner a second time on a re-booted simulator failed with `SBMainWorkspace … Busy ("Application failed preflight checks")`. Uninstalling `com.studyszn.xournal.uitests.xctrunner` and `com.studyszn.xournal` before each run (boot, `bootstatus`, uninstall, shutdown, then `scripts/uitest.sh`) cleared it every time.
 
 `testLibraryScreenshots` rewrites `docs/screenshots/library-ios-*.png` on every run. Those re-captures were not committed.
+
+## New notebook from photos or a scan (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web#3`.
+
+- `PhotosPdfBuilder` in `XoppRender/Pdf/PhotosPdfBuilder.swift`: turns one or more photos or camera scans into a multi-page PDF sized to fit A4 while keeping each image's aspect ratio (portrait or landscape), applying EXIF orientation, downscaling long sides to 2400 px, and embedding JPEG bytes so files stay small.
+- `PhotoNotebookController` & `FromPhotosSheet` in `App/Library/PhotoImportController.swift`: `PHPickerViewController` with ordered multi-selection (`selection = .ordered`, `selectionLimit = 0`) and VisionKit `VNDocumentCameraViewController` for camera document scans. Added `NSCameraUsageDescription` to `project.yml`.
+- Library **New** menu gains `From photos`; builds the PDF off the main thread and opens a standard `.xopp` + `background.pdf` notebook via `LocalStore.createFromPDF`.
+- `scripts/test.sh`: 395 tests, 0 failures (+4 `PhotosPdfBuilderTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `FromPhotosTests` 1/1 passed (3 fixture images → 3-page notebook, draw on page 2, save, reload, export PDF share sheet).

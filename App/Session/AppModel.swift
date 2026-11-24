@@ -25,6 +25,7 @@ final class AppModel {
         case close
         case newBlank
         case newPDF
+        case newPhotos
         case importFile
         case open(String)
     }
@@ -47,6 +48,7 @@ final class AppModel {
     private var accountSwitch = 0
     private var accountBusy = false
     private let importer = ImportController()
+    private let photoImporter = PhotoNotebookController()
 
     private init() {
         ShareController.cleanup()
@@ -61,6 +63,21 @@ final class AppModel {
         notebooks = LocalStore.list()
         importer.onPick = { [weak self] url in
             self?.importExternal(url)
+        }
+        photoImporter.onImageData = { [weak self] items, title in
+            Task { @MainActor in
+                await self?.importPhotoData(items, title: title)
+            }
+        }
+        photoImporter.onScannedImages = { [weak self] images, title in
+            Task { @MainActor in
+                await self?.importScannedImages(images, title: title)
+            }
+        }
+        photoImporter.onError = { [weak self] message in
+            self?.alertKind = .message
+            self?.alertTitle = "Couldn’t create notebook"
+            self?.alertMessage = message
         }
         let uiTest = args.contains("-xwUITest")
         if args.contains("-xwOpenLast"), let id = LocalStore.lastOpenedId {
@@ -161,6 +178,16 @@ final class AppModel {
         importer.presentPDF(from: controller)
     }
 
+    func newFromPhotos() {
+        guard let controller = topController() else { return }
+        photoImporter.presentPhotos(from: controller)
+    }
+
+    func newFromCameraScan() {
+        guard let controller = topController() else { return }
+        photoImporter.presentScanner(from: controller)
+    }
+
     func importFile() {
         if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "doc", withExtension: "xopp") {
@@ -208,6 +235,8 @@ final class AppModel {
                 await self.makeBlank()
             case .newPDF:
                 self.newFromPDF()
+            case .newPhotos:
+                self.newFromPhotos()
             case .importFile:
                 self.importFile()
             case .open(let id):
@@ -612,6 +641,102 @@ final class AppModel {
                     guard let self, self.openToken == token else { return }
                     self.openingText = nil
                     self.fail(error, title: "Couldn’t open the notebook")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func importPhotoData(_ items: [Data], title: String) async {
+        guard await requireSave(.newPhotos) else { return }
+        let initial = items.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(items.count)…"
+        let token = beginOpening(initial)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(LocalLayout.newNotebookId())-\(title).pdf")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            do {
+                let pdfBytes = try PhotosPdfBuilder.makePDF(imageData: items) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = count == 1 ? "Preparing your photo…" : "Preparing photo \(index) of \(count)…"
+                    }
+                }
+                try pdfBytes.write(to: temp, options: .atomic)
+                let opened = try LocalStore.createFromPDF(source: temp, displayName: "\(title).pdf", title: title) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = "Preparing page \(index) of \(count)…"
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    let session = DocumentSession(
+                        notebookId: opened.id,
+                        document: opened.document,
+                        history: History(),
+                        title: title,
+                        saved: true
+                    )
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.alertKind = .message
+                    self.alertTitle = "Couldn’t create notebook"
+                    self.alertMessage = "Could not make a notebook from those photos."
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func importScannedImages(_ images: [CGImage], title: String) async {
+        guard await requireSave(.newPhotos) else { return }
+        let initial = images.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(images.count)…"
+        let token = beginOpening(initial)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(LocalLayout.newNotebookId())-\(title).pdf")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            do {
+                let pdfBytes = try PhotosPdfBuilder.makePDF(cgImages: images) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = count == 1 ? "Preparing your photo…" : "Preparing photo \(index) of \(count)…"
+                    }
+                }
+                try pdfBytes.write(to: temp, options: .atomic)
+                let opened = try LocalStore.createFromPDF(source: temp, displayName: "\(title).pdf", title: title) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = "Preparing page \(index) of \(count)…"
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    let session = DocumentSession(
+                        notebookId: opened.id,
+                        document: opened.document,
+                        history: History(),
+                        title: title,
+                        saved: true
+                    )
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.alertKind = .message
+                    self.alertTitle = "Couldn’t create notebook"
+                    self.alertMessage = "Could not make a notebook from those photos."
                 }
             }
         }

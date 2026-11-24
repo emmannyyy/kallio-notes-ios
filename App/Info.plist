@@ -62,6 +62,8 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Xournal scans pages with the camera to start a new notebook.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Xournal saves an image to your photo library only when you choose Save Image from the share sheet.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
