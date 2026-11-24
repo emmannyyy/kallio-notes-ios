@@ -144,6 +144,9 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         }
         if pages.isEmpty {
             onError?("No pages were scanned.")
+        } else if pages.count != scan.pageCount {
+            // Never make a notebook with a page silently missing.
+            onError?("Could not make a notebook from those photos.")
         } else {
             onImageData?(pages, pages.indices.map { "Scan \($0 + 1)" }, "Scan")
         }
