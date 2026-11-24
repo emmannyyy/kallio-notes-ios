@@ -719,3 +719,12 @@ The XCUITests listed as "not run" above, on iPad Pro 11-inch (M5), one class per
 Simulator note: launching the runner a second time on a re-booted simulator failed with `SBMainWorkspace … Busy ("Application failed preflight checks")`. Uninstalling `com.studyszn.xournal.uitests.xctrunner` and `com.studyszn.xournal` before each run (boot, `bootstatus`, uninstall, shutdown, then `scripts/uitest.sh`) cleared it every time.
 
 `testLibraryScreenshots` rewrites `docs/screenshots/library-ios-*.png` on every run. Those re-captures were not committed.
+
+## Import from Xournal++, Missing PDF dialog, and Same-PDF detection (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web` #5, #6, and #7 (PRs #22 and #27; exact copy from `origin/feat/same-pdf:docs/NOTEBOOK_FLOWS.md`).
+
+- **Import from Xournal++ (#5)**: Library **More** menu opens `ImportXournalDialog` (`Cancel` / `Choose files`, supports dropping files) and presents a multi-select `UIDocumentPickerViewController` for `.xopp`, `.xoj`, and `.pdf`. `PdfLookup.pickFiles` + `PdfLookup.matchPickedPdf` implement all 6 matching rules (blank paper ignores PDFs, exact basename, case-insensitive basename, single picked PDF under any name, else missing).
+- **Missing PDF & Page-count mismatch dialogs (#6)**: `MissingPdfOverlayView` shows `This notebook was written on X.pdf` (`Continue on blank pages` / `Choose X.pdf`, supports dropping a PDF and inline unreadable-PDF errors). Choosing a PDF whose page count differs from `PdfLookup.expectedPdfPageCount` shows `The page count doesn’t match` (`Choose another PDF` / `Use it anyway`). Continuing on blank pages shows the dismissable reminder bar (`X.pdf is missing, so these pages are blank.` with `Choose PDF` and `Dismiss`).
+- **Same-PDF detection (#7)**: `PdfHash` computes streaming SHA-256 hex digests off the main thread while `Checking your notebooks…` shows, persists `pdfHash` in local `meta.json` (and backfills on open), and skips trashed notebooks. Re-opening the same PDF presents `SamePdfDialog` (`You already have notes on this PDF` with `Start a fresh copy` / `Continue your notes`). Cloud `pdf_sha256` column wiring (`CloudPdfHashColumn`) is gated off by default until migration `20261124120000_xournal_pdf_hash.sql` is applied.
+- `scripts/test.sh`: 397 tests, 0 failures (+3 `PdfHashTests`, +3 `XournalImportMatchTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `XournalImportAndPdfFlowTests` 5/5 passed.

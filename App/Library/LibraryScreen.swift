@@ -10,6 +10,7 @@ struct LibraryScreen: View {
     @State private var store = LibraryStore.shared
     @State private var cloud = CloudSession.shared
     @State private var sidebarOpen = false
+    @State private var showImportXournal = false
     @State private var newFolder = false
     @State private var folderName = ""
     @State private var moving: [String] = []
@@ -44,6 +45,23 @@ struct LibraryScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .background(LibraryPalette.background(scheme))
+            .overlay {
+                if showImportXournal {
+                    ImportXournalDialog(
+                        onChoose: {
+                            showImportXournal = false
+                            model.importXournalFilesPicker()
+                        },
+                        onCancel: {
+                            showImportXournal = false
+                        },
+                        onDropFiles: { providers in
+                            showImportXournal = false
+                            return model.receiveDrop(providers)
+                        }
+                    )
+                }
+            }
         }
         .onAppear {
             DispatchQueue.main.async { store.reload() }
@@ -120,6 +138,16 @@ struct LibraryScreen: View {
                 }
             }
             .accessibilityIdentifier("new-menu")
+            Menu {
+                Button("Import from Xournal++") {
+                    showImportXournal = true
+                }
+                .accessibilityIdentifier("import-xournalpp")
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("library-more")
         }
         .padding(.horizontal, 16)
     }

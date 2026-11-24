@@ -16,6 +16,7 @@ public struct NotebookRow: Codable, Equatable, Sendable {
     public var thumb_path: String?
     public var opened_at: String?
     public var trashed_at: String?
+    public var pdf_sha256: String?
 
     public init(
         id: String,
@@ -31,7 +32,8 @@ public struct NotebookRow: Codable, Equatable, Sendable {
         starred: Bool? = nil,
         thumb_path: String? = nil,
         opened_at: String? = nil,
-        trashed_at: String? = nil
+        trashed_at: String? = nil,
+        pdf_sha256: String? = nil
     ) {
         self.id = id
         self.owner_id = owner_id
@@ -47,6 +49,7 @@ public struct NotebookRow: Codable, Equatable, Sendable {
         self.thumb_path = thumb_path
         self.opened_at = opened_at
         self.trashed_at = trashed_at
+        self.pdf_sha256 = pdf_sha256
     }
 }
 
@@ -85,8 +88,26 @@ public enum RowField: Equatable, Sendable {
     case null
 }
 
+/// Off-by-default flag mirroring web `VITE_XW_PDF_HASH_COLUMN`. Enable only after
+/// migration `20261124120000_xournal_pdf_hash.sql` adds `xournal_notebooks.pdf_sha256`.
+public enum CloudPdfHashColumn {
+    public static let infoPlistKey = "PdfHashColumnEnabled"
+
+    public static func isEnabled(info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
+        if let flag = info?[infoPlistKey] as? Bool { return flag }
+        if let raw = info?[infoPlistKey] as? String {
+            return raw == "1" || raw.lowercased() == "true"
+        }
+        return false
+    }
+}
+
 public let notebookSelectColumns =
     "id, owner_id, title, xopp_path, pdf_path, page_count, updated_at, created_at, version, folder_id, starred, thumb_path, opened_at, trashed_at"
+
+public func notebookSelectColumns(includePdfHash: Bool) -> String {
+    includePdfHash ? "\(notebookSelectColumns), pdf_sha256" : notebookSelectColumns
+}
 
 public let folderSelectColumns = "id, owner_id, parent_id, name, color, created_at, updated_at"
 
@@ -106,7 +127,8 @@ public func notebookMeta(from row: NotebookRow) -> NotebookMeta {
         starred: row.starred ?? false,
         thumbPath: row.thumb_path,
         openedAt: row.opened_at,
-        trashedAt: row.trashed_at
+        trashedAt: row.trashed_at,
+        pdfSha256: row.pdf_sha256
     )
 }
 
@@ -123,8 +145,8 @@ public func folderMeta(from row: FolderRow) -> FolderMeta {
 }
 
 /// Insert body for `xournal_notebooks`. Null library fields are sent as null, not omitted.
-public func notebookInsertFields(_ row: NotebookMeta) -> [String: RowField] {
-    [
+public func notebookInsertFields(_ row: NotebookMeta, includePdfHash: Bool = false) -> [String: RowField] {
+    var out: [String: RowField] = [
         "id": .string(row.id),
         "owner_id": .string(row.ownerId),
         "title": .string(row.title),
@@ -140,6 +162,10 @@ public func notebookInsertFields(_ row: NotebookMeta) -> [String: RowField] {
         "opened_at": field(row.openedAt),
         "trashed_at": field(row.trashedAt),
     ]
+    if includePdfHash {
+        out["pdf_sha256"] = field(row.pdfSha256)
+    }
+    return out
 }
 
 /// Content save only. Library columns stay out, matching `updateIfVersion`.

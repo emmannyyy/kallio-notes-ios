@@ -122,6 +122,13 @@ struct RootView: View {
                     Color(white: 0.93).ignoresSafeArea()
                 }
             }
+            if let samePdf = model.pendingSamePdf {
+                SamePdfDialog(
+                    existingTitle: samePdf.existingTitle,
+                    onContinue: { model.continueExistingPdf() },
+                    onFreshCopy: { model.startFreshPdfCopy() }
+                )
+            }
             if let openingText = model.openingText {
                 ZStack {
                     Color.white.opacity(0.92).ignoresSafeArea()
