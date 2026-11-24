@@ -7,11 +7,11 @@ final class FromPhotosTests: XCTestCase {
         app.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1"]
         app.launch()
 
-        let newMenu = app.buttons["new-menu"]
+        let newMenu = app.buttons["new-notebook"]
         XCTAssertTrue(newMenu.waitForExistence(timeout: 20))
         newMenu.tap()
 
-        let fromPhotos = app.buttons["From photos"]
+        let fromPhotos = app.buttons["new-from-photos"]
         XCTAssertTrue(fromPhotos.waitForExistence(timeout: 5))
         fromPhotos.tap()
 

@@ -61,7 +61,7 @@ final class LibraryCloudTests: XCTestCase {
         app.launchArguments = args
         app.launch()
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(app.buttons["new-blank"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         if app.buttons["Grid view"].waitForExistence(timeout: 2) {
             app.buttons["Grid view"].tap()
         }
