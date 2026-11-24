@@ -46,27 +46,48 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         let firstSuggested = results.first?.itemProvider.suggestedName
         let title = PhotosPdfBuilder.notebookTitle(fromSuggestedName: firstSuggested)
         let group = DispatchGroup()
-        var loaded = Array<Data?>(repeating: nil, count: results.count)
+        var loaded = Array<CGImage?>(repeating: nil, count: results.count)
+        var firstFailedName: String?
+        var anyFailed = false
         let lock = NSLock()
         for (index, result) in results.enumerated() {
             let provider = result.itemProvider
-            guard provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { continue }
+            let itemName = provider.suggestedName
+            guard provider.canLoadObject(ofClass: UIImage.self) else {
+                lock.lock()
+                anyFailed = true
+                if firstFailedName == nil { firstFailedName = itemName }
+                lock.unlock()
+                continue
+            }
             group.enter()
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                if let data {
-                    lock.lock()
-                    loaded[index] = data
-                    lock.unlock()
+            provider.loadObject(ofClass: UIImage.self) { object, _ in
+                let upright = (object as? UIImage).flatMap { Self.uprightCGImage($0) }
+                lock.lock()
+                if let upright {
+                    loaded[index] = upright
+                } else {
+                    anyFailed = true
+                    if firstFailedName == nil { firstFailedName = itemName }
                 }
+                lock.unlock()
                 group.leave()
             }
         }
         group.notify(queue: .main) { [weak self] in
+            if anyFailed {
+                if let name = firstFailedName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                    self?.onError?("Could not read “\(name)”. Choose a photo saved as JPEG or PNG.")
+                } else {
+                    self?.onError?("Could not make a notebook from those photos.")
+                }
+                return
+            }
             let ordered = loaded.compactMap { $0 }
-            if ordered.isEmpty {
+            if ordered.count != results.count || ordered.isEmpty {
                 self?.onError?("Could not make a notebook from those photos.")
             } else {
-                self?.onImageData?(ordered, title)
+                self?.onScannedImages?(ordered, title)
             }
         }
     }
@@ -145,7 +166,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
     }
 }
 
-/// Small sheet letting the student pick photos or scan pages with the camera.
+/// Small modal dialog letting the student pick photos or scan pages with the camera.
 struct FromPhotosSheet: View {
     var onChoosePhotos: () -> Void
     var onScanCamera: () -> Void
@@ -156,43 +177,59 @@ struct FromPhotosSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button {
-                        onChoosePhotos()
-                    } label: {
-                        Label("Choose from Photos", systemImage: "photo.on.rectangle.angled")
+        ZStack {
+            Color.black.opacity(0.38).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                Text("From photos")
+                    .font(.title3.weight(.semibold))
+                Text("Each photo or scanned page becomes one page in your new notebook. You can reorder pages later in the page sidebar.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 10) {
+                    Button(action: onChoosePhotos) {
+                        HStack {
+                            Label("Choose from Photos", systemImage: "photo.on.rectangle.angled")
+                            Spacer()
+                        }
+                        .padding(.vertical, 4)
                     }
+                    .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("choose-from-photos")
 
-                    Button {
-                        onScanCamera()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Scan with Camera", systemImage: "doc.viewfinder")
-                            if !cameraAvailable {
-                                Text("Camera scanning is not available on this device.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    Button(action: onScanCamera) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Scan with Camera", systemImage: "doc.viewfinder")
+                                if !cameraAvailable {
+                                    Text("Camera scanning is not available on this device.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            Spacer()
                         }
+                        .padding(.vertical, 4)
                     }
+                    .buttonStyle(.bordered)
                     .disabled(!cameraAvailable)
                     .accessibilityIdentifier("scan-with-camera")
-                } footer: {
-                    Text("Each photo or scanned page becomes one page in your new notebook. You can reorder pages later in the page sidebar.")
                 }
-            }
-            .navigationTitle("From photos")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                HStack {
+                    Spacer()
                     Button("Cancel", action: onCancel)
+                        .buttonStyle(.bordered)
                         .accessibilityIdentifier("cancel-from-photos")
                 }
+                .padding(.top, 4)
             }
+            .padding(24)
+            .frame(maxWidth: 440)
+            .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .shadow(color: .black.opacity(0.22), radius: 24, y: 8)
+            .padding(24)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("from-photos-sheet")
     }
 }

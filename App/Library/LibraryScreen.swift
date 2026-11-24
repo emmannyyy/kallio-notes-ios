@@ -9,14 +9,8 @@ struct LibraryScreen: View {
     var onSettings: () -> Void = {}
     @State private var store = LibraryStore.shared
     @State private var cloud = CloudSession.shared
-    private enum PhotoSourceChoice {
-        case photos
-        case camera
-    }
-
     @State private var sidebarOpen = false
     @State private var showPhotosSheet = false
-    @State private var pendingPhotoChoice: PhotoSourceChoice?
     @State private var newFolder = false
     @State private var folderName = ""
     @State private var moving: [String] = []
@@ -51,6 +45,23 @@ struct LibraryScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .background(LibraryPalette.background(scheme))
+            .overlay {
+                if showPhotosSheet {
+                    FromPhotosSheet(
+                        onChoosePhotos: {
+                            showPhotosSheet = false
+                            model.newFromPhotos()
+                        },
+                        onScanCamera: {
+                            showPhotosSheet = false
+                            model.newFromCameraScan()
+                        },
+                        onCancel: {
+                            showPhotosSheet = false
+                        }
+                    )
+                }
+            }
         }
         .onAppear {
             DispatchQueue.main.async { store.reload() }
@@ -59,31 +70,6 @@ struct LibraryScreen: View {
         .onChange(of: model.libraryEpoch) { _, _ in store.reload() }
         .onReceive(NotificationCenter.default.publisher(for: .xournalCoverUpdated)) { _ in
             coverRefresh += 1
-        }
-        .sheet(isPresented: $showPhotosSheet, onDismiss: {
-            guard let choice = pendingPhotoChoice else { return }
-            pendingPhotoChoice = nil
-            switch choice {
-            case .photos:
-                model.newFromPhotos()
-            case .camera:
-                model.newFromCameraScan()
-            }
-        }) {
-            FromPhotosSheet(
-                onChoosePhotos: {
-                    pendingPhotoChoice = .photos
-                    showPhotosSheet = false
-                },
-                onScanCamera: {
-                    pendingPhotoChoice = .camera
-                    showPhotosSheet = false
-                },
-                onCancel: {
-                    pendingPhotoChoice = nil
-                    showPhotosSheet = false
-                }
-            )
         }
         .sheet(isPresented: $newFolder) {
             newFolderSheet
