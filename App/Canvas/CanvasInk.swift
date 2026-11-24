@@ -1289,6 +1289,13 @@ extension CanvasViewController {
         shapeTool.finishSpline(keep: true)
     }
 
+    @objc func keyEscape() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        if toolbar.isShareMenuOpen {
+            toolbar.closeShareMenu()
+        }
+    }
+
     @objc func keyPen() { keyTool(.pen) }
     @objc func keyHighlighter() { keyTool(.highlighter) }
     @objc func keyEraser() { keyTool(.eraser) }

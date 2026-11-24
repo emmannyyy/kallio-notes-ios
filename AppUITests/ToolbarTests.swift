@@ -207,7 +207,7 @@ final class ToolbarTests: XCTestCase {
         let identifiers = [
             "toolbar-documents", "tool-options", "tool-pen", "tool-highlighter", "tool-eraser",
             "tool-shapes", "tool-text", "tool-select", "tool-ruler", "undo", "redo",
-            "zoom", "hide-toolbar",
+            "zoom", "hide-toolbar", "toolbar-share",
         ]
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {

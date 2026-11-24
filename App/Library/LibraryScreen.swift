@@ -281,7 +281,8 @@ struct LibraryScreen: View {
                 notebookTitle = note.title
                 renamingNotebook = note
             },
-            onDuplicate: { store.duplicate(note.id) }
+            onDuplicate: { store.duplicate(note.id) },
+            onSaveCopy: { store.saveCopy(note.id) }
         )
     }
 

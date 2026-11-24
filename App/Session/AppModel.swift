@@ -848,10 +848,10 @@ final class AppModel {
         return nil
     }
 
-    private func topController() -> UIViewController? {
+    func topController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         guard var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
-        while let presented = controller.presentedViewController {
+        while let presented = controller.presentedViewController, !presented.isBeingDismissed {
             controller = presented
         }
         return controller

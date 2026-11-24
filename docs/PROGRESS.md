@@ -719,3 +719,14 @@ The XCUITests listed as "not run" above, on iPad Pro 11-inch (M5), one class per
 Simulator note: launching the runner a second time on a re-booted simulator failed with `SBMainWorkspace … Busy ("Application failed preflight checks")`. Uninstalling `com.studyszn.xournal.uitests.xctrunner` and `com.studyszn.xournal` before each run (boot, `bootstatus`, uninstall, shutdown, then `scripts/uitest.sh`) cleared it every time.
 
 `testLibraryScreenshots` rewrites `docs/screenshots/library-ios-*.png` on every run. Those re-captures were not committed.
+
+## Sharing and exporting (issue #2, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web` #8, #9, and the native-applicable Save a copy flow from #17 (`docs/SHARING.md`, web PRs #24 and #26).
+
+- **Toolbar Share button & menu**: added the Share button (`toolbar-share`, iPad share icon, shows `Share` label at width ≥ 1280 pt) at the right end of `EditorToolbar`, opening `ShareMenuPopover` with exact items, order, hints, and primary accent highlight (`Share as PDF`, `Print`, `Save a copy`, `Export for Xournal++`). Options disable while an export is running; Escape and outside taps dismiss the menu. File menu keeps `Export PDF` and `Print`.
+- **Progress & error bar**: `ShareStatusBanner` shows live progress (`Making your PDF…`, `Making your PDF… page <n> of <total>`, `Finishing your PDF…`, `Getting your pages ready to print…`, `Packing your notebook…`) and error alerts with `OK`.
+- **Xournal++ zip & Save a copy**: added pure-Swift STORE ZIP writer/reader (`ZipArchive` using `zlib.crc32`), `ExportNames`, and `XournalExport` (`packBackgrounds`, `buildXournalFile`, `buildNotebookCopy`). PDF notebooks pack `<name>.xopp` (first, with relative `domain="absolute" filename="<pdf name>"` without mutating the live open document) and `<pdf name>` at the zip root; blank-paper notebooks export bare `<name>.xopp`; missing PDFs surface `This notebook's PDF is missing. Add the PDF, then try again.`.
+- **Library card `Save a copy`**: added after `Duplicate` in `NotebookCard` / `LibraryStore.saveCopy(_:)`, downloading the latest cloud copy when available or using the cached device copy and presenting `<name> (YYYY-MM-DD).zip` or `.xopp` via the system share sheet.
+- **Native adaptation**: on iPad, `UIActivityViewController` has no browser user-gesture timeout, so completed files open the system share sheet directly without a `Share now` fallback bar. Browser-only items (`navigator.storage.persist()`, Add to Home Screen card) are omitted; 14-day backup reminder is left to the owner's decision.
+

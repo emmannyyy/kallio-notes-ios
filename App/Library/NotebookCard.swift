@@ -14,6 +14,7 @@ struct NotebookCard: View {
     var onRestore: () -> Void
     var onRename: () -> Void
     var onDuplicate: () -> Void
+    var onSaveCopy: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -55,6 +56,7 @@ struct NotebookCard: View {
                 if notebook.trashedAt == nil {
                     Button("Rename", action: onRename)
                     Button("Duplicate", action: onDuplicate)
+                    Button("Save a copy", action: onSaveCopy)
                     Button("Move to…", action: onMove)
                     Button(notebook.starred ? "Remove from Favourites" : "Add to Favourites", action: onStar)
                     Button("Move to Trash", role: .destructive, action: onTrash)

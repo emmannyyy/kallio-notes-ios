@@ -177,7 +177,7 @@ func isContentNode(_ node: XmlNode) -> Bool {
     return element.name != "timestamp"
 }
 
-func cloneNode(_ node: XmlNode) -> XmlNode {
+public func cloneNode(_ node: XmlNode) -> XmlNode {
     switch node {
     case .text(let text):
         return .text(text.clone())
@@ -188,7 +188,7 @@ func cloneNode(_ node: XmlNode) -> XmlNode {
     }
 }
 
-func cloneElement(_ element: XmlElement) -> XmlElement {
+public func cloneElement(_ element: XmlElement) -> XmlElement {
     XmlElement(
         name: element.name,
         attrs: element.attrs,
