@@ -54,6 +54,19 @@ public enum PageOrientation: String, CaseIterable, Equatable, Sendable {
     }
 }
 
+public func encodeBlankPaper(style: BlankPaperStyle, orientation: PageOrientation) -> String {
+    "\(style.rawValue):\(orientation.rawValue)"
+}
+
+public func storedBlankPaper(
+    raw: String?
+) -> (style: BlankPaperStyle, orientation: PageOrientation) {
+    guard let raw else { return (.lined, .portrait) }
+    let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2 else { return (.lined, .portrait) }
+    return storedBlankPaper(style: String(parts[0]), orientation: String(parts[1]))
+}
+
 public func storedBlankPaper(
     style rawStyle: String?,
     orientation rawOrientation: String?

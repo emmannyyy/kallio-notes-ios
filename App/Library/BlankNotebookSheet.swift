@@ -51,7 +51,7 @@ struct BlankNotebookSheet: View {
             }
             .padding(20)
             .background(LibraryPalette.background(scheme))
-            .navigationTitle("Blank notebook")
+            .navigationTitle("Choose your paper")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -111,7 +111,7 @@ struct BlankNotebookSheet: View {
                 RoundedRectangle(cornerRadius: 2)
                     .stroke(selected ? LibraryPalette.accent(scheme) : LibraryPalette.muted(scheme), lineWidth: 1.5)
                     .frame(width: choice == .portrait ? 14 : 20, height: choice == .portrait ? 20 : 14)
-                Text("A4 \(choice.label)")
+                Text(choice.label)
                     .font(.subheadline.weight(selected ? .semibold : .medium))
                     .foregroundStyle(LibraryPalette.text(scheme))
             }
@@ -135,17 +135,11 @@ struct BlankNotebookSheet: View {
         if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") {
             return (.lined, .portrait)
         }
-        let defaults = UserDefaults.standard
-        return storedBlankPaper(
-            style: defaults.string(forKey: PrefKeys.blankPaperStyle),
-            orientation: defaults.string(forKey: PrefKeys.blankPaperOrientation)
-        )
+        return storedBlankPaper(raw: UserDefaults.standard.string(forKey: PrefKeys.newPaper))
     }
 
     static func save(style: BlankPaperStyle, orientation: PageOrientation) {
-        let defaults = UserDefaults.standard
-        defaults.set(style.rawValue, forKey: PrefKeys.blankPaperStyle)
-        defaults.set(orientation.rawValue, forKey: PrefKeys.blankPaperOrientation)
+        UserDefaults.standard.set(encodeBlankPaper(style: style, orientation: orientation), forKey: PrefKeys.newPaper)
     }
 }
 

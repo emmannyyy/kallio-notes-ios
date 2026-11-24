@@ -53,5 +53,13 @@ final class CreateDocumentTests: XCTestCase {
         let dottedPortrait = storedBlankPaper(style: "dotted", orientation: "portrait")
         XCTAssertEqual(dottedPortrait.style, .dotted)
         XCTAssertEqual(dottedPortrait.orientation, .portrait)
+
+        let encoded = encodeBlankPaper(style: .graph, orientation: .landscape)
+        XCTAssertEqual(encoded, "graph:landscape")
+        let parsed = storedBlankPaper(raw: encoded)
+        XCTAssertEqual(parsed.style, .graph)
+        XCTAssertEqual(parsed.orientation, .landscape)
+        XCTAssertEqual(storedBlankPaper(raw: "bad-value").style, .lined)
+        XCTAssertEqual(storedBlankPaper(raw: "bad-value").orientation, .portrait)
     }
 }
