@@ -25,6 +25,7 @@ final class AppModel {
         case close
         case newBlank(BlankPaperStyle, PageOrientation)
         case newPDF
+        case newPhotos
         case importFile
         case open(String)
     }
@@ -47,6 +48,7 @@ final class AppModel {
     private var accountSwitch = 0
     private var accountBusy = false
     private let importer = ImportController()
+    private let photoImporter = PhotoNotebookController()
 
     private init() {
         ShareController.cleanup()
@@ -61,6 +63,16 @@ final class AppModel {
         notebooks = LocalStore.list()
         importer.onPick = { [weak self] url in
             self?.importExternal(url)
+        }
+        photoImporter.onImageData = { [weak self] items, names, title in
+            Task { @MainActor in
+                await self?.importPhotoData(items, names: names, title: title)
+            }
+        }
+        photoImporter.onError = { [weak self] message in
+            self?.alertKind = .message
+            self?.alertTitle = "Couldn’t create notebook"
+            self?.alertMessage = message
         }
         let uiTest = args.contains("-xwUITest")
         if args.contains("-xwOpenLast"), let id = LocalStore.lastOpenedId {
@@ -161,6 +173,16 @@ final class AppModel {
         importer.presentPDF(from: controller)
     }
 
+    func newFromPhotos() {
+        guard let controller = topController() else { return }
+        photoImporter.presentPhotos(from: controller)
+    }
+
+    func newFromCameraScan() {
+        guard let controller = topController() else { return }
+        photoImporter.presentScanner(from: controller)
+    }
+
     func importFile() {
         if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "doc", withExtension: "xopp") {
@@ -208,6 +230,8 @@ final class AppModel {
                 await self.makeBlank(style: style, orientation: orientation)
             case .newPDF:
                 self.newFromPDF()
+            case .newPhotos:
+                self.newFromPhotos()
             case .importFile:
                 self.importFile()
             case .open(let id):
@@ -618,6 +642,66 @@ final class AppModel {
     }
 
     @MainActor
+    private func importPhotoData(_ items: [Data], names: [String?], title: String) async {
+        guard await requireSave(.newPhotos) else { return }
+        let initial = items.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(items.count)…"
+        let token = beginOpening(initial)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(LocalLayout.newNotebookId())-\(title).pdf")
+            defer { try? FileManager.default.removeItem(at: temp) }
+            do {
+                let pdfBytes = try PhotosPdfBuilder.makePDF(imageData: items) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = count == 1 ? "Preparing your photo…" : "Preparing photo \(index) of \(count)…"
+                    }
+                }
+                try pdfBytes.write(to: temp, options: .atomic)
+                let opened = try LocalStore.createFromPDF(source: temp, displayName: "\(title).pdf", title: title) { index, count in
+                    DispatchQueue.main.async {
+                        guard let self, self.openToken == token else { return }
+                        self.openingText = "Preparing page \(index) of \(count)…"
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    let session = DocumentSession(
+                        notebookId: opened.id,
+                        document: opened.document,
+                        history: History(),
+                        title: title,
+                        saved: true
+                    )
+                    Task { @MainActor in
+                        await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
+                    }
+                }
+            } catch PhotosPdfError.unreadableImage(let index) {
+                let rawName = names.indices.contains(index) ? names[index]?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                let message = (rawName?.isEmpty == false)
+                    ? "Could not read “\(rawName!)”. Choose a photo saved as JPEG or PNG."
+                    : "Could not make a notebook from those photos."
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.alertKind = .message
+                    self.alertTitle = "Couldn’t create notebook"
+                    self.alertMessage = message
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self, self.openToken == token else { return }
+                    self.openingText = nil
+                    self.alertKind = .message
+                    self.alertTitle = "Couldn’t create notebook"
+                    self.alertMessage = "Could not make a notebook from those photos."
+                }
+            }
+        }
+    }
+
+    @MainActor
     private func importPDF(_ url: URL, displayName: String) async {
         guard await requireSave(.newPDF) else { return }
         let token = beginOpening("Opening the PDF…")
@@ -851,7 +935,7 @@ final class AppModel {
     private func topController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         guard var controller = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
-        while let presented = controller.presentedViewController {
+        while let presented = controller.presentedViewController, !presented.isBeingDismissed {
             controller = presented
         }
         return controller

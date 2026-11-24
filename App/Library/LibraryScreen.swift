@@ -10,6 +10,7 @@ struct LibraryScreen: View {
     @State private var store = LibraryStore.shared
     @State private var cloud = CloudSession.shared
     @State private var sidebarOpen = false
+    @State private var showPhotosSheet = false
     @State private var showBlankSheet = false
     @State private var newFolder = false
     @State private var folderName = ""
@@ -45,6 +46,23 @@ struct LibraryScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .background(LibraryPalette.background(scheme))
+            .overlay {
+                if showPhotosSheet {
+                    FromPhotosSheet(
+                        onChoosePhotos: {
+                            showPhotosSheet = false
+                            model.newFromPhotos()
+                        },
+                        onScanCamera: {
+                            showPhotosSheet = false
+                            model.newFromCameraScan()
+                        },
+                        onCancel: {
+                            showPhotosSheet = false
+                        }
+                    )
+                }
+            }
         }
         .onAppear {
             DispatchQueue.main.async { store.reload() }
@@ -119,6 +137,8 @@ struct LibraryScreen: View {
                     .accessibilityIdentifier("new-from-pdf")
                 Button("Blank notebook") { showBlankSheet = true }
                     .accessibilityIdentifier("new-blank")
+                Button("Notebook from photos") { showPhotosSheet = true }
+                    .accessibilityIdentifier("new-from-photos")
                 Divider()
                 Button("New folder") {
                     folderName = ""

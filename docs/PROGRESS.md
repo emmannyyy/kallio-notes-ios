@@ -738,3 +738,12 @@ Mirrors `emmannyyy/xournal-web` #1, #2, and #4 (wording synced with `docs/NOTEBO
 - `BlankNotebookSheet` + `blankDocument(style:orientation:)` in `XoppCore`: Plain, Lined, Grid (`graph`), Dotted (`dotted`) A4 pages in Portrait or Landscape with real `PageRenderer` previews, persisted in UserDefaults key `xournal-new-paper` as `style:orientation` (same as web). `blankLinedDocument()` stays byte-identical.
 - Everyday wording cleanup: `titleFromFilename` strips `.pdf` (`Worksheet 3.pdf` → `Worksheet 3`), removed "Background PDF" and "annotate files" wording.
 - `scripts/test.sh`: 394 tests, 0 failures (+3 `CreateDocumentTests`, updated `SyncTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `NewNotebookTests` 2/2, `SmokeTests` 1/1, `AccessGateTests` 2/2, `LibraryTests` 7/7 passed.
+
+## New notebook from photos or a scan (Part of #1, 24 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web#3`.
+
+- `PhotosPdfBuilder` in `XoppRender/Pdf/PhotosPdfBuilder.swift`: turns one or more photos or camera scans into a multi-page PDF sized to fit A4 while keeping each image's aspect ratio (portrait or landscape), applying EXIF orientation, downscaling long sides to 2400 px, and embedding JPEG bytes so files stay small.
+- `PhotoNotebookController` & `FromPhotosSheet` in `App/Library/PhotoImportController.swift`: `PHPickerViewController` with ordered multi-selection (`selection = .ordered`, `selectionLimit = 0`) and VisionKit `VNDocumentCameraViewController` for camera document scans. Added `NSCameraUsageDescription` to `project.yml`.
+- Library **New** menu gains `From photos`; builds the PDF off the main thread and opens a standard `.xopp` + `background.pdf` notebook via `LocalStore.createFromPDF`.
+- `scripts/test.sh`: 395 tests, 0 failures (+4 `PhotosPdfBuilderTests`). `scripts/build-app.sh` succeeded. `scripts/uitest.sh` on iPad Pro 11-inch (M5): `FromPhotosTests` 1/1 passed (3 fixture images → 3-page notebook, draw on page 2, save, reload, export PDF share sheet).
