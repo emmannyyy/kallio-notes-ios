@@ -46,18 +46,34 @@ final class ToolButtons: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    var slotWidth: CGFloat = 44 {
+        didSet {
+            if abs(oldValue - slotWidth) > 0.5 {
+                invalidateIntrinsicContentSize()
+                setNeedsLayout()
+            }
+        }
+    }
+    var slotGap: CGFloat = 2 {
+        didSet {
+            if abs(oldValue - slotGap) > 0.5 {
+                invalidateIntrinsicContentSize()
+                setNeedsLayout()
+            }
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = 44
         var x: CGFloat = 0
         for item in order {
-            buttons[item.0]?.frame = CGRect(x: x, y: 0, width: side, height: bounds.height)
-            x += side + 2
+            buttons[item.0]?.frame = CGRect(x: x, y: 0, width: slotWidth, height: bounds.height)
+            x += slotWidth + slotGap
         }
     }
 
     override var intrinsicContentSize: CGSize {
-        CGSize(width: CGFloat(order.count) * 46 - 2, height: 44)
+        CGSize(width: CGFloat(order.count) * (slotWidth + slotGap) - slotGap, height: 44)
     }
 
     func reflect(_ tool: CanvasTool) {

@@ -20,6 +20,8 @@ final class DocumentSession {
     private(set) var isSaving = false
     private(set) var lastError: String?
     var onChange: (() -> Void)?
+    var onCloudChange: (() -> Void)?
+    var onTabChange: (() -> Void)?
     /// Fired on the main thread after the atomic replace, with the bytes that were written.
     var onLanded: ((Data, Int) -> Void)?
 
@@ -100,7 +102,13 @@ final class DocumentSession {
         guard !loadFailed else { return }
         dirty = document.generation != savedGeneration
         if dirty { scheduler?.poke() }
+        notifyChange()
+    }
+
+    private func notifyChange() {
         onChange?()
+        onCloudChange?()
+        onTabChange?()
     }
 
     func saveForBackground(end: @escaping () -> Void) {
@@ -274,7 +282,7 @@ final class DocumentSession {
             }
             DispatchQueue.main.async { [weak self] in
                 self?.fileMatchesModel = match
-                self?.onChange?()
+                self?.notifyChange()
                 completion(match)
             }
         }
@@ -343,7 +351,7 @@ final class DocumentSession {
         retryWork?.cancel()
         running = false
         onLanded?(filed.bytes, generation)
-        onChange?()
+        notifyChange()
         scheduleCover(force: false)
         kickNext()
     }
@@ -352,7 +360,7 @@ final class DocumentSession {
         running = false
         dirty = document.generation != savedGeneration
         lastError = Self.message(for: error)
-        onChange?()
+        notifyChange()
         pending = false
         isSaving = false
         flushWaiters()

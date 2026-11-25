@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XoppSync
 
 struct RootView: View {
@@ -6,6 +7,7 @@ struct RootView: View {
     @State private var access = AccessStore.shared
     @State private var cloud = CloudSession.shared
     @State private var showSettings = false
+    @State private var showBlankSheet = false
     @State private var showTips = GestureTips.shouldAutoPresent()
     @State private var tipsAfterSettings = false
     @Environment(\.scenePhase) private var scenePhase
@@ -76,6 +78,15 @@ struct RootView: View {
                 }
             )
         }
+        .sheet(isPresented: $showBlankSheet) {
+            BlankNotebookSheet(
+                onCreate: { style, orientation in
+                    showBlankSheet = false
+                    model.newBlank(style: style, orientation: orientation)
+                },
+                onCancel: { showBlankSheet = false }
+            )
+        }
         .sheet(isPresented: $showTips, onDismiss: { GestureTips.markSeen() }) {
             GestureTipsSheet { showTips = false }
         }
@@ -85,41 +96,39 @@ struct RootView: View {
         ZStack {
             switch model.route {
             case .legacy:
-                CanvasHost(session: nil)
+                LegacyCanvasHost()
                     .ignoresSafeArea()
             case .library:
                 LibraryScreen(model: model, cloudChrome: cloudChrome) { showSettings = true }
             case .editor(let fromLibrary):
-                if let session = model.session {
-                    ZStack(alignment: .top) {
-                        CanvasHost(session: session)
-                            .ignoresSafeArea()
-                        HStack {
-                            if fromLibrary {
-                                Button("Library") {
-                                    model.closeEditor()
-                                }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("back-to-library")
-                            }
-                            Spacer()
-                            Button("Settings") { showSettings = true }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("open-settings")
-                            CloudStatusChip(
-                                label: cloud.label,
-                                title: cloud.title,
-                                tappable: cloud.tappable
-                            ) {
-                                cloud.saveToCloud()
-                            }
-                        }
-                        .padding(.top, 8)
-                        .padding(.horizontal, 12)
+                VStack(spacing: 0) {
+                    TabBarView(
+                        tabs: model.tabs,
+                        activeId: model.activeTabId,
+                        showLibraryButton: fromLibrary,
+                        cloudLabel: cloud.label,
+                        cloudTitle: cloud.title,
+                        cloudTappable: cloud.tappable,
+                        onLibrary: { model.closeEditor() },
+                        onSelectTab: { id in model.selectTab(id, fromLibrary: fromLibrary) },
+                        onCloseTab: { id in model.closeTab(id) },
+                        onAddFromLibrary: { model.closeEditor() },
+                        onAddBlank: { showBlankSheet = true },
+                        onAddPDF: { model.newFromPDF() },
+                        onSaveToCloud: { cloud.saveToCloud() },
+                        onSettings: { showSettings = true }
+                    )
+                    if model.session != nil, let activeId = model.activeTabId {
+                        CanvasTabsHost(
+                            model: model,
+                            activeTabId: activeId,
+                            revision: model.tabRenderRevision
+                        )
+                        .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+                    } else {
+                        Color(white: 0.93)
+                            .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
                     }
-                    .id(session.notebookId)
-                } else {
-                    Color(white: 0.93).ignoresSafeArea()
                 }
             }
             if let samePdf = model.pendingSamePdf {
@@ -230,12 +239,56 @@ struct RootView: View {
     }
 }
 
-private struct CanvasHost: UIViewControllerRepresentable {
-    var session: DocumentSession?
-
+private struct LegacyCanvasHost: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> CanvasViewController {
-        CanvasViewController(session: session)
+        CanvasViewController(session: nil)
     }
 
     func updateUIViewController(_ controller: CanvasViewController, context: Context) {}
+}
+
+/// Hosts the active tab's `CanvasViewController` while keeping up to 2 recent tabs cached
+/// in `AppModel` so switching between loaded tabs is instantaneous and keeps tiles/scroll/undo intact.
+private struct CanvasTabsHost: UIViewControllerRepresentable {
+    var model: AppModel
+    var activeTabId: String
+    var revision: Int
+
+    func makeUIViewController(context: Context) -> CanvasTabsHostController {
+        let host = CanvasTabsHostController()
+        host.display(model.canvasController(for: activeTabId))
+        return host
+    }
+
+    func updateUIViewController(_ host: CanvasTabsHostController, context: Context) {
+        _ = revision
+        host.display(model.canvasController(for: activeTabId))
+    }
+}
+
+private final class CanvasTabsHostController: UIViewController {
+    private var current: CanvasViewController?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(white: 0.93, alpha: 1)
+    }
+
+    func display(_ next: CanvasViewController?) {
+        guard current !== next else { return }
+        if let old = current {
+            old.willDeactivateTab()
+            old.willMove(toParent: nil)
+            old.view.removeFromSuperview()
+            old.removeFromParent()
+        }
+        current = next
+        guard let next else { return }
+        addChild(next)
+        next.view.frame = view.bounds
+        next.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(next.view)
+        next.didMove(toParent: self)
+        next.becomeActiveTab()
+    }
 }

@@ -247,44 +247,49 @@ final class EditorToolbar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let wide = bounds.width >= Self.widePresets
+        let compact = bounds.width < 832
+        let narrow = bounds.width < 660
         let showShareWord = bounds.width >= Self.wideShareLabel
+        let slot: CGFloat = wide ? 44 : (compact ? (narrow ? max(28, floor((bounds.width - 130) / 13.5)) : 38) : 44)
         let margin: CGFloat = wide ? 8 : 4
-        let gap: CGFloat = wide ? 4 : 2
+        let gap: CGFloat = wide ? 4 : (compact ? 1 : 2)
         let y = (bounds.height - 44) / 2
+        tools.slotWidth = slot
+        tools.slotGap = gap
         var x: CGFloat = margin
         func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = gap) {
             view.frame = CGRect(x: x, y: y, width: width, height: 44)
             x += width + gap
         }
-        place(documents, 44)
-        place(pagesButton, 44)
-        place(fileButton, 44)
+        place(documents, slot)
+        place(pagesButton, slot)
+        place(fileButton, slot)
         let leftEnd = x
 
         shareButton.setTitle(showShareWord ? " Share" : nil, for: .normal)
-        let shareWidth: CGFloat = showShareWord ? 92 : 44
+        let shareWidth: CGFloat = showShareWord ? 92 : slot
         shareButton.frame = CGRect(x: bounds.width - margin - shareWidth, y: y, width: shareWidth, height: 44)
-        hideButton.frame = CGRect(x: shareButton.frame.minX - gap - 44, y: y, width: 44, height: 44)
-        let zoomWidth: CGFloat = wide ? 64 : 56
+        hideButton.frame = CGRect(x: shareButton.frame.minX - gap - slot, y: y, width: slot, height: 44)
+        let zoomWidth: CGFloat = wide ? 64 : (compact ? (narrow ? 44 : 50) : 56)
         zoom.frame = CGRect(x: hideButton.frame.minX - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
-        let pagesWidth: CGFloat = wide ? 88 : 74
+        let pagesWidth: CGFloat = wide ? 88 : (compact ? (narrow ? 54 : 64) : 74)
         pages.frame = CGRect(x: zoom.frame.minX - gap - pagesWidth, y: y, width: pagesWidth, height: 44)
-        let undoGap: CGFloat = wide ? 8 : 2
-        redoButton.frame = CGRect(x: pages.frame.minX - undoGap - 44, y: y, width: 44, height: 44)
-        undoButton.frame = CGRect(x: redoButton.frame.minX - 2 - 44, y: y, width: 44, height: 44)
+        let undoGap: CGFloat = wide ? 8 : (compact ? 2 : 2)
+        redoButton.frame = CGRect(x: pages.frame.minX - undoGap - slot, y: y, width: slot, height: 44)
+        undoButton.frame = CGRect(x: redoButton.frame.minX - gap - slot, y: y, width: slot, height: 44)
         let rightStart = undoButton.frame.minX - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
         let presetsWidth: CGFloat = wide ? 196 : 0
-        let cluster = toolWidth + 2 + 44 + 2 + 44 + (wide ? 4 + presetsWidth : 0)
+        let cluster = toolWidth + gap + slot + gap + slot + (wide ? 4 + presetsWidth : 0)
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
-        x += toolWidth + 2
-        moreButton.frame = CGRect(x: x, y: y, width: 44, height: 44)
-        x += 44 + 2
-        rulerButton.frame = CGRect(x: x, y: y, width: 44, height: 44)
-        x += 44 + 4
+        x += toolWidth + gap
+        moreButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
+        x += slot + gap
+        rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
+        x += slot + 4
         if popover.isHidden, wide {
             if presets.superview !== self {
                 presets.removeFromSuperview()

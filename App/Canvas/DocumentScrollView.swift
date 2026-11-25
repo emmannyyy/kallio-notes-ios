@@ -388,7 +388,7 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         onEvent?(isZooming || holdingZoom ? .zooming : .scroll)
     }
 
-    private func updateCentering() {
+    func updateCentering() {
         let scaledWidth = contentView.bounds.width * zoomScale
         let extra = max(0, bounds.width - scaledWidth)
         let unit = 1 / screenScale
