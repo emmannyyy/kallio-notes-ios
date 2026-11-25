@@ -11,10 +11,14 @@ final class ToolPopover: UIView {
     let stabilizer = UIButton(type: .system)
     private let colorDot = UIView()
     private let caret = UILabel()
+    private var styleButtons: [UIButton] = []
     private var shapeButtons: [UIButton] = []
     private var highlightButtons: [UIButton] = []
     private weak var presets: PenPresetsBar?
     private var mode: CanvasTool = .pen
+    /// The highlighter's Box is a filled area with a hairline edge: always solid, so no line style.
+    private var boxHighlight = false
+    private var showsLineStyle: Bool { !(mode == .highlighter && boxHighlight) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -42,6 +46,17 @@ final class ToolPopover: UIView {
         sizeReadout.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         sizeReadout.textColor = BarChrome.muted
         addSubview(sizeReadout)
+
+        for (index, style) in LineStyle.allCases.enumerated() {
+            let button = UIButton(type: .system)
+            button.setImage(ToolbarIcon.lineStyle(style), for: .normal)
+            button.accessibilityLabel = style.label
+            button.accessibilityIdentifier = "line-style-\(style.rawValue)"
+            button.tag = index
+            BarChrome.chip(button, on: style == .solid)
+            styleButtons.append(button)
+            addSubview(button)
+        }
 
         styleChoice(ball, title: "Ball pen", identifier: "pen-ball")
         styleChoice(fountain, title: "Fountain pen", identifier: "pen-fountain")
@@ -95,13 +110,31 @@ final class ToolPopover: UIView {
     func showHighlighter() { show(.highlighter) }
     func showShapes() { show(.shape) }
 
-    func reflect(penType: PenType, stabilizer level: StabilizerLevel, color: Rgba, size: Double, shape: ShapeKind, highlight: HighlightShape) {
+    func reflect(
+        penType: PenType,
+        stabilizer level: StabilizerLevel,
+        color: Rgba,
+        size: Double,
+        style: LineStyle,
+        shape: ShapeKind,
+        highlight: HighlightShape
+    ) {
         colorDot.backgroundColor = BarChrome.uiColor(color)
         colorDot.layer.borderWidth = 1
         colorDot.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
         colorButton.accessibilityLabel = "Colour: \(colorName(color))"
         sizeReadout.text = "•  \(formatPointSize(size))"
         sizeReadout.accessibilityLabel = "Size \(formatPointSize(size))"
+        boxHighlight = highlight == .rect
+        for button in styleButtons { button.isHidden = !showsLineStyle }
+        setNeedsLayout()
+        for (index, option) in LineStyle.allCases.enumerated() where styleButtons.indices.contains(index) {
+            let button = styleButtons[index]
+            let on = option == style
+            BarChrome.chip(button, on: on)
+            button.accessibilityValue = on ? "selected" : nil
+            if on { button.accessibilityTraits.insert(.selected) } else { button.accessibilityTraits.remove(.selected) }
+        }
         BarChrome.chip(ball, on: penType == .ball)
         ball.setTitleColor(penType == .ball ? BarChrome.onAccent : BarChrome.ink, for: .normal)
         BarChrome.chip(fountain, on: penType == .fountain)
@@ -123,6 +156,10 @@ final class ToolPopover: UIView {
         }
     }
 
+    func styleButton(_ index: Int) -> UIButton? {
+        styleButtons.indices.contains(index) ? styleButtons[index] : nil
+    }
+
     func shapeButton(_ index: Int) -> UIButton? {
         shapeButtons.indices.contains(index) ? shapeButtons[index] : nil
     }
@@ -131,49 +168,84 @@ final class ToolPopover: UIView {
         highlightButtons.indices.contains(index) ? highlightButtons[index] : nil
     }
 
+    /// Card width: 372 pt, narrower only when the window is (compact Split View).
+    static func cardWidth(for available: CGFloat) -> CGFloat {
+        available > 0 ? min(372, max(280, available - 16)) : 372
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = bounds.width
-        presets?.frame = CGRect(x: 12, y: 10, width: width - 24, height: 44)
-        let row2: CGFloat = mode == .shape ? 10 : 64
-        colorButton.frame = CGRect(x: 12, y: row2, width: 64, height: 44)
-        colorDot.frame = CGRect(x: 8, y: 9, width: 26, height: 26)
-        caret.frame = CGRect(x: 38, y: 12, width: 16, height: 20)
-        sizeReadout.frame = CGRect(x: 84, y: row2, width: 80, height: 44)
-        var x: CGFloat = 12
-        var y = row2 + (mode == .shape ? 0 : 54)
+        _ = arrange(width: bounds.width, apply: true)
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let width = Self.cardWidth(for: size.width)
+        return CGSize(width: width, height: arrange(width: width, apply: false))
+    }
+
+    /// Lays the rows out top to bottom and returns the card height. `apply: false` only measures.
+    /// Pen: favourites, colour + size, line style, ball / fountain, stabiliser.
+    /// Highlighter: favourites, colour + size, line style (not for Box), freehand / straight / box.
+    /// Shapes: the shape kinds, then the line style (shapes use the pen's).
+    private func arrange(width: CGFloat, apply: Bool) -> CGFloat {
+        func place(_ view: UIView?, _ rect: CGRect) {
+            if apply { view?.frame = rect }
+        }
+        var y: CGFloat = 10
         if mode == .shape {
-            y = 10
+            var x: CGFloat = 12
+            let font = UIFont.systemFont(ofSize: 14, weight: .medium)
             for button in shapeButtons {
                 let title = button.title(for: .normal) ?? ""
-                let w = max(64, (title as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 14, weight: .medium)]).width + 20)
+                let w = max(64, (title as NSString).size(withAttributes: [.font: font]).width + 20)
                 if x + w > width - 12 {
                     x = 12
                     y += 40
                 }
-                button.frame = CGRect(x: x, y: y, width: w, height: 36)
+                place(button, CGRect(x: x, y: y, width: w, height: 36))
                 x += w + 6
             }
-        } else if mode == .highlighter {
-            x = 12
-            y = row2 + 54
-            for button in highlightButtons {
-                button.frame = CGRect(x: x, y: y, width: 96, height: 36)
-                x += 102
-            }
+            y += 36 + 8
         } else {
-            ball.frame = CGRect(x: 12, y: y, width: 96, height: 36)
-            fountain.frame = CGRect(x: 114, y: y, width: 124, height: 36)
-            stabilizer.frame = CGRect(x: 12, y: y + 42, width: width - 24, height: 36)
+            place(presets, CGRect(x: 12, y: y, width: width - 24, height: 44))
+            y = 64
+            place(colorButton, CGRect(x: 12, y: y, width: 64, height: 44))
+            place(colorDot, CGRect(x: 8, y: 9, width: 26, height: 26))
+            place(caret, CGRect(x: 38, y: 12, width: 16, height: 20))
+            place(sizeReadout, CGRect(x: 84, y: y, width: width - 96, height: 44))
+            y += 50
         }
-    }
 
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        switch mode {
-        case .shape: return CGSize(width: 372, height: 148)
-        case .highlighter: return CGSize(width: 372, height: 168)
-        default: return CGSize(width: 372, height: 210)
+        let gap: CGFloat = 6
+        var x: CGFloat = 12
+        if showsLineStyle {
+            let count = CGFloat(styleButtons.count)
+            let segment = floor((width - 24 - gap * (count - 1)) / count)
+            for button in styleButtons {
+                place(button, CGRect(x: x, y: y, width: segment, height: 36))
+                x += segment + gap
+            }
+            y += 36 + 8
         }
+
+        if mode == .highlighter {
+            let hlCount = CGFloat(max(1, highlightButtons.count))
+            let w = floor((width - 24 - gap * (hlCount - 1)) / hlCount)
+            x = 12
+            for button in highlightButtons {
+                place(button, CGRect(x: x, y: y, width: w, height: 36))
+                x += w + gap
+            }
+            y += 36
+        } else if mode != .shape {
+            place(ball, CGRect(x: 12, y: y, width: 96, height: 36))
+            place(fountain, CGRect(x: 114, y: y, width: 124, height: 36))
+            place(stabilizer, CGRect(x: 12, y: y + 42, width: width - 24, height: 36))
+            y += 42 + 36
+        } else {
+            y -= 8
+        }
+        return y + 14
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -197,6 +269,7 @@ final class ToolPopover: UIView {
         let highlight = tool == .highlighter
         colorButton.isHidden = tool == .shape
         sizeReadout.isHidden = tool == .shape
+        for button in styleButtons { button.isHidden = !showsLineStyle }
         ball.isHidden = !pen
         fountain.isHidden = !pen
         stabilizer.isHidden = !pen

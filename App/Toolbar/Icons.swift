@@ -22,6 +22,45 @@ enum ToolbarIcon {
     static let show = glyph(showIcon)
     static let share = glyph(shareIcon)
 
+    static let styleSolid = strokeStyleGlyph(.solid)
+    static let styleDot = strokeStyleGlyph(.dot)
+    static let styleDash = strokeStyleGlyph(.dash)
+    static let styleDashDot = strokeStyleGlyph(.dashdot)
+
+    static func lineStyle(_ style: LineStyle) -> UIImage {
+        switch style {
+        case .solid: return styleSolid
+        case .dot: return styleDot
+        case .dash: return styleDash
+        case .dashdot: return styleDashDot
+        }
+    }
+
+    /// The line-style picker's preview (32×12 pt template), drawn like the web's `LinePreview`:
+    /// a 3 pt round-capped line, dots that are dots.
+    private static func strokeStyleGlyph(_ style: LineStyle) -> UIImage {
+        let size = CGSize(width: 32, height: 12)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(3)
+            cg.setLineCap(.round)
+            switch style {
+            case .solid: cg.setLineDash(phase: 0, lengths: [])
+            case .dot: cg.setLineDash(phase: 0, lengths: [0, 6])
+            case .dash: cg.setLineDash(phase: 0, lengths: [8, 5])
+            case .dashdot: cg.setLineDash(phase: 0, lengths: [8, 5, 0, 5])
+            }
+            cg.move(to: CGPoint(x: 3, y: 6))
+            cg.addLine(to: CGPoint(x: 29, y: 6))
+            cg.strokePath()
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+
     private static func glyph(_ ops: [IconOp], dash: [IconOp] = []) -> UIImage {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
         let format = UIGraphicsImageRendererFormat()
