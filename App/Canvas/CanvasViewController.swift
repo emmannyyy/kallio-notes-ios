@@ -1175,8 +1175,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     /// Whiteboard: no page number, page jump, page sidebar or page commands; the desk is the
     /// paper's colour, so growing the board never shows an edge (web #30).
-    private func applyWhiteboardChrome() {
+    func applyWhiteboardChrome() {
         let on = document.isWhiteboard
+        // Before the toolbar rebuilds its File menu: no Pages section on a whiteboard.
+        FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
         indicator.isHidden = on
         toolbar.setWhiteboard(on)
         view.backgroundColor = on ? .white : UIColor(white: 0.93, alpha: 1)
@@ -2025,7 +2027,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         rasterizer.cancelAll()
         previews.removeAll()
         rasterizer.backdrops.removeAll()
+        if scrollView.isWhiteboard, !document.isWhiteboard, let page = document.pages.first {
+            // The Whiteboard layer was renamed or deleted: it is an ordinary notebook now
+            // (web #30). Its open page may be far larger than the file's; settle on the
+            // content size so the model and the file agree and no ink falls off the page.
+            let saved = Whiteboard.savedSize(page, measure: measureTextBox)
+            page.setSize(width: saved.width, height: saved.height)
+        }
         scrollView.relayout(document)
+        applyWhiteboardChrome()
         lastFrameKey = nil
         cachedStrokeCounts = nil
     }

@@ -87,6 +87,9 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
 
     /// Rebuild page views after insert, delete, move, or their undo. Keeps the zoom and the centre.
     func relayout(_ document: XoppDocument) {
+        // A layer rename can turn a whiteboard into an ordinary notebook, or undo it back.
+        isWhiteboard = document.isWhiteboard
+        alwaysBounceHorizontal = isWhiteboard
         let zoom = zoomScale
         let center = zoom1Point(bounds: bounds, offset: contentOffset)
         applyingFit = true
@@ -177,7 +180,6 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         placements = layout.pages
         let place = layout.pages[0]
         let zoom = max(zoomScale, 0.0001)
-        let savedOffset = contentOffset
         let outer = applyingFit
         applyingFit = true
         CATransaction.begin()
@@ -190,8 +192,9 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         )
         pageView.frame = CGRect(x: place.x, y: place.y, width: place.width, height: place.height)
         CATransaction.commit()
+        // The top-left corner is fixed and the board is never centred, so the offset is
+        // unchanged; it is not written again, which would cut a fling short.
         contentSize = contentView.frame.size
-        contentOffset = savedOffset
         snapPageOrigins()
         applyingFit = outer
         return true

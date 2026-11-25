@@ -281,7 +281,9 @@ extension CanvasViewController {
         coordinator.pushStructure(step, pages: Array(document.pages.indices))
         cachedStrokeCounts = nil
         flushPageIndexCaches()
-        if let focus, document.pages.indices.contains(focus) {
+        if document.isWhiteboard {
+            // One page: a layer change keeps the user's place on the board.
+        } else if let focus, document.pages.indices.contains(focus) {
             scrollView.revealPage(focus)
         } else if !document.pages.isEmpty, scrollView.pageNearestCenter >= document.pages.count {
             scrollView.revealPage(document.pages.count - 1)
