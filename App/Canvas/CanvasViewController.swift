@@ -244,16 +244,32 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             let first = fittedWidth < 0
             let center = first ? nil : scrollView.zoom1Point(bounds: previousBounds, offset: previousOffset)
             scrollView.performWithoutEvents {
-                if widthChanged || scaleChanged {
+                if document.isWhiteboard {
+                    // A whiteboard opens at 100 % from its top-left corner and keeps the
+                    // user's zoom on rotation (web #30).
                     fittedWidth = scrollView.bounds.width
-                    scrollView.fitWidth()
+                    if first {
+                        scrollView.openBoardAtStart()
+                    } else if let center {
+                        scrollView.restoreViewportCenter(to: center)
+                    }
+                    scrollView.growBoardIfNeeded()
+                    if let center, !first {
+                        scrollView.restoreViewportCenter(to: center)
+                    }
+                    scrollView.snapPageOrigins()
+                } else {
+                    if widthChanged || scaleChanged {
+                        fittedWidth = scrollView.bounds.width
+                        scrollView.fitWidth()
+                    }
+                    if first {
+                        scrollView.pinToTop()
+                    } else if let center {
+                        scrollView.restoreViewportCenter(to: center)
+                    }
+                    scrollView.snapPageOrigins()
                 }
-                if first {
-                    scrollView.pinToTop()
-                } else if let center {
-                    scrollView.restoreViewportCenter(to: center)
-                }
-                scrollView.snapPageOrigins()
             }
             fittedHeight = scrollView.bounds.height
             fittedScale = scale
@@ -283,6 +299,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     func sync(_ event: ViewportEvent, refreshPreviews: Bool = true) {
         // No new tiles while the nib is down. The page cannot move, and a re-tile would blink.
         if penDown { return }
+        // Whiteboard: keep board past the view (not mid-pinch; the settle grows it).
+        if event != .zooming {
+            scrollView.growBoardIfNeeded()
+        }
         textTool?.relayout()
         if event == .settled {
             scrollView.snapPageOrigins()
@@ -420,6 +440,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
         guard document.pages.indices.contains(page) else { return [] }
+        // A whiteboard has no full-page bitmap: its cost must follow the ink on screen, not the
+        // size of the board (web #30). Tiles paint on the white page view.
+        if document.isWhiteboard { return [] }
         let revision = document.pages[page].revision
         let structure = document.structureGeneration
         if let image = previews.image(page: page, revision: revision, structure: structure) {
@@ -519,6 +542,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let index = TileIndex(column: key.column, row: key.row)
         guard let record = pageView.tiles.records[index] else { return }
         guard PageRasterizer.TileKey.scaleKey(for: record.scale) == key.scaleKey else { return }
+        // Painted before a whiteboard edge tile grew: the bitmap is the old, shorter size.
+        if image.width != tilePixels(record.region.width, scale: record.scale)
+            || image.height != tilePixels(record.region.height, scale: record.scale) {
+            markFrameDirty()
+            sync(.settled, refreshPreviews: false)
+            return
+        }
         pageView.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop, revision: key.revision)
         tileEpoch += 1
         noteHoldTile(page: key.page, index: index)
@@ -858,6 +888,24 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return nil
     }
 
+    /// UI tests: painted whiteboard tiles that show ink (a stroke's box meets the tile).
+    private func boardInkTiles() -> Int {
+        guard document.isWhiteboard, let pageView = scrollView.pageViews.first else { return -1 }
+        let boxes = pageView.page.layers.flatMap(\.elements).compactMap { element -> CGRect? in
+            guard case .stroke(let stroke) = element, let b = strokeBox(stroke) else { return nil }
+            return CGRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY)
+        }
+        return pageView.tiles.records.values.filter { record in
+            record.image != nil && boxes.contains { $0.intersects(record.region) }
+        }.count
+    }
+
+    /// UI tests: the size a whiteboard would be saved at now.
+    private func boardSavedSize() -> (width: Double, height: Double)? {
+        guard document.isWhiteboard, let page = document.pages.first else { return nil }
+        return Whiteboard.savedSize(page, measure: measureTextBox)
+    }
+
     func publishDebug() {
         guard debug.uiTest else { return }
         let values = counters.snapshot
@@ -891,7 +939,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "stabilizer": stabilizerLevel.rawValue,
             "penSeen": penSeen,
             "zoom": Double(scrollView.zoomScale),
+            "offsetX": Double(scrollView.contentOffset.x),
             "offsetY": Double(scrollView.contentOffset.y),
+            "isWhiteboard": document.isWhiteboard,
+            "pageWidth": document.pages.first?.width ?? 0,
+            "pageHeight": document.pages.first?.height ?? 0,
+            "tileBytes": scrollView.pageViews.reduce(0) { $0 + $1.tiles.bytes },
+            "boardFileWidth": Double(document.pages.first?.node.value(forAttribute: "width") ?? "") ?? -1,
+            "boardFileHeight": Double(document.pages.first?.node.value(forAttribute: "height") ?? "") ?? -1,
+            "boardSavedWidth": boardSavedSize()?.width ?? -1,
+            "boardSavedHeight": boardSavedSize()?.height ?? -1,
+            "boardInkTiles": boardInkTiles(),
             "pageScreenX": scrollView.pageViews.first.map { Double($0.convert($0.bounds, to: nil).minX) } ?? 0,
             "pageScreenY": scrollView.pageViews.first.map { Double($0.convert($0.bounds, to: nil).minY) } ?? 0,
             "screenScale": Double(scrollView.screenScale),
@@ -1111,7 +1169,20 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(showToolbarButton)
         setupInk()
         wireToolbarActions()
+        applyWhiteboardChrome()
         applyToolbarHidden()
+    }
+
+    /// Whiteboard: no page number, page jump, page sidebar or page commands; the desk is the
+    /// paper's colour, so growing the board never shows an edge (web #30).
+    private func applyWhiteboardChrome() {
+        let on = document.isWhiteboard
+        indicator.isHidden = on
+        toolbar.setWhiteboard(on)
+        view.backgroundColor = on ? .white : UIColor(white: 0.93, alpha: 1)
+        if on {
+            pageSidebar.isHidden = true
+        }
     }
 
     private func wireToolbarActions() {
@@ -1139,7 +1210,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         toolbar.onZoomOut = { [weak self] in self?.zoom(by: 1 / 1.2) }
         toolbar.onZoomIn = { [weak self] in self?.zoom(by: 1.2) }
-        toolbar.onFit = { [weak self] in self?.fitWidth() }
+        toolbar.onFit = { [weak self] in self?.fitFromToolbar() }
+        toolbar.onFitContent = { [weak self] in self?.fitWhiteboardToContent() }
         toolbar.onEndEditing = { [weak self] in self?.becomeFirstResponder() }
     }
 
@@ -1151,6 +1223,25 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     func fitWidth() {
         scrollView.fitWidth()
         sync(.settled)
+    }
+
+    func fitFromToolbar() {
+        if document.isWhiteboard {
+            fitWhiteboardToContent()
+        } else {
+            fitWidth()
+        }
+    }
+
+    func fitWhiteboardToContent() {
+        guard document.isWhiteboard, let page = document.pages.first else {
+            fitWidth()
+            return
+        }
+        scrollView.fitBoard(page)
+        markFrameDirty()
+        sync(.settled)
+        publishDebug()
     }
 
     private func applyToolbarHidden() {
@@ -1340,6 +1431,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         lastFrameKey = nil
         cachedStrokeCounts = nil
         indicator.text = "1 / \(document.pages.count)"
+        applyWhiteboardChrome()
         updateMissingBanner()
         hideOpening()
         view.setNeedsLayout()
@@ -1940,6 +2032,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     static func openingDocument() -> XoppDocument {
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwWhiteboardDemo") {
+            return whiteboardDemoDocument()
+        }
+        if args.contains("-xwWhiteboard") {
+            return whiteboardDocument()
+        }
         if args.contains("-xwBlank") {
             return blankLinedDocument()
         }
@@ -1958,6 +2056,38 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             return milestoneLinedDocument(pageCount: count)
         }
         return milestoneLinedDocument()
+    }
+
+    /// UI tests and screenshots: a small mind map near the start and one idea far out.
+    static func whiteboardDemoDocument() -> XoppDocument {
+        let doc = whiteboardDocument()
+        let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        let red = Rgba(r: 0xdc, g: 0x26, b: 0x26)
+        let green = Rgba(r: 0x16, g: 0xa3, b: 0x4a)
+        let centre = Pt(x: 430, y: 420)
+        var elements: [Element] = [
+            .stroke(shapeStroke(.ellipse, Pt(x: 300, y: 360), Pt(x: 560, y: 480), ink, 2.26)),
+            createText(x: 338, y: 404, text: "Revision plan", font: "Sans", size: 24, color: ink),
+            .stroke(highlightStroke(.line, Pt(x: 336, y: 432), Pt(x: 524, y: 432), Rgba(r: 0xff, g: 0xff, b: 0x00, a: 0x80), 8.5)),
+        ]
+        let nodes: [(Pt, String, Rgba)] = [
+            (Pt(x: 120, y: 160), "Kinematics", red),
+            (Pt(x: 620, y: 150), "Forces", green),
+            (Pt(x: 110, y: 700), "Energy", green),
+            (Pt(x: 640, y: 720), "Waves", red),
+        ]
+        for (at, label, color) in nodes {
+            elements.append(.stroke(shapeStroke(.rect, at, Pt(x: at.x + 180, y: at.y + 70), color, 1.41)))
+            elements.append(createText(x: at.x + 18, y: at.y + 20, text: label, font: "Sans", size: 20, color: color))
+            let end = Pt(x: at.x + 90, y: at.y < centre.y ? at.y + 70 : at.y)
+            elements.append(.stroke(shapeStroke(.arrow, centre, end, ink, 1.41)))
+        }
+        let far = Pt(x: 2300, y: 1700)
+        elements.append(.stroke(shapeStroke(.arrow, Pt(x: 560, y: 440), far, ink, 1.41)))
+        elements.append(.stroke(shapeStroke(.ellipse, Pt(x: far.x - 20, y: far.y - 10), Pt(x: far.x + 220, y: far.y + 80), red, 2.26)))
+        elements.append(createText(x: far.x + 20, y: far.y + 22, text: "Far idea", font: "Sans", size: 24, color: red))
+        _ = try? insertElements(doc, pageIndex: 0, elements: elements)
+        return doc
     }
 
     private func offscreenTileCount() -> Int {

@@ -152,7 +152,8 @@ public enum XournalExport {
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> ExportedFile {
-        try buildXournalFile(
+        document.saver.prepareWhiteboard(document)
+        return try buildXournalFile(
             xml: document.xml,
             title: title,
             assets: assets,

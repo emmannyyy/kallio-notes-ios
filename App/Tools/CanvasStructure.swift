@@ -29,6 +29,7 @@ extension CanvasViewController {
             guard let self else { return false }
             return self.currentPageIndex < self.document.pages.count - 1
         }
+        FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
         if let button = toolbar.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "toolbar-pages" }),
            button.allTargets.isEmpty {
             button.addTarget(self, action: #selector(togglePageSidebar), for: .touchUpInside)
@@ -55,6 +56,11 @@ extension CanvasViewController {
     }
 
     @objc func togglePageSidebar() {
+        // A whiteboard has no pages to list (web #30).
+        if document.isWhiteboard {
+            pageSidebar.isHidden = true
+            return
+        }
         pageSidebar.isHidden.toggle()
         if !pageSidebar.isHidden { refreshStructureChrome() }
     }
@@ -97,6 +103,7 @@ extension CanvasViewController {
     }
 
     func runPageCommand(_ command: PageCommand, page explicit: Int? = nil) {
+        if document.isWhiteboard, command != .layers { return }
         let page = explicit ?? currentPageIndex
         switch command {
         case .insertBefore:

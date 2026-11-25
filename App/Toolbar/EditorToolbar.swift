@@ -33,6 +33,7 @@ final class EditorToolbar: UIView {
     var onZoomOut: (() -> Void)?
     var onZoomIn: (() -> Void)?
     var onFit: (() -> Void)?
+    var onFitContent: (() -> Void)?
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
@@ -56,6 +57,9 @@ final class EditorToolbar: UIView {
     private let rulerButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
+    /// Whiteboard only (web #30): takes the page-jump field's place.
+    private let fitContentButton = UIButton(type: .system)
+    private var whiteboard = false
     private let hideButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
     private var shareBusy = false
@@ -89,6 +93,8 @@ final class EditorToolbar: UIView {
         icon(rulerButton, ToolbarIcon.ruler, "Ruler", "tool-ruler")
         icon(undoButton, ToolbarIcon.undo, "Undo", "undo")
         icon(redoButton, ToolbarIcon.redo, "Redo", "redo")
+        icon(fitContentButton, ToolbarIcon.fitContent, "Fit to content", "fit-to-content")
+        fitContentButton.isHidden = true
         icon(hideButton, ToolbarIcon.hide, "Hide toolbar", "hide-toolbar")
         icon(shareButton, ToolbarIcon.share, "Share", "toolbar-share")
         shareButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -98,11 +104,12 @@ final class EditorToolbar: UIView {
         rulerButton.addTarget(self, action: #selector(rulerTapped), for: .touchUpInside)
         undoButton.addTarget(self, action: #selector(undoTapped), for: .touchUpInside)
         redoButton.addTarget(self, action: #selector(redoTapped), for: .touchUpInside)
+        fitContentButton.addTarget(self, action: #selector(fitContentTapped), for: .touchUpInside)
         hideButton.addTarget(self, action: #selector(hideTapped), for: .touchUpInside)
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, rulerButton, undoButton, redoButton, pages, zoom, hideButton, shareButton] {
+        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, rulerButton, undoButton, redoButton, pages, fitContentButton, zoom, hideButton, shareButton] {
             addSubview(view)
         }
         addSubview(pill)
@@ -229,6 +236,17 @@ final class EditorToolbar: UIView {
         zoom.setLabel("\(percent)%")
     }
 
+    /// A whiteboard has no pages: no page sidebar button or page jump; Fit to content instead.
+    func setWhiteboard(_ on: Bool) {
+        whiteboard = on
+        pagesButton.isHidden = on
+        pages.isHidden = on
+        fitContentButton.isHidden = !on
+        zoom.setWhiteboard(on)
+        rebuildMenu()
+        setNeedsLayout()
+    }
+
     var shareAnchor: UIView { shareButton }
     var isShareMenuOpen: Bool { !sharePopover.isHidden }
 
@@ -257,7 +275,9 @@ final class EditorToolbar: UIView {
             x += width + gap
         }
         place(documents, 44)
-        place(pagesButton, 44)
+        if !whiteboard {
+            place(pagesButton, 44)
+        }
         place(fileButton, 44)
         let leftEnd = x
 
@@ -268,9 +288,15 @@ final class EditorToolbar: UIView {
         let zoomWidth: CGFloat = wide ? 64 : 56
         zoom.frame = CGRect(x: hideButton.frame.minX - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
         let pagesWidth: CGFloat = wide ? 88 : 74
-        pages.frame = CGRect(x: zoom.frame.minX - gap - pagesWidth, y: y, width: pagesWidth, height: 44)
+        let pageSlot = whiteboard ? fitContentButton : pages
+        pageSlot.frame = CGRect(
+            x: zoom.frame.minX - gap - (whiteboard ? 44 : pagesWidth),
+            y: y,
+            width: whiteboard ? 44 : pagesWidth,
+            height: 44
+        )
         let undoGap: CGFloat = wide ? 8 : 2
-        redoButton.frame = CGRect(x: pages.frame.minX - undoGap - 44, y: y, width: 44, height: 44)
+        redoButton.frame = CGRect(x: pageSlot.frame.minX - undoGap - 44, y: y, width: 44, height: 44)
         undoButton.frame = CGRect(x: redoButton.frame.minX - 2 - 44, y: y, width: 44, height: 44)
         let rightStart = undoButton.frame.minX - undoGap
 
@@ -619,6 +645,10 @@ final class EditorToolbar: UIView {
     }
     @objc private func undoTapped() { onUndo?() }
     @objc private func redoTapped() { onRedo?() }
+    @objc private func fitContentTapped() {
+        closeShareMenu()
+        onFitContent?()
+    }
     @objc private func hideTapped() {
         closeShareMenu()
         onHide?()

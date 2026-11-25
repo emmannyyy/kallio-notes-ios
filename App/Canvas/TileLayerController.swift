@@ -100,12 +100,22 @@ final class TileLayerController {
         for spec in specs {
             let frame = Self.deviceFrame(spec)
             if let record = records[spec.index] {
+                // A whiteboard edge tile that was cut short at the page edge grows with the
+                // page. Its bitmap no longer covers the region, so it is painted again.
+                let resized = abs(record.region.width - spec.region.width) > 0.0001
+                    || abs(record.region.height - spec.region.height) > 0.0001
                 record.layer.frame = frame
                 record.layer.contentsScale = spec.scale
                 record.region = spec.region
                 record.scale = spec.scale
                 record.inMargin = spec.inMargin
-                if let shown = record.imageScale, abs(shown - spec.scale) > 0.0001 {
+                if resized {
+                    record.imageScale = nil
+                    record.imageRevision = nil
+                    record.image = nil
+                    record.bytes = 0
+                    record.layer.contents = nil
+                } else if let shown = record.imageScale, abs(shown - spec.scale) > 0.0001 {
                     record.imageScale = nil
                     record.image = nil
                     record.bytes = 0

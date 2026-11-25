@@ -141,6 +141,66 @@ public func blankLinedDocument() -> XoppDocument {
     blankDocument(style: .lined, orientation: .portrait)
 }
 
+/// A new infinite whiteboard (xournal-web#30): one plain white page, marked by its layer
+/// name. Desktop Xournal++ opens it as one large page. Matches xournal-web `whiteboardDocument`.
+public func whiteboardDocument() -> XoppDocument {
+    let w = Whiteboard.startWidth
+    let h = Whiteboard.startHeight
+    let background = XmlElement(
+        name: "background",
+        attrs: [
+            XmlAttr(name: "type", value: "solid"),
+            XmlAttr(name: "color", value: "#ffffffff"),
+            XmlAttr(name: "style", value: BlankPaperStyle.plain.rawValue),
+        ]
+    )
+    let layerNode = XmlElement(name: "layer", attrs: [XmlAttr(name: "name", value: Whiteboard.layerName)])
+    let pageNode = XmlElement(
+        name: "page",
+        attrs: [
+            XmlAttr(name: "width", value: formatCreateNumber(w)),
+            XmlAttr(name: "height", value: formatCreateNumber(h)),
+        ],
+        children: [
+            .text(XmlText("\n")),
+            .element(background),
+            .text(XmlText("\n")),
+            .element(layerNode),
+            .text(XmlText("\n")),
+        ]
+    )
+    let titleNode = XmlElement(name: "title", children: [.text(XmlText(xoppTitle))])
+    let root = XmlElement(
+        name: "xournal",
+        attrs: [
+            XmlAttr(name: "creator", value: "xournal-ios"),
+            XmlAttr(name: "fileversion", value: "4"),
+        ],
+        children: [
+            .text(XmlText("\n")),
+            .element(titleNode),
+            .text(XmlText("\n")),
+            .element(pageNode),
+            .text(XmlText("\n")),
+        ]
+    )
+    let layer = Layer(name: Whiteboard.layerName, elements: [], node: layerNode, visible: true)
+    let page = Page(
+        width: w,
+        height: h,
+        background: .solid(color: white, style: BlankPaperStyle.plain.rawValue, config: ""),
+        layers: [layer],
+        node: pageNode
+    )
+    return XoppDocument(
+        creator: "xournal-ios",
+        fileversion: 4,
+        title: xoppTitle,
+        pages: [page],
+        xml: XmlDocument(declaration: xoppDeclaration, root: root)
+    )
+}
+
 /// One PDF-background page per PDF page. `pageno` in the file is 1-based.
 public func documentFromPdf(filename: String, pages: [(width: Double, height: Double)]) -> XoppDocument {
     var pageModels: [Page] = []

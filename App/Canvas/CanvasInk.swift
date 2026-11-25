@@ -1331,7 +1331,7 @@ extension CanvasViewController {
 
     @objc func keyFit() {
         guard !EditorKeyCommands.typing(view) else { return }
-        fitWidth()
+        fitFromToolbar()
     }
 
     @objc func keyReturn() {

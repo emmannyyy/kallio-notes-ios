@@ -21,6 +21,7 @@ enum ToolbarIcon {
     static let hide = glyph(hideIcon)
     static let show = glyph(showIcon)
     static let share = glyph(shareIcon)
+    static let fitContent = glyph(fitContentIcon)
 
     private static func glyph(_ ops: [IconOp], dash: [IconOp] = []) -> UIImage {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
@@ -260,6 +261,13 @@ private let shareIcon: [IconOp] = [
     .line(19, 12),
     .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 17.5, y: 10.5, relative: false),
     .line(16, 10.5),
+]
+private let fitContentIcon: [IconOp] = [
+    .move(4.5, 9), .line(4.5, 4.5), .line(9, 4.5),
+    .move(15, 4.5), .line(19.5, 4.5), .line(19.5, 9),
+    .move(19.5, 15), .line(19.5, 19.5), .line(15, 19.5),
+    .move(9, 19.5), .line(4.5, 19.5), .line(4.5, 15),
+    .rounded(9, 9, 6, 6, 1.2),
 ]
 
 enum BarChrome {
