@@ -114,6 +114,13 @@ final class StrokeStyleUITests: XCTestCase {
         openOptions(app, "tool-highlighter")
         XCTAssertTrue(app.buttons["line-style-dashdot"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["line-style-dashdot"].value as? String, "selected")
+
+        // Leave both tools on Solid so later -xwKeepPrefs tests start from the default.
+        app.buttons["line-style-solid"].tap()
+        XCTAssertTrue(waitUntil(debug) { $0["highlighterStyle"] as? String == "solid" }, debug.label)
+        openOptions(app, "tool-pen")
+        app.buttons["line-style-solid"].tap()
+        XCTAssertTrue(waitUntil(debug) { $0["penStyle"] as? String == "solid" }, debug.label)
     }
 
     func testCapturePenOptionsScreenshots() throws {

@@ -80,7 +80,12 @@ extension CanvasViewController {
             self.publishDebug()
         }
         toolbar.onStyle = { [weak self] style in
-            guard let self, !self.penDown, self.editorTool != .laser else { return }
+            guard let self else { return }
+            guard !self.penDown, self.editorTool != .laser else {
+                // Refused mid-stroke: put the card back on the style the tool is really using.
+                self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
+                return
+            }
             self.inkStyle = style
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
@@ -1098,7 +1103,7 @@ extension CanvasViewController {
                     "points": stroke.points.count,
                     "width": formatStrokeWidth(stroke),
                     "style": formatLineStyle(stroke.dashes) ?? "solid",
-                    "dashes": stroke.dashes,
+                    "dashes": stroke.dashes.filter(\.isFinite), // JSONSerialization throws on inf/nan
                     "x0": first.x,
                     "y0": first.y,
                     "x1": last.x,

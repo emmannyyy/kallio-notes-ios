@@ -208,18 +208,10 @@ private func drawNoPressure(
     ctx.strokePath()
 }
 
-/// Distance along `span` from its first point to point `to`.
-private func lengthTo(_ span: StrokePointSpan, _ to: Int) -> Double {
-    var total = 0.0
-    var index = 1
-    while index <= to && index < span.count {
-        total += hypot(span[index].x - span[index - 1].x, span[index].y - span[index - 1].y)
-        index += 1
-    }
-    return total
-}
-
 private func drawPressure(_ ctx: CGContext, dashes: [Double], dashPhase: Double, span: StrokePointSpan) {
+    // Arc length from span[0] to span[walked], advanced once over the whole stroke (portions are in order).
+    var along = 0.0
+    var walked = 0
     for (portion, start) in pressurePortions(span) where portion.count >= 2 {
         let first = portion[0]
         let last = portion[portion.count - 1]
@@ -234,7 +226,11 @@ private func drawPressure(_ ctx: CGContext, dashes: [Double], dashPhase: Double,
             )
         } else if dashesPaint(dashes) {
             // The pattern runs on along the whole stroke, across pressure gaps, like the PDF export.
-            addDashedContour(ctx, portion, dashes, phase: dashPhase + lengthTo(span, start))
+            while walked < start {
+                along += hypot(span[walked + 1].x - span[walked].x, span[walked + 1].y - span[walked].y)
+                walked += 1
+            }
+            addDashedContour(ctx, portion, dashes, phase: dashPhase + along)
         } else {
             addContour(ctx, portion)
         }
