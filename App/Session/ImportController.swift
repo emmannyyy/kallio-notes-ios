@@ -5,8 +5,11 @@ import UniformTypeIdentifiers
 final class ImportController: NSObject, UIDocumentPickerDelegate {
     var onPick: ((URL) -> Void)?
     var onPickMultiple: (([URL]) -> Void)?
+    /// "New from PDF": a new notebook, never an attach to the open one.
+    var onPickPDF: ((URL) -> Void)?
     var onCancel: (() -> Void)?
     private var expectingMultiple = false
+    private var expectingNewPDF = false
 
     func presentNotebooks(from controller: UIViewController) {
         let xopp = UTType("com.studyszn.xopp") ?? .data
@@ -22,10 +25,12 @@ final class ImportController: NSObject, UIDocumentPickerDelegate {
 
     func presentPDF(from controller: UIViewController) {
         present(types: [.pdf], multiple: false, from: controller)
+        expectingNewPDF = true
     }
 
     private func present(types: [UTType], multiple: Bool, from controller: UIViewController) {
         expectingMultiple = multiple
+        expectingNewPDF = false
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = multiple
@@ -34,14 +39,19 @@ final class ImportController: NSObject, UIDocumentPickerDelegate {
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         expectingMultiple = false
+        expectingNewPDF = false
         onCancel?()
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         let multi = expectingMultiple
+        let newPDF = expectingNewPDF
         expectingMultiple = false
+        expectingNewPDF = false
         guard !urls.isEmpty else { return }
-        if multi {
+        if newPDF, let first = urls.first, let onPickPDF {
+            onPickPDF(first)
+        } else if multi {
             onPickMultiple?(urls)
         } else if let first = urls.first {
             onPick?(first)

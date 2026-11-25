@@ -114,7 +114,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private let debugDrawButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
     private let missingLabel = UILabel()
+    /// Own strip under the toolbar for the missing-PDF reminder. The canvas is inset below it.
+    private let missingStrip = MissingPdfStrip()
     private let missingOverlay = MissingPdfOverlayView()
+    /// The missing-PDF or page-count dialog is up: the canvas, toolbar and shortcuts ignore input.
+    private(set) var editorModal = false
+    private var modalSavedRecognizers: [ObjectIdentifier: Bool] = [:]
     private let openingOverlay = UIView()
     private let openingLabel = UILabel()
     private var missingBannerDismissed = false
@@ -746,8 +751,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
         toolbar.frame = CGRect(x: 0, y: top, width: width, height: EditorToolbar.barHeight)
         shareScrim.frame = view.bounds
+        let stripTop = top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
+        let stripHeight = missingStripHeight
+        missingStrip.frame = CGRect(x: 0, y: stripTop, width: width, height: stripHeight)
+        layoutMissingStrip()
         let bannerSize = shareBanner.sizeThatFits(view.bounds.size)
-        let bannerY = top + (toolbar.isHidden ? 10 : EditorToolbar.barHeight + 8)
+        let bannerY = stripTop + stripHeight + (toolbar.isHidden ? 10 : 8)
         shareBanner.frame = CGRect(
             x: max(12, (width - bannerSize.width) / 2),
             y: bannerY,
@@ -770,12 +779,35 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         exportButton.frame = CGRect(x: width - 250, y: rightChromeY, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: rightChromeY, width: 72, height: 32)
         shareButton.frame = CGRect(x: 12, y: view.bounds.height - bottom - 48, width: 88, height: 32)
-        missingLabel.frame = CGRect(x: 12, y: chromeY + 40, width: max(120, width - 252), height: 36)
-        pickPdfButton.frame = CGRect(x: width - 232, y: chromeY + 40, width: 124, height: 32)
-        dismissMissingButton.frame = CGRect(x: width - 100, y: chromeY + 40, width: 88, height: 32)
         missingOverlay.frame = view.bounds
         openingOverlay.frame = view.bounds
         openingLabel.frame = CGRect(x: 24, y: view.bounds.midY - 24, width: width - 48, height: 48)
+        keepModalOnTop()
+    }
+
+    /// Height the reminder strip takes from the canvas. Zero when it is hidden.
+    private var missingStripHeight: CGFloat {
+        missingStrip.isHidden ? 0 : MissingPdfStrip.height
+    }
+
+    /// Label on the left, `Choose PDF` and `Dismiss` on the right. With the toolbar hidden the
+    /// right edge leaves room for the Show toolbar button.
+    private func layoutMissingStrip() {
+        let bounds = missingStrip.bounds
+        guard !missingStrip.isHidden, bounds.height > 0 else { return }
+        let trailing: CGFloat = toolbar.isHidden ? 68 : 12
+        let buttonY = (bounds.height - 32) / 2
+        var right = bounds.width - trailing
+        if !dismissMissingButton.isHidden {
+            dismissMissingButton.frame = CGRect(x: right - 88, y: buttonY, width: 88, height: 32)
+            right -= 88 + 8
+        }
+        if !pickPdfButton.isHidden {
+            pickPdfButton.frame = CGRect(x: right - 124, y: buttonY, width: 124, height: 32)
+            right -= 124 + 12
+        }
+        let labelX: CGFloat = 16
+        missingLabel.frame = CGRect(x: labelX, y: 4, width: max(80, right - labelX), height: bounds.height - 8)
     }
 
     private func strokeCounts() -> [Int] {
@@ -885,6 +917,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "rulerX": rulerController?.model?.x ?? -1,
             "rulerY": rulerController?.model?.y ?? -1,
             "insetTop": Double(scrollView.contentInset.top),
+            "editorModal": editorModal,
+            "missingStripHeight": Double(missingStripHeight),
+            "missingStripTop": Double(missingStrip.frame.minY),
+            "toolbarBottom": Double(toolbar.isHidden ? view.safeAreaInsets.top : toolbar.frame.maxY),
             "squiggle": squiggleEnabled,
             "fingerDraws": fingerDraws,
             "penType": penType.rawValue,
@@ -1044,7 +1080,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         missingLabel.font = .systemFont(ofSize: 13)
         missingLabel.textColor = .label
         missingLabel.numberOfLines = 2
+        missingLabel.adjustsFontSizeToFitWidth = true
+        missingLabel.minimumScaleFactor = 0.85
         missingLabel.isHidden = true
+        missingStrip.isHidden = true
         pickPdfButton.isHidden = true
         dismissMissingButton.isHidden = true
         missingOverlay.onChoosePdf = { [weak self] in self?.pickPdf() }
@@ -1066,10 +1105,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(exportButton)
         view.addSubview(printButton)
         view.addSubview(shareButton)
-        view.addSubview(missingLabel)
-        view.addSubview(pickPdfButton)
-        view.addSubview(dismissMissingButton)
+        missingStrip.addSubview(missingLabel)
+        missingStrip.addSubview(pickPdfButton)
+        missingStrip.addSubview(dismissMissingButton)
+        view.addSubview(missingStrip)
         view.addSubview(missingOverlay)
+        missingOverlay.onVisibilityChanged = { [weak self] visible in
+            self?.setEditorModal(visible)
+        }
         view.addSubview(openingOverlay)
         style(fingerButton, title: "Finger draws", identifier: "finger-draws", action: #selector(toggleFingerDraws))
         style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
@@ -1168,7 +1211,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func applyToolbarInset() {
-        let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
+        let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight) + missingStripHeight
         guard abs(scrollView.contentInset.top - top) > 0.5 else { return }
         let previous = scrollView.contentInset.top
         scrollView.contentInset.top = top
@@ -1194,7 +1237,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     override var canBecomeFirstResponder: Bool { true }
 
     override var keyCommands: [UIKeyCommand]? {
-        if EditorKeyCommands.typing(view) { return [] }
+        if editorModal || EditorKeyCommands.typing(view) { return [] }
         return EditorKeyCommands.commands()
     }
 
@@ -1236,6 +1279,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func updateMissingBanner() {
+        updateMissingBannerContents()
+        let stripVisible = !missingLabel.isHidden
+        if missingStrip.isHidden == stripVisible {
+            missingStrip.isHidden = !stripVisible
+            view.setNeedsLayout()
+        }
+    }
+
+    private func updateMissingBannerContents() {
         if pendingWrongPages {
             // The page-count dialog is showing; keep it up whatever banner is set.
             missingLabel.isHidden = true
@@ -1275,6 +1327,58 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             missingLabel.isHidden = true
             pickPdfButton.isHidden = true
             dismissMissingButton.isHidden = true
+        }
+    }
+
+    /// The missing-PDF dialog is modal for the editor: only its own buttons and drops respond.
+    /// Recognizers on the root view would still see touches that land on the dialog, so they are
+    /// switched off and restored as they were.
+    private func setEditorModal(_ on: Bool) {
+        guard on != editorModal else {
+            if on { keepModalOnTop() }
+            return
+        }
+        editorModal = on
+        if on {
+            toolbar.closeShareMenu()
+            toolbar.closePresetEditors()
+            view.endEditing(true)
+            modalSavedRecognizers = [:]
+            for recognizer in view.gestureRecognizers ?? [] {
+                modalSavedRecognizers[ObjectIdentifier(recognizer)] = recognizer.isEnabled
+                recognizer.isEnabled = false
+            }
+        } else {
+            for recognizer in view.gestureRecognizers ?? [] {
+                if let was = modalSavedRecognizers[ObjectIdentifier(recognizer)] {
+                    recognizer.isEnabled = was
+                }
+            }
+            modalSavedRecognizers = [:]
+        }
+        for interaction in view.interactions {
+            (interaction as? UIPencilInteraction)?.isEnabled = !on
+        }
+        toolbar.isUserInteractionEnabled = !on
+        scrollView.isUserInteractionEnabled = !on
+        showToolbarButton.isUserInteractionEnabled = !on
+        missingStrip.isUserInteractionEnabled = !on
+        toolbar.accessibilityElementsHidden = on
+        if on { keepModalOnTop() }
+        publishDebug()
+    }
+
+    /// The dialog sits above the toolbar and every other piece of editor chrome. Only the
+    /// opening card ("Opening the PDF…") may cover it.
+    private func keepModalOnTop() {
+        guard !missingOverlay.isHidden, let index = view.subviews.firstIndex(of: missingOverlay) else { return }
+        let covering = view.subviews[(index + 1)...].contains { item in
+            !item.isHidden && item !== openingOverlay && item !== debug.view
+        }
+        guard covering else { return }
+        view.bringSubviewToFront(missingOverlay)
+        if !openingOverlay.isHidden {
+            view.bringSubviewToFront(openingOverlay)
         }
     }
 
@@ -1535,6 +1639,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                     self.missingBannerDismissed = false
                     self.session?.missingPdf = nil
                     self.session?.refreshListing()
+                    self.session?.pdfChanged()
                     self.rasterizer.backdrops.removeAll()
                     self.rasterizer.cancelAll()
                     self.previews.drop(except: [])

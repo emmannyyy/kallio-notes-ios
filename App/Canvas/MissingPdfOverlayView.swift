@@ -15,6 +15,8 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
     var onChooseAnother: (() -> Void)?
     var onUseAnyway: (() -> Void)?
     var onDropPdf: ((URL) -> Void)?
+    /// Fired when the dialog appears or goes away, so the editor can block input behind it.
+    var onVisibilityChanged: ((Bool) -> Void)?
 
     private let card = UIView()
     private let titleLabel = UILabel()
@@ -145,11 +147,14 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
         }
         isHidden = false
         superview?.bringSubviewToFront(self)
+        onVisibilityChanged?(true)
     }
 
     func hide() {
         mode = nil
+        let wasVisible = !isHidden
         isHidden = true
+        if wasVisible { onVisibilityChanged?(false) }
     }
 
     @objc private func secondaryTapped() {
