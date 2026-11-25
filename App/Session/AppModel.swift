@@ -428,8 +428,8 @@ final class AppModel {
                 loaded.initialViewport = tabState.record(for: id)?.viewport
                 if loaded.initialPdf == nil {
                     let store = LocalStore.directory.pinned()
-                    if store.hasBackground(id: id) {
-                        loaded.initialPdf = try? PdfDocumentHandle(url: store.fileURL(id: id, name: LocalNotebookName.background))
+                    if store.hasBackground(id: id), let url = store.fileURL(id: id, name: LocalNotebookName.background) {
+                        loaded.initialPdf = try? PdfDocumentHandle(url: url)
                     }
                 }
             }
