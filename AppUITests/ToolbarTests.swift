@@ -209,9 +209,14 @@ final class ToolbarTests: XCTestCase {
             "tool-shapes", "tool-text", "tool-select", "more-tools", "tool-ruler", "undo", "redo",
             "zoom", "hide-toolbar", "toolbar-share",
         ]
+        // Under 800 pt (iPad mini portrait, Split View) the toolbar may drop Hide (it is in
+        // the File menu), then the ruler and zoom buttons; whatever is shown must not overlap.
+        let narrow = app.windows.firstMatch.frame.width < 800
+        let optional: Set<String> = narrow ? ["hide-toolbar", "tool-ruler", "zoom"] : []
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {
             let button = app.buttons[identifier]
+            if optional.contains(identifier), !button.exists { continue }
             XCTAssertTrue(button.exists && button.isHittable, identifier)
             let frame = button.frame.insetBy(dx: 1, dy: 1)
             for (other, rect) in frames where frame.intersects(rect) {

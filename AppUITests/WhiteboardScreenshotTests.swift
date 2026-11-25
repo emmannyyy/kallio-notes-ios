@@ -10,7 +10,7 @@ final class WhiteboardScreenshotTests: XCTestCase {
 
     func testWhiteboardToolbarDoesNotOverlapAndScreenshots() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-xwUITest", "1", "-xwWhiteboardDemo", "1"]
+        app.launchArguments = ["-xwUITest", "1", "-xwWhiteboardDemo", "1", "-xwHideDebugChrome", "1"]
         app.launch()
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
@@ -47,9 +47,14 @@ final class WhiteboardScreenshotTests: XCTestCase {
             "tool-shapes", "tool-text", "tool-select", "more-tools", "tool-ruler", "undo", "redo",
             "fit-to-content", "zoom", "hide-toolbar", "toolbar-share",
         ]
+        // Under 800 pt (iPad mini portrait, Split View) the toolbar may drop Hide (it is in
+        // the File menu), then the ruler and zoom buttons; whatever is shown must not overlap.
+        let narrow = app.windows.firstMatch.frame.width < 800
+        let optional: Set<String> = narrow ? ["hide-toolbar", "tool-ruler", "zoom"] : []
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {
             let button = app.buttons[identifier]
+            if optional.contains(identifier), !button.exists { continue }
             XCTAssertTrue(button.exists && button.isHittable, identifier)
             let frame = button.frame.insetBy(dx: 1, dy: 1)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(frame), "\(identifier) is off screen")

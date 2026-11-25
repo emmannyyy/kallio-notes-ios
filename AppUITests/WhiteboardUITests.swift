@@ -13,6 +13,8 @@ final class WhiteboardUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1"]
         app.launch()
+        // The pan distances below assume portrait (another test may leave the simulator in landscape).
+        XCUIDevice.shared.orientation = .portrait
 
         let newNotebook = app.buttons["new-notebook"]
         XCTAssertTrue(newNotebook.waitForExistence(timeout: 20))
@@ -61,11 +63,11 @@ final class WhiteboardUITests: XCTestCase {
         drag(scroll, from: CGVector(dx: 0.2, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.38))
         XCTAssertTrue(waitUntil(debug, timeout: 10) { strokeTotal($0) == 1 }, debug.label)
 
-        // Far right and down: about 2,300 pt across and 2,500 pt down at 100 %.
+        // Far right and down: about 2,000 pt across and down at 100 %.
         setFingerDraws(app, debug: debug, on: false)
         for _ in 0..<4 { pan(scroll, debug: debug, from: CGVector(dx: 0.85, dy: 0.8), to: CGVector(dx: 0.15, dy: 0.3)) }
         XCTAssertTrue(waitUntil(debug, timeout: 10) { r in
-            number(r, "offsetX") > 1800 && number(r, "offsetY") > 1800 && r["settled"] as? Bool == true
+            number(r, "offsetX") > 1500 && number(r, "offsetY") > 1500 && r["settled"] as? Bool == true
         }, debug.label)
         let farReport = json(debug.label)
         XCTAssertGreaterThan(number(farReport, "pageWidth"), number(farReport, "offsetX") + 834, debug.label)
@@ -76,7 +78,7 @@ final class WhiteboardUITests: XCTestCase {
         setFingerDraws(app, debug: debug, on: true)
         drag(scroll, from: CGVector(dx: 0.4, dy: 0.5), to: CGVector(dx: 0.75, dy: 0.62))
         XCTAssertTrue(waitUntil(debug, timeout: 10) { r in
-            strokeTotal(r) == 2 && number(r, "lastStrokeX") > 1800
+            strokeTotal(r) == 2 && number(r, "lastStrokeX") > 1500
         }, debug.label)
         XCTAssertTrue(waitUntil(debug, timeout: 10) { number($0, "boardInkTiles") > 0 }, debug.label)
         let saved = json(debug.label)

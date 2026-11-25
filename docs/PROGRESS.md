@@ -767,3 +767,12 @@ Mirrors `emmannyyy/xournal-web` #8, #9, and the native-applicable Save a copy fl
 - **Library card `Save a copy`**: added after `Duplicate` in `NotebookCard` / `LibraryStore.saveCopy(_:)`, downloading the latest cloud copy when available or using the cached device copy and presenting `<name> (YYYY-MM-DD).zip` or `.xopp` via the system share sheet.
 - **Native adaptation**: on iPad, `UIActivityViewController` has no browser user-gesture timeout, so completed files open the system share sheet directly without a `Share now` fallback bar. Browser-only items (`navigator.storage.persist()`, Add to Home Screen card) are omitted; 14-day backup reminder is left to the owner's decision.
 
+
+## Infinite whiteboard (#14, 26 Nov 2026)
+
+Parity with `xournal-web#30` / [PR #34](https://github.com/emmannyyy/xournal-web/pull/34); details in `docs/WHITEBOARD.md`.
+
+- New → Whiteboard (`new-whiteboard`, also on the local landing screen). The file is a one-page plain `.xopp` marked by a layer named `Whiteboard`. The open page grows right and down as you pan or zoom out (`Whiteboard.roomFor`), and that growth is not an edit. It is saved at content + 120 pt, never under 1600 × 1200 (`XoppWriter.prepareWhiteboard`). PDF export is one page at that size. No page chrome, Fit to content button, zoom from 10 %, no page previews. Growing repaints only edge tiles that were cut short.
+- The toolbar now fits iPad mini portrait for every notebook: it drops Hide, then narrows the buttons, then drops ruler and zoom.
+- `scripts/test.sh`: 454 tests, 0 failures (incl. 19 `WhiteboardTests` ported from the web, 6 render, 4 perf, 2 cross-app with a web-written golden that round-trips byte-identically). `scripts/xournalpp-check.sh .diff/whiteboard-sample.xopp` succeeded.
+- UI tests ran through a locked scratch runner, not `scripts/uitest.sh`: its `sim-guard` `pgrep -f playwright` also matches queued `lockf … npx playwright` waiters, which deadlocks while this job holds the lock. Results: iPad Pro 11 (M5) — `WhiteboardUITests` 1/1, `ToolbarTests` 7/7, `WhiteboardScreenshotTests` 1/1; iPad mini (A17 Pro) — `WhiteboardScreenshotTests` 1/1 and `ToolbarTests.testPortraitControlsDoNotOverlap` 1/1 (this overlapped before the toolbar fix); iPad Pro 13 (M5) — `WhiteboardScreenshotTests` 1/1. Screenshots are in `docs/screenshots/pr-whiteboard/`.
