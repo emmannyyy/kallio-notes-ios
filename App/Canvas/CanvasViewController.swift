@@ -300,8 +300,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         // No new tiles while the nib is down. The page cannot move, and a re-tile would blink.
         if penDown { return }
         // Whiteboard: keep board past the view (not mid-pinch; the settle grows it).
-        if event != .zooming {
-            scrollView.growBoardIfNeeded()
+        // The tile ranges can stay the same while edge tiles change size, so re-tile.
+        if event != .zooming, scrollView.growBoardIfNeeded() {
+            markFrameDirty()
         }
         textTool?.relayout()
         if event == .settled {

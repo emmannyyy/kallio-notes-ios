@@ -102,19 +102,29 @@ final class TileLayerController {
             if let record = records[spec.index] {
                 // A whiteboard edge tile that was cut short at the page edge grows with the
                 // page. Its bitmap no longer covers the region, so it is painted again.
-                let resized = abs(record.region.width - spec.region.width) > 0.0001
-                    || abs(record.region.height - spec.region.height) > 0.0001
+                let oldRegion = record.region
+                let resized = abs(oldRegion.width - spec.region.width) > 0.0001
+                    || abs(oldRegion.height - spec.region.height) > 0.0001
                 record.layer.frame = frame
                 record.layer.contentsScale = spec.scale
                 record.region = spec.region
                 record.scale = spec.scale
                 record.inMargin = spec.inMargin
                 if resized {
+                    // Not current any more, so it is painted again. Until then the old bitmap
+                    // stays at its true size (contentsRect past the unit square extends the
+                    // edge pixels, which are paper), so the ink there does not flash white.
                     record.imageScale = nil
                     record.imageRevision = nil
                     record.image = nil
-                    record.bytes = 0
-                    record.layer.contents = nil
+                    if record.layer.contents != nil, spec.region.width > 0, spec.region.height > 0 {
+                        record.layer.contentsRect = CGRect(
+                            x: 0,
+                            y: 0,
+                            width: spec.region.width / max(oldRegion.width, 0.0001),
+                            height: spec.region.height / max(oldRegion.height, 0.0001)
+                        )
+                    }
                 } else if let shown = record.imageScale, abs(shown - spec.scale) > 0.0001 {
                     record.imageScale = nil
                     record.image = nil
@@ -156,6 +166,7 @@ final class TileLayerController {
             if let revision { record.imageRevision = revision }
             record.bytes = image.width * image.height * 4
             record.layer.contents = image
+            record.layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
         }
         if transaction {
             CATransaction.begin()

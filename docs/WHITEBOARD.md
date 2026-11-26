@@ -42,7 +42,7 @@ The library cover is drawn from the same content-sized page (`DocumentSession.sc
 
 - No page chrome: no page number, page jump or page sidebar button, and no page commands in the File menu (Layers stays). The desk around the sheet is white, so growth never shows an edge, and the board is never centred.
 - Pan with two fingers (one finger when Finger draws is off). Pinch zooms from 10 % (a page document stops at 20 %) up to 800 %.
-- On narrow widths (iPad mini portrait, Split View) the toolbar first drops its Hide button (Hide toolbar stays in the File menu), then narrows the buttons, then drops the ruler and zoom buttons. This applies to every notebook, not just whiteboards.
+- On narrow widths (iPad mini portrait, Split View) the toolbar first drops its Hide button (Hide toolbar stays in the File menu) and then narrows the buttons to 36–40 pt. The ruler and zoom buttons always stay. This applies to every notebook, not just whiteboards.
 - **Fit to content** is the toolbar button that takes the page-jump field's place (`fit-to-content`). The zoom menu's Fit item and ⌘0 do the same. It frames everything drawn with a 24 pt margin, up to 200 %. An empty board frames its start area.
 - Every tool works as on a page: pen, highlighter, eraser, lasso, shapes, text, LaTeX, images, laser and ruler, with undo and redo. They use the same page view. Inserted images are sized to the view, not to the huge page.
 
@@ -50,7 +50,7 @@ The library cover is drawn from the same content-sized page (`DocumentSession.sc
 
 - Tiles are 512 × 512 device pixels at the current zoom, as for every page. Only the tiles covering the view and its margin exist, and tiles that leave are dropped, so memory follows the view, not the board.
 - A whiteboard has **no page preview** (the low-resolution full-page bitmap under the tiles). Its cost would grow with the board, so a fast pan shows white paper until the tiles land.
-- **Growing repaints almost nothing.** The page revision does not change, so painted tiles stay valid. Only the edge tiles that were cut short at the old right or bottom edge get a new region. `TileLayerController.apply` drops their bitmaps and they are painted again. A bitmap that was in flight for an old, shorter region is refused in `install` and asked for again.
+- **Growing repaints almost nothing.** The page revision does not change, so painted tiles stay valid. Only the edge tiles that were cut short at the old right or bottom edge get a new region. `TileLayerController.apply` marks them stale and they are painted again. Until then the old bitmap stays at its true size (`contentsRect`), so the ink there doesn't flash. A growth always re-tiles (`markFrameDirty`), and a bitmap that was in flight for an old, shorter region is refused in `install` and asked for again.
 - A finished stroke is drawn onto the tiles it touches (the normal incremental commit).
 
 ## Tests
