@@ -253,9 +253,11 @@ final class EditorToolbar: UIView {
         let slot: CGFloat = wide ? 44 : (compact ? (narrow ? max(28, floor((bounds.width - 130) / 13.5)) : 38) : 44)
         let margin: CGFloat = wide ? 8 : 4
         let gap: CGFloat = wide ? 4 : (compact ? 1 : 2)
+        // The tool cluster and undo/redo keep their old 2 pt spacing; compact widths tighten it to 1.
+        let clusterGap: CGFloat = compact ? 1 : 2
         let y = (bounds.height - 44) / 2
         tools.slotWidth = slot
-        tools.slotGap = gap
+        tools.slotGap = clusterGap
         var x: CGFloat = margin
         func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = gap) {
             view.frame = CGRect(x: x, y: y, width: width, height: 44)
@@ -274,20 +276,20 @@ final class EditorToolbar: UIView {
         zoom.frame = CGRect(x: hideButton.frame.minX - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
         let pagesWidth: CGFloat = wide ? 88 : (compact ? (narrow ? 54 : 64) : 74)
         pages.frame = CGRect(x: zoom.frame.minX - gap - pagesWidth, y: y, width: pagesWidth, height: 44)
-        let undoGap: CGFloat = wide ? 8 : (compact ? 2 : 2)
+        let undoGap: CGFloat = wide ? 8 : 2
         redoButton.frame = CGRect(x: pages.frame.minX - undoGap - slot, y: y, width: slot, height: 44)
-        undoButton.frame = CGRect(x: redoButton.frame.minX - gap - slot, y: y, width: slot, height: 44)
+        undoButton.frame = CGRect(x: redoButton.frame.minX - clusterGap - slot, y: y, width: slot, height: 44)
         let rightStart = undoButton.frame.minX - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
         let presetsWidth: CGFloat = wide ? 196 : 0
-        let cluster = toolWidth + gap + slot + gap + slot + (wide ? 4 + presetsWidth : 0)
+        let cluster = toolWidth + clusterGap + slot + clusterGap + slot + (wide ? 4 + presetsWidth : 0)
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
-        x += toolWidth + gap
+        x += toolWidth + clusterGap
         moreButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
-        x += slot + gap
+        x += slot + clusterGap
         rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
         x += slot + 4
         if popover.isHidden, wide {

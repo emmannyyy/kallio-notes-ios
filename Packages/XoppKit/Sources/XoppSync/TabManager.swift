@@ -319,6 +319,7 @@ public struct TabStoreState: Equatable, Sendable {
         var removed: [String] = []
         let previousActiveIndex = activeIndex
         var activeWasRemoved = false
+        let removedIndices = tabs.indices.filter { ids.contains(tabs[$0].id) }
         tabs.removeAll { tab in
             if ids.contains(tab.id) {
                 removed.append(tab.id)
@@ -331,7 +332,9 @@ public struct TabStoreState: Equatable, Sendable {
             if tabs.isEmpty {
                 activeId = nil
             } else if let previousActiveIndex {
-                activeId = tabs[min(previousActiveIndex, tabs.count - 1)].id
+                // Tabs removed to the left of the active one shift its right neighbour left.
+                let shift = removedIndices.filter { $0 < previousActiveIndex }.count
+                activeId = tabs[min(max(0, previousActiveIndex - shift), tabs.count - 1)].id
             } else {
                 activeId = tabs.first?.id
             }

@@ -28,10 +28,7 @@ final class DocumentTabsTests: XCTestCase {
         XCTAssertTrue(waitUntil(debug) { strokes($0) == [0, 1] && ($0["canUndo"] as? Bool) == true }, debug.label)
 
         // 2. Open second notebook via the + menu -> Open from Library.
-        app.buttons["tab-add"].tap()
-        let fromLib = app.buttons["Open from Library"]
-        XCTAssertTrue(fromLib.waitForExistence(timeout: 5))
-        fromLib.tap()
+        openPlusMenuItem(app, "Open from Library")
         openLibraryCard(app, title: "Marking notes")
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.marking && settledReady($0) }, debug.label)
         openFileItem(app, "Insert page after")
@@ -121,8 +118,10 @@ final class DocumentTabsTests: XCTestCase {
         app.buttons["create-blank-notebook"].tap()
 
         let debug = debugLabel(app)
-        XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 10))
-        app.buttons["debug-draw"].tap()
+        XCTAssertTrue(waitUntil(debug) { settledReady($0) }, debug.label)
+        // A real pen stroke (the debug Draw button saves at once).
+        enableFingerDraws(app, debug: debug)
+        drawStroke(app, dy: 0.4)
         XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] && ($0["dirty"] as? Bool) == true }, debug.label)
         let id = json(debug.label)["notebookId"] as? String ?? ""
         XCTAssertFalse(id.isEmpty)
@@ -170,10 +169,7 @@ final class DocumentTabsTests: XCTestCase {
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.graph && settledReady($0) }, debug.label)
 
         // 5th tab via + -> Blank notebook.
-        app.buttons["tab-add"].tap()
-        let blankItem = app.buttons["Blank notebook"]
-        XCTAssertTrue(blankItem.waitForExistence(timeout: 5))
-        blankItem.tap()
+        openPlusMenuItem(app, "Blank notebook")
         let create = app.buttons["create-blank-notebook"]
         XCTAssertTrue(create.waitForExistence(timeout: 5))
         create.tap()
@@ -333,6 +329,17 @@ final class DocumentTabsTests: XCTestCase {
         return app
     }
 
+    /// The + menu. A tap that lands while the canvas still holds the pen can be swallowed: tap again.
+    private func openPlusMenuItem(_ app: XCUIApplication, _ identifier: String) {
+        let item = app.buttons[identifier]
+        for _ in 0..<3 {
+            app.buttons["tab-add"].tap()
+            if item.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(item.exists, "Missing + menu item \(identifier)")
+        item.tap()
+    }
+
     private func openLibraryCard(_ app: XCUIApplication, title: String) {
         let card = app.buttons["Open \(title)"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), "Missing library card: \(title)")
@@ -405,10 +412,6 @@ final class DocumentTabsTests: XCTestCase {
         }
     }
 
-    private func settledReady(_ report: [String: Any]) -> Bool {
-        report["settled"] as? Bool == true && number(report, "tilesReady") > 0
-    }
-
     private func waitUntil(
         _ debug: XCUIElement,
         timeout: TimeInterval = 15,
@@ -417,6 +420,10 @@ final class DocumentTabsTests: XCTestCase {
         let predicate = NSPredicate { _, _ in match(json(debug.label)) }
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout) == .completed
     }
+}
+
+private func settledReady(_ report: [String: Any]) -> Bool {
+    report["settled"] as? Bool == true && number(report, "tilesReady") > 0
 }
 
 private func json(_ raw: String) -> [String: Any] {

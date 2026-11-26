@@ -300,4 +300,21 @@ final class TabManagerTests: XCTestCase {
         _ = state.close(id: id2)
         XCTAssertNil(state.activeId)
     }
+
+    func testRemovingTabsLeftOfTheActiveOnePicksItsRightNeighbour() {
+        var state = TabStoreState()
+        for id in [id1, id2, id3, id4, id5] {
+            _ = state.open(id: id, title: id)
+        }
+        _ = state.activate(id: id3)
+        // [1, 2, 3, 4, 5] with 3 active; trash 1 and 3: the right neighbour of 3 is 4.
+        let removed = state.removeTabs(ids: Set([id1, id3]))
+        XCTAssertEqual(Set(removed), Set([id1, id3]))
+        XCTAssertEqual(state.tabs.map(\.id), [id2, id4, id5])
+        XCTAssertEqual(state.activeId, id4)
+        // Removing the active rightmost tab falls back to the new last tab.
+        _ = state.activate(id: id5)
+        state.removeTabs(ids: Set([id5]))
+        XCTAssertEqual(state.activeId, id4)
+    }
 }

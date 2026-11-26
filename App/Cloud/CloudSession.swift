@@ -49,6 +49,8 @@ final class CloudSession {
     }
 
     private var entries: [String: TabEntry] = [:]
+    /// Link state of tabs that just left, read once by the cover upload that follows the leave.
+    private var leftLinks: [String: (linked: Bool, lastThumbMs: Double?)] = [:]
     private var activeId: String?
     private var ownerId: String?
     private var usingPreview = false
@@ -81,6 +83,7 @@ final class CloudSession {
             return
         }
         _ = CloudClaims.claim(folder)
+        leftLinks.removeValue(forKey: folder)
         let entry = TabEntry(folderId: folder, session: session, pdfName: pdfName)
         entries[folder] = entry
         activeId = folder
@@ -198,6 +201,8 @@ final class CloudSession {
             await flushController(controller, folderId: notebookId)
         }
         guard entries[notebookId] === entry, entry.leaving else { return }
+        // The cover upload after a leave still needs to know whether this notebook was linked.
+        leftLinks[notebookId] = (entry.linked, entry.lastThumbMs)
         entries.removeValue(forKey: notebookId)
         CloudClaims.release(notebookId)
         onTabUnsavedChange?(notebookId, false)
@@ -210,10 +215,27 @@ final class CloudSession {
     /// Flushes and detaches every open tab (used before sign-out or account switch).
     func leaveAll() async {
         let ids = Array(entries.keys)
-        for id in ids {
-            await leave(notebookId: id)
+        // In parallel: each flush has its own 10 s cap, so this waits at most about 10 s in all.
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask { @MainActor in
+                    await self.leave(notebookId: id)
+                }
+            }
         }
         activeId = nil
+    }
+
+    /// Drops a tab's cloud link without uploading (its notebook was deleted for good).
+    func detach(notebookId: String, session: DocumentSession) {
+        guard let entry = entries[notebookId], entry.session === session else { return }
+        entries.removeValue(forKey: notebookId)
+        CloudClaims.release(notebookId)
+        onTabUnsavedChange?(notebookId, false)
+        if activeId == notebookId {
+            activeId = nil
+            publishActive()
+        }
     }
 
     func background(done: @escaping () -> Void = {}) {
@@ -302,13 +324,14 @@ final class CloudSession {
     }
 
     func uploadCover(notebookId: String, reason: String) {
-        let isLinked = entries[notebookId]?.linked ?? linked
+        let left = leftLinks.removeValue(forKey: notebookId)
+        let isLinked = entries[notebookId]?.linked ?? left?.linked ?? false
         guard coverMayUpload(linked: isLinked) else { return }
         let owner = ownerId ?? (usingPreview ? PreviewLibrary.ownerId : nil)
         let store = activeStore()
         guard let owner, let store else { return }
         let nowMs = Date().timeIntervalSince1970 * 1000
-        let last = entries[notebookId]?.lastThumbMs
+        let last = entries[notebookId]?.lastThumbMs ?? left?.lastThumbMs
         let known = last != nil
         let directory = LocalStore.directory.pinned()
         SyncEngine.shared.queue.async { [weak self] in

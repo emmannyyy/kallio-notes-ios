@@ -466,6 +466,17 @@ final class AppModel {
         }
     }
 
+    /// Something else took the screen (another notebook opened, the Library) while an evicted tab was
+    /// being read back: forget that reload so the tab does not count as loaded without a document.
+    private func abandonReload(except id: String? = nil) {
+        guard let stale = reloadingTabId, stale != id else { return }
+        reloadingTabId = nil
+        reloadFallbackId = nil
+        if loadedTabs[stale] == nil {
+            tabState.markEvicted(id: stale)
+        }
+    }
+
     /// A tab that could not be loaded again: go back to the tab shown before it, else the Library.
     private func reloadFailed(_ id: String) {
         guard reloadingTabId == id else { return }
@@ -537,10 +548,13 @@ final class AppModel {
                 live.stopWriting()
             }
             Task { @MainActor in
-                if !permanent {
+                if permanent {
+                    // Deleted for good: drop the link without a last upload racing the delete.
+                    CloudSession.shared.detach(notebookId: id, session: live)
+                } else {
                     _ = await live.saveAndWait()
+                    await CloudSession.shared.leave(notebookId: id, session: live)
                 }
-                await CloudSession.shared.leave(notebookId: id, session: live)
             }
         }
         if let wasActive, removed.contains(wasActive) {
@@ -819,6 +833,14 @@ final class AppModel {
 
     private func persistTabs() {
         LocalStore.saveTabs(tabState.persisted(editorShown: isEditorRoute))
+        refreshActiveDebug()
+    }
+
+    /// The UI tests read tab counts from the shown canvas's debug label, which otherwise only
+    /// refreshes on canvas events.
+    private func refreshActiveDebug() {
+        guard let id = tabState.activeId, let controller = loadedTabs[id]?.controller, controller.isViewLoaded else { return }
+        controller.publishDebug()
     }
 
     private func captureActiveViewport() {
@@ -888,6 +910,7 @@ final class AppModel {
                 }
                 dying.onTabChange = nil
                 self.loadedTabs.removeValue(forKey: id)
+                self.refreshActiveDebug()
             }
         }
     }
@@ -951,6 +974,11 @@ final class AppModel {
     @MainActor
     private func showLibrary() async {
         captureActiveViewport()
+        if reloadingTabId != nil {
+            openToken += 1
+            openingText = nil
+            abandonReload()
+        }
         guard await requireSave(.close) else { return }
         if let active = session {
             openingText = "Saving to the cloud…"
@@ -969,7 +997,11 @@ final class AppModel {
     @MainActor
     private func closeAllTabsForAccountSwitch() async {
         captureActiveViewport()
-        persistTabs()
+        // A second call (sign-out flushes, then the account change runs this again) has no tabs:
+        // writing then would erase the list just stored for this space.
+        if !tabState.tabs.isEmpty {
+            persistTabs()
+        }
         let sessions = allLiveSessions()
         var failed: DocumentSession?
         if !sessions.isEmpty {
@@ -1015,6 +1047,7 @@ final class AppModel {
     private func makeBlank(style: BlankPaperStyle, orientation: PageOrientation) async {
         captureActiveViewport()
         kickLocalSaveOnActive()
+        abandonReload()
         let document = blankDocument(style: style, orientation: orientation)
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
@@ -1068,6 +1101,7 @@ final class AppModel {
         }
         captureActiveViewport()
         kickLocalSaveOnActive()
+        abandonReload()
         if fileIsOnDisk(id) {
             openExisting(id, fromLibrary: true, viewport: nil)
             return
@@ -1223,6 +1257,7 @@ final class AppModel {
     private func importXopp(_ url: URL, pickedPdfs: [URL] = []) async {
         captureActiveViewport()
         kickLocalSaveOnActive()
+        abandonReload()
         let token = beginOpening("Opening…")
         let scoped = url.startAccessingSecurityScopedResource()
         let scopedPdfs = pickedPdfs.map { ($0, $0.startAccessingSecurityScopedResource()) }
@@ -1333,6 +1368,7 @@ final class AppModel {
     private func importPhotoData(_ items: [Data], names: [String?], title: String) async {
         captureActiveViewport()
         kickLocalSaveOnActive()
+        abandonReload()
         let initial = items.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(items.count)…"
         let token = beginOpening(initial)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1399,6 +1435,7 @@ final class AppModel {
     ) async {
         captureActiveViewport()
         kickLocalSaveOnActive()
+        abandonReload()
         let token = beginOpening(forceFresh ? "Opening the PDF…" : "Checking your notebooks…")
         let scoped = url.startAccessingSecurityScopedResource()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1480,12 +1517,15 @@ final class AppModel {
         }
 
         let id = session.notebookId
+        abandonReload(except: id)
         if reloadingTabId == id {
             reloadingTabId = nil
             reloadFallbackId = nil
         }
         if let existing = loadedTabs[id], existing.session !== session {
-            // Already in memory (it may hold edits the copy just read from disk lacks): keep that one.
+            // Already in memory (it may hold edits the copy just read from disk lacks): keep that one
+            // and make sure the fresh copy never writes.
+            session.stopWriting()
             openingText = nil
             focusTab(id, enterEditor: true, fromLibrary: fromLibrary)
             return
