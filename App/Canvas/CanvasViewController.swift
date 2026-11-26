@@ -237,7 +237,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             // Rotation or a split-view resize: the anchor's canvas size is stale. Cancelling
             // the recognizer delivers touchesCancelled.
             strokeGesture.isEnabled = false
-            strokeGesture.isEnabled = true
+            strokeGesture.isEnabled = !editorModal
         }
         let scale = scrollView.screenScale
         let widthChanged = abs(scrollView.bounds.width - fittedWidth) > 0.5
@@ -807,7 +807,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             right -= 124 + 12
         }
         let labelX: CGFloat = 16
-        missingLabel.frame = CGRect(x: labelX, y: 4, width: max(80, right - labelX), height: bounds.height - 8)
+        missingLabel.frame = CGRect(x: labelX, y: 4, width: max(0, right - labelX), height: bounds.height - 8)
     }
 
     private func strokeCounts() -> [Int] {

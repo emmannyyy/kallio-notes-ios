@@ -184,12 +184,15 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         // One scanned page decoded at a time; a page that cannot be written stops the import,
         // so a notebook never has a page silently missing.
         load(count: scan.pageCount, names: names, title: "Scan") { index, folder, done in
-            let dest = folder.appendingPathComponent(String(format: "%03d.jpg", index))
-            let ok: Bool = autoreleasepool {
-                guard let jpeg = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9) else { return false }
-                return (try? jpeg.write(to: dest)) != nil
+            // Off the main thread, so the progress line updates between pages.
+            DispatchQueue.global(qos: .userInitiated).async {
+                let dest = folder.appendingPathComponent(String(format: "%03d.jpg", index))
+                let ok: Bool = autoreleasepool {
+                    guard let jpeg = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9) else { return false }
+                    return (try? jpeg.write(to: dest)) != nil
+                }
+                done(ok ? dest : nil)
             }
-            done(ok ? dest : nil)
         }
     }
 

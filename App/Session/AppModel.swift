@@ -91,6 +91,8 @@ final class AppModel {
             }
         }
         photoImporter.onError = { [weak self] message in
+            // A failed download must not leave "Adding photo i of n…" over the alert.
+            self?.openingText = nil
             self?.alertKind = .message
             self?.alertTitle = "Couldn’t create notebook"
             self?.alertMessage = message
