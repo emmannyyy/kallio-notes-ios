@@ -47,10 +47,10 @@ final class WhiteboardScreenshotTests: XCTestCase {
             "tool-shapes", "tool-text", "tool-select", "more-tools", "tool-ruler", "undo", "redo",
             "fit-to-content", "zoom", "hide-toolbar", "toolbar-share",
         ]
-        // Under 800 pt (iPad mini portrait, Split View) the toolbar may drop Hide (it is in
-        // the File menu), then the ruler and zoom buttons; whatever is shown must not overlap.
+        // Under 800 pt (iPad mini portrait, Split View) the toolbar drops Hide (it is in the
+        // File menu); every other control must be there and must not overlap.
         let narrow = app.windows.firstMatch.frame.width < 800
-        let optional: Set<String> = narrow ? ["hide-toolbar", "tool-ruler", "zoom"] : []
+        let optional: Set<String> = narrow ? ["hide-toolbar"] : []
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {
             let button = app.buttons[identifier]

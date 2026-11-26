@@ -23,6 +23,14 @@ final class WhiteboardCrossAppTests: XCTestCase {
         XCTAssertEqual(doc.pages[0].layers.map(\.name), [Whiteboard.layerName])
         let elements = doc.pages[0].layers[0].elements
         XCTAssertEqual(elements.filter { $0.stroke != nil }.count, 3)
+        let texts = elements.compactMap { element -> TextBox? in
+            if case .text(let box) = element { return box }
+            return nil
+        }
+        XCTAssertEqual(texts.count, 1)
+        XCTAssertEqual(texts.first?.text, "Revision plan")
+        XCTAssertEqual(texts.first?.font, "Sans")
+        XCTAssertEqual(texts.first?.size, 24)
         // iOS computes the same saved size from the same ink.
         let saved = Whiteboard.savedSize(doc.pages[0], measure: estimateTextBox)
         XCTAssertEqual(saved.width, 6923)

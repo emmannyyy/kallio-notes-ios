@@ -15,6 +15,12 @@ final class WhiteboardUITests: XCTestCase {
         app.launch()
         // The pan distances below assume portrait (another test may leave the simulator in landscape).
         XCUIDevice.shared.orientation = .portrait
+        let window = app.windows.firstMatch
+        let portrait = NSPredicate { _, _ in window.frame.height > window.frame.width + 40 }
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: portrait, object: nil)], timeout: 10),
+            .completed
+        )
 
         let newNotebook = app.buttons["new-notebook"]
         XCTAssertTrue(newNotebook.waitForExistence(timeout: 20))

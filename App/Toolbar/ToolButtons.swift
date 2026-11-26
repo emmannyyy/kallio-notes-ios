@@ -12,7 +12,8 @@ enum CanvasTool: String {
     case laser
 }
 
-/// The drawing tools. Each target stays 44 pt. The row does not grow when the tool changes.
+/// The drawing tools. Each target is 44 pt (36–40 pt on iPad mini portrait or in Split View,
+/// see `EditorToolbar.compactSteps`). The row does not grow when the tool changes.
 final class ToolButtons: UIView {
     var onTool: ((CanvasTool) -> Void)?
     /// Button side. The toolbar narrows it on a small iPad in portrait or in Split View.

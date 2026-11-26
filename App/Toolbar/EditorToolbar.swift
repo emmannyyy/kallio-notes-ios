@@ -7,10 +7,10 @@ final class EditorToolbar: UIView {
     static let barHeight: CGFloat = 56
     static let widePresets: CGFloat = 1024
     static let wideShareLabel: CGFloat = 1280
-    /// Tried in order until the row fits; the last one is used regardless.
-    private static let compactSteps: [(slot: CGFloat, hide: Bool, ruler: Bool, zoom: Bool)] = [
-        (44, true, true, true), (44, false, true, true), (40, false, true, true), (38, false, true, true),
-        (36, false, true, true), (34, false, true, false), (34, false, false, false),
+    /// Tried in order until the row fits; the last one is used regardless. Only Hide is
+    /// dropped (it is also in the File menu); every other control stays reachable.
+    private static let compactSteps: [(slot: CGFloat, hide: Bool)] = [
+        (44, true), (44, false), (40, false), (38, false), (36, false),
     ]
 
     var onTool: ((CanvasTool) -> Void)?
@@ -278,24 +278,22 @@ final class EditorToolbar: UIView {
         let presetsWidth: CGFloat = wide ? 196 : 0
         let toolCount = CGFloat(tools.toolCount)
         // Narrow widths (iPad mini portrait, Split View): first drop Hide (it is also in the
-        // File menu), then narrow the buttons, then drop the ruler and zoom buttons.
+        // File menu), then narrow the buttons. The page field keeps its width for "/ 120".
         let fit = Self.compactSteps.first { step in
             let s = step.slot
             let leftCount: CGFloat = whiteboard ? 2 : 3
             let leftEnd = margin + leftCount * (s + gap)
-            let pageWidth: CGFloat = whiteboard ? s : (s < 44 ? 64 : (wide ? 88 : 74))
+            let pageWidth: CGFloat = whiteboard ? s : (wide ? 88 : 74)
             let zoomWidth: CGFloat = wide ? 64 : 56
             let shareWidth = showShareWord ? shareWidthFull : s
-            let right = shareWidth + gap + (step.hide ? s + gap : 0) + (step.zoom ? zoomWidth + gap : 0)
+            let right = shareWidth + gap + (step.hide ? s + gap : 0) + zoomWidth + gap
                 + pageWidth + undoGap + s + 2 + s + undoGap
-            let cluster = toolCount * (s + 2) - 2 + 2 + s + (step.ruler ? 2 + s : 0) + (wide ? 4 + presetsWidth : 0)
+            let cluster = toolCount * (s + 2) - 2 + 2 + s + 2 + s + (wide ? 4 + presetsWidth : 0)
             return leftEnd + cluster <= bounds.width - margin - right
         } ?? Self.compactSteps[Self.compactSteps.count - 1]
         let slot = fit.slot
         tools.slotSize = slot
         hideButton.isHidden = !fit.hide
-        rulerButton.isHidden = !fit.ruler
-        zoom.isHidden = !fit.zoom
         let y = (bounds.height - 44) / 2
         var x: CGFloat = margin
         func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = gap) {
@@ -317,12 +315,10 @@ final class EditorToolbar: UIView {
             hideButton.frame = CGRect(x: edge - gap - slot, y: y, width: slot, height: 44)
             edge = hideButton.frame.minX
         }
-        if fit.zoom {
-            let zoomWidth: CGFloat = wide ? 64 : 56
-            zoom.frame = CGRect(x: edge - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
-            edge = zoom.frame.minX
-        }
-        let pagesWidth: CGFloat = slot < 44 ? 64 : (wide ? 88 : 74)
+        let zoomWidth: CGFloat = wide ? 64 : 56
+        zoom.frame = CGRect(x: edge - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
+        edge = zoom.frame.minX
+        let pagesWidth: CGFloat = wide ? 88 : 74
         let pageSlot = whiteboard ? fitContentButton : pages
         pageSlot.frame = CGRect(
             x: edge - gap - (whiteboard ? slot : pagesWidth),
@@ -335,17 +331,15 @@ final class EditorToolbar: UIView {
         let rightStart = undoButton.frame.minX - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
-        let cluster = toolWidth + 2 + slot + (fit.ruler ? 2 + slot : 0) + (wide ? 4 + presetsWidth : 0)
+        let cluster = toolWidth + 2 + slot + 2 + slot + (wide ? 4 + presetsWidth : 0)
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
         x += toolWidth + 2
         moreButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
         x += slot + 2
-        if fit.ruler {
-            rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
-            x += slot + 4
-        }
+        rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
+        x += slot + 4
         if popover.isHidden, wide {
             if presets.superview !== self {
                 presets.removeFromSuperview()

@@ -77,6 +77,8 @@ final class ToolbarTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
         app.launch()
+        // Landscape: iPad mini portrait leaves Hide to the File menu.
+        XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.buttons["hide-toolbar"].waitForExistence(timeout: 20))
         app.buttons["hide-toolbar"].tap()
         XCTAssertTrue(app.buttons["show-toolbar"].waitForExistence(timeout: 3))
@@ -209,10 +211,10 @@ final class ToolbarTests: XCTestCase {
             "tool-shapes", "tool-text", "tool-select", "more-tools", "tool-ruler", "undo", "redo",
             "zoom", "hide-toolbar", "toolbar-share",
         ]
-        // Under 800 pt (iPad mini portrait, Split View) the toolbar may drop Hide (it is in
-        // the File menu), then the ruler and zoom buttons; whatever is shown must not overlap.
+        // Under 800 pt (iPad mini portrait, Split View) the toolbar drops Hide (it is in the
+        // File menu); every other control must be there and must not overlap.
         let narrow = app.windows.firstMatch.frame.width < 800
-        let optional: Set<String> = narrow ? ["hide-toolbar", "tool-ruler", "zoom"] : []
+        let optional: Set<String> = narrow ? ["hide-toolbar"] : []
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {
             let button = app.buttons[identifier]
