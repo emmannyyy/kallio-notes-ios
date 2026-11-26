@@ -767,3 +767,15 @@ Mirrors `emmannyyy/xournal-web` #8, #9, and the native-applicable Save a copy fl
 - **Library card `Save a copy`**: added after `Duplicate` in `NotebookCard` / `LibraryStore.saveCopy(_:)`, downloading the latest cloud copy when available or using the cached device copy and presenting `<name> (YYYY-MM-DD).zip` or `.xopp` via the system share sheet.
 - **Native adaptation**: on iPad, `UIActivityViewController` has no browser user-gesture timeout, so completed files open the system share sheet directly without a `Share now` fallback bar. Browser-only items (`navigator.storage.persist()`, Add to Home Screen card) are omitted; 14-day backup reminder is left to the owner's decision.
 
+
+## Polish after the 24 Nov E2E check (PR #21, 26 Nov 2026)
+
+Fixes the notes at the end of `docs/E2E-2026-11-24.md`.
+
+- **Missing-PDF dialog is modal.** While the dialog or the page-count warning shows, `CanvasViewController.setEditorModal` turns off the root view's gesture recognizers (restored as they were), the scroll view, the toolbar (also hidden from VoiceOver), the Pencil interaction and key commands. The card stays above the toolbar. Its own buttons and PDF drops still work. The SwiftUI Library/Settings/cloud buttons in `RootView` are outside the editor and stay tappable (tabs lane).
+- **Reminder strip.** `MissingPdfStrip` is a 48 pt strip under the toolbar. `applyToolbarInset` adds its height, so the page moves down instead of being covered. Dismiss gives the space back.
+- **PDF covers.** `Thumbnailer.png(…, pdfDocument:)` paints the PDF page under the ink (whole-page backdrop, capped). `DocumentSession` opens `background.pdf` on the cover queue. `pdfChanged()` repaints the cover after Choose PDF.
+- **Photo import.** The web has no cap, so the iPad caps a notebook at 50 photos (`PhotoImportLimits`). Above the cap it shows a message and creates nothing. Photos are copied to files one at a time (`SequentialPhotoLoader`) with "Adding photo i of n…". The PDF is streamed photo by photo (`PhotosPdfBuilder.writePDF`). `PhotoImportGate` refuses a second import until the first notebook has opened.
+- **Editor's New from PDF.** The picker result goes to `importPDF` (same-PDF check) through `ImportController.onPickPDF`. It no longer goes through `importExternal`, which attached the PDF to an open notebook whose PDF was missing.
+
+`scripts/test.sh` (filtered): `PhotoImportTests` 7, `ThumbnailerPdfTests` 3, `PhotosPdfBuilderTests` 4, 0 failures. `scripts/build-app.sh` succeeded. XCUITests on iPad Pro 11-inch (M5): `PolishAfterE2ETests` 5/5, `XournalImportAndPdfFlowTests` 5/5, `FromPhotosTests` 1/1, `LibraryTests.testInEditorNewFromPdfKeepsTheStrokeAndShowsThePdf`, `ToolbarTests` 7/7. Before/after screenshots (iPad mini portrait, iPad Pro 13 landscape) are in `docs/screenshots/pr-polish/`, captured by `PolishScreenshotTests` (runs only with `TEST_RUNNER_XW_SHOT_TAG`).

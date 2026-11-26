@@ -22,11 +22,15 @@ final class PolishAfterE2ETests: XCTestCase {
         let toolBefore = before["tool"] as? String ?? ""
         XCTAssertNotEqual(toolBefore, "highlighter", debug.label)
 
-        // Toolbar: a tap where the highlighter and eraser buttons are does nothing.
+        // Toolbar: hidden from VoiceOver, and taps across the bar do nothing.
         let highlighter = app.buttons["tool-highlighter"]
-        XCTAssertTrue(highlighter.waitForExistence(timeout: 5))
-        highlighter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["tool-eraser"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertFalse(highlighter.exists)
+        let barY = number(before, "toolbarBottom") - 22
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        for fraction in [0.2, 0.26, 0.32, 0.38, 0.44, 0.5] {
+            origin.withOffset(CGVector(dx: app.frame.width * fraction, dy: barY)).tap()
+        }
+        XCTAssertFalse(app.buttons["Share as PDF"].exists)
         // Canvas: a drag outside the card neither scrolls nor draws.
         let scroll = app.scrollViews["document-scroll"]
         let from = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.85))
@@ -43,6 +47,7 @@ final class PolishAfterE2ETests: XCTestCase {
         continueBlank.tap()
         XCTAssertTrue(waitUntil(debug) { $0["editorModal"] as? Bool == false }, debug.label)
         XCTAssertFalse(app.buttons["missing-pdf-continue"].exists)
+        XCTAssertTrue(highlighter.waitForExistence(timeout: 5))
         highlighter.tap()
         XCTAssertTrue(waitUntil(debug) { $0["tool"] as? String == "highlighter" }, debug.label)
     }
@@ -143,14 +148,14 @@ final class PolishAfterE2ETests: XCTestCase {
     }
 
     func testPhotoImportShowsProgressAndBlocksASecondImport() {
-        let app = launchLibrary(extra: ["-xwPhotoLoadDelayMs", "1500"])
+        let app = launchLibrary(extra: ["-xwPhotoLoadDelayMs", "3000"])
         chooseFromPhotos(app)
         let progress = app.staticTexts["opening-progress"]
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
         let first = NSPredicate(format: "label == %@", "Adding photo 1 of 3…")
         let second = NSPredicate(format: "label == %@", "Adding photo 2 of 3…")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: first, object: progress)], timeout: 3), .completed, progress.label)
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: second, object: progress)], timeout: 5), .completed, progress.label)
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: first, object: progress)], timeout: 4), .completed, progress.label)
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: second, object: progress)], timeout: 7), .completed, progress.label)
 
         // While it downloads, the New menu cannot start another import.
         let newMenu = app.buttons["new-notebook"]
