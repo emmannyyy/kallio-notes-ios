@@ -152,7 +152,8 @@ final class AppModel {
         }
         Task { @MainActor in
             CloudSession.shared.onTabUnsavedChange = { [weak self] id, unsaved in
-                self?.tabState.updateCloudUnsaved(id: id, unsaved: unsaved)
+                guard let self, self.tabState.record(for: id)?.cloudUnsaved != unsaved else { return }
+                self.tabState.updateCloudUnsaved(id: id, unsaved: unsaved)
             }
         }
 
@@ -470,11 +471,23 @@ final class AppModel {
     /// being read back: forget that reload so the tab does not count as loaded without a document.
     private func abandonReload(except id: String? = nil) {
         guard let stale = reloadingTabId, stale != id else { return }
+        let fallback = reloadFallbackId
         reloadingTabId = nil
         reloadFallbackId = nil
-        if loadedTabs[stale] == nil {
-            tabState.markEvicted(id: stale)
+        guard loadedTabs[stale] == nil else { return }
+        tabState.markEvicted(id: stale)
+        // Never leave an empty editor behind if what replaced the reload is cancelled or fails.
+        if let fallback, fallback != stale, loadedTabs[fallback] != nil {
+            focusTab(fallback, enterEditor: isEditorRoute, fromLibrary: currentFromLibrary)
+        } else if isEditorRoute {
+            route = .library
         }
+    }
+
+    /// The Library button state of the editor route now on screen.
+    private var currentFromLibrary: Bool {
+        if case .editor(let fromLibrary) = route { return fromLibrary }
+        return true
     }
 
     /// A tab that could not be loaded again: go back to the tab shown before it, else the Library.
@@ -496,13 +509,13 @@ final class AppModel {
     /// Hardware keyboard `Cmd+1…9` (9 is the last tab).
     func activateTab(number: Int) {
         guard let id = tabState.tabId(forShortcutNumber: number), id != tabState.activeId else { return }
-        selectTab(id)
+        selectTab(id, fromLibrary: currentFromLibrary)
     }
 
     /// Hardware keyboard `Ctrl+Tab` (`+1`) / `Ctrl+Shift+Tab` (`-1`).
     func cycleTab(delta: Int) {
         guard let id = tabState.cycledTabId(delta: delta), id != tabState.activeId else { return }
-        selectTab(id)
+        selectTab(id, fromLibrary: currentFromLibrary)
     }
 
     /// Close a tab via its × button. Saves locally and flushes the cloud, or warns, as leaving does.
@@ -671,8 +684,14 @@ final class AppModel {
             }
             tabRenderRevision += 1
             persistTabs()
-            if case .closeTab = action, let nextId = outcome.nextActiveId {
-                focusTab(nextId, enterEditor: isEditorRoute)
+            // The Library button (`.close`) still goes to the Library. Otherwise stay in the editor
+            // on the next tab, or on the tab that was already shown.
+            let toLibrary: Bool
+            if case .close = action { toLibrary = true } else { toLibrary = false }
+            if !toLibrary, isEditorRoute, let nextId = outcome.nextActiveId {
+                if outcome.wasActive {
+                    focusTab(nextId, enterEditor: true, fromLibrary: currentFromLibrary)
+                }
                 notebooks = LocalStore.list()
                 return
             }
@@ -892,8 +911,9 @@ final class AppModel {
             Task { @MainActor in
                 let ok = await dying.saveAndWait()
                 guard self.loadedTabs[id] === loaded, loaded.evicting else { return }
-                guard ok else {
-                    // Keep it in memory. Its autosave keeps retrying; closing it shows the usual warning.
+                guard ok, !dying.dirty else {
+                    // Keep it in memory (save failed, or edited by a late commit). Its autosave keeps
+                    // retrying; closing it shows the usual warning.
                     loaded.evicting = false
                     self.tabState.markLoaded(id: id)
                     return
@@ -903,9 +923,11 @@ final class AppModel {
                 CloudSession.shared.uploadCover(notebookId: id, reason: "leave")
                 guard self.loadedTabs[id] === loaded, loaded.evicting else { return }
                 if dying.dirty {
-                    // Edited by a late commit while the save ran: try again later.
+                    // Edited while the cloud flushed: keep it, and link it to the cloud again.
                     loaded.evicting = false
                     self.tabState.markLoaded(id: id)
+                    let pdfName = Self.pdfReference(dying.document)?.name
+                    CloudSession.shared.attach(dying, pdfName: pdfName, makeActive: self.tabState.activeId == id)
                     return
                 }
                 dying.onTabChange = nil
@@ -987,6 +1009,10 @@ final class AppModel {
             CloudSession.shared.uploadCover(notebookId: active.notebookId, reason: "leave")
         }
         route = .library
+        // The Library's cloud chip must not act on the hidden tab.
+        MainActor.assumeIsolated {
+            CloudSession.shared.setActive(notebookId: nil)
+        }
         openingText = nil
         notebooks = LocalStore.list()
         persistTabs()
@@ -1533,6 +1559,8 @@ final class AppModel {
         let outcome = tabState.open(id: id, title: session.title, viewport: viewport)
         session.onTabChange = { [weak self, weak session] in
             guard let self, let session else { return }
+            // Reading first: a write to the observed tab state re-renders the tab bar, and every stroke reports here.
+            guard self.tabState.record(for: session.notebookId)?.dirty != session.dirty else { return }
             self.tabState.updateDirty(id: session.notebookId, dirty: session.dirty)
         }
         let loaded = LoadedTab(

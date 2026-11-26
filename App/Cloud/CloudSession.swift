@@ -74,19 +74,22 @@ final class CloudSession {
         usingPreview = preview
     }
 
-    func attach(_ session: DocumentSession, pdfName: String?) {
+    /// `makeActive == false` links a background tab (an eviction cancelled after its leave).
+    func attach(_ session: DocumentSession, pdfName: String?, makeActive: Bool = true) {
         let folder = session.notebookId
         if let existing = entries[folder], existing.session === session {
             existing.leaving = false
-            activeId = folder
-            publishActive()
+            if makeActive {
+                activeId = folder
+                publishActive()
+            }
             return
         }
         _ = CloudClaims.claim(folder)
         leftLinks.removeValue(forKey: folder)
         let entry = TabEntry(folderId: folder, session: session, pdfName: pdfName)
         entries[folder] = entry
-        activeId = folder
+        if makeActive { activeId = folder }
 
         let directory = LocalStore.directory.pinned()
         let meta = try? directory.readMeta(id: folder)
@@ -510,18 +513,20 @@ final class CloudSession {
 
     private func publishActive() {
         guard let entry = activeEntry else {
+            phase = .idle
+            unsaved = false
+            linked = false
+            notice = nil
+            noticeIsError = false
             refreshLabels(linked: false, phase: .idle, savedAt: nil, unsaved: false)
             return
         }
         phase = entry.phase
         unsaved = entry.unsaved
         linked = entry.linked
+        // Each tab's own notice: switching tabs never carries another tab's error along.
         noticeIsError = entry.noticeIsError
-        if let entryNotice = entry.notice, !entryNotice.isEmpty {
-            notice = entryNotice
-        } else if !entry.noticeIsError && noticeIsError {
-            notice = nil
-        }
+        notice = (entry.notice?.isEmpty == false) ? entry.notice : nil
         refreshLabels(linked: entry.linked, phase: entry.phase, savedAt: entry.savedAtMs, unsaved: entry.unsaved)
     }
 

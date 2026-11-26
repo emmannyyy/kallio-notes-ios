@@ -303,12 +303,13 @@ public struct TabStoreState: Equatable, Sendable {
     }
 
     public mutating func updateDirty(id: String, dirty: Bool) {
-        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        // Unchanged values are not written: the tab bar observes this state and every stroke reports.
+        guard let index = tabs.firstIndex(where: { $0.id == id }), tabs[index].dirty != dirty else { return }
         tabs[index].dirty = dirty
     }
 
     public mutating func updateCloudUnsaved(id: String, unsaved: Bool) {
-        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = tabs.firstIndex(where: { $0.id == id }), tabs[index].cloudUnsaved != unsaved else { return }
         tabs[index].cloudUnsaved = unsaved
     }
 
