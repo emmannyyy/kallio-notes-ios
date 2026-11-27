@@ -41,9 +41,12 @@ public struct Sample: Hashable, Sendable {
 public struct BeginOptions: Sendable {
     /// `false` ignores stylus pressure (ball pen): the stroke has one width. Default is to use it.
     public var pressure: Bool?
+    /// Dash pattern in page points. Empty means solid.
+    public var dashes: [Double]
 
-    public init(pressure: Bool? = nil) {
+    public init(pressure: Bool? = nil, dashes: [Double] = []) {
         self.pressure = pressure
+        self.dashes = dashes
     }
 }
 
@@ -53,13 +56,22 @@ public final class StrokeDraft {
     public let color: Rgba
     public let width: Double
     public let hasPressure: Bool
+    public let dashes: [Double]
     public var points: [StrokePoint]
 
-    public init(tool: DrawingTool, color: Rgba, width: Double, hasPressure: Bool, points: [StrokePoint]) {
+    public init(
+        tool: DrawingTool,
+        color: Rgba,
+        width: Double,
+        hasPressure: Bool,
+        points: [StrokePoint],
+        dashes: [Double] = []
+    ) {
         self.tool = tool
         self.color = color
         self.width = width
         self.hasPressure = hasPressure
+        self.dashes = dashes
         self.points = points
     }
 }
@@ -92,7 +104,8 @@ public func beginStroke(
         color: color,
         width: width,
         hasPressure: hasPressure,
-        points: [StrokePoint(x: sample.x, y: sample.y, z: z)]
+        points: [StrokePoint(x: sample.x, y: sample.y, z: z)],
+        dashes: options.dashes
     )
     draft.points.reserveCapacity(256)
     return draft
@@ -172,7 +185,8 @@ public func cloneDraft(_ draft: StrokeDraft) -> StrokeDraft {
         color: draft.color,
         width: draft.width,
         hasPressure: draft.hasPressure,
-        points: draft.points
+        points: draft.points,
+        dashes: draft.dashes
     )
 }
 
@@ -187,7 +201,7 @@ func draftToModel(_ draft: StrokeDraft) -> Stroke {
         points: draft.points,
         fill: -1,
         cap: .round,
-        dashes: []
+        dashes: draft.dashes
     )
 }
 

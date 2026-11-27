@@ -768,6 +768,18 @@ Mirrors `emmannyyy/xournal-web` #8, #9, and the native-applicable Save a copy fl
 - **Native adaptation**: on iPad, `UIActivityViewController` has no browser user-gesture timeout, so completed files open the system share sheet directly without a `Share now` fallback bar. Browser-only items (`navigator.storage.persist()`, Add to Home Screen card) are omitted; 14-day backup reminder is left to the owner's decision.
 
 
+## Dotted and dashed pen (#13, 26 Nov 2026)
+
+Parity with `emmannyyy/xournal-web#29` (web PR #32, `src/ink/lineStyle.ts`, same numbers and file format).
+
+- `XoppCore/Ink/LineStyle.swift` ports `lineStyle.ts`: Solid / Dotted / Dashed / Dash-dot, `dashesFor(style, width:)`, `lineStyleOf`, `storedLineStyle`. Up to 1.5 pt the file gets Xournal++'s own `style="dot"` / `"dash"` / `"dashdot"` (`[0.5, 3]`, `[6, 3]`, `[6, 3, 0.5, 3]`, `StrokeStyle.cpp`). Wider strokes scale the pattern with the width and save `cust: …` with two decimals (thick 2.26 pt dotted is `cust: 0.50 4.52`). The 0.5 pt dot stays 0.5, so dots stay round. Solid writes no attribute (byte-identical).
+- Pen options card: a line-style row under colour and size (`line-style-solid|dot|dash|dashdot`). Remembered per tool in `xournal-pen-line-style` / `xournal-highlighter-line-style` (web keys). Shapes, splines, ruler lines and hold-to-snap shapes use the pen's style. The highlighter's straight line and freehand use its own style. The highlight Box stays solid, and its card hides the row (as on the web). iOS has no tape tool.
+- One painter: `StrokePainter` takes `dashPhase`. The wet-ink planner sends each run and tail the arc length before it, so live ink matches the committed stroke. A fountain stroke's dash pattern runs on across zero-pressure gaps (web `lengthTo`). Tiles, thumbnails and PDF export already draw `stroke.dashes`.
+- Card layout is measured by one `arrange(width:apply:)`, and the card narrows to the window (min 280 pt) for compact Split View.
+- Tests: `StrokeStyleTests` (12, ports `lineStyle.test.ts`, plus a cross-app check: `Fixtures/public/line-styles-web/doc.xml`, written by the web's own writer, reads and writes back byte-identically, and the same strokes drawn on iOS give the same bytes). `StrokePainterTests`: dashed wet-ink vs full draw for every style, thick dots stay separate, the dash phase across pressure gaps, PDF export, and `testLineStylesMatchXournalpp`, which compares against `Reference/line-styles.png` exported by desktop Xournal++ 1.2.7 (`scripts/xournalpp-check.sh`) from a file XoppCore wrote. Thick, highlighter and fountain styles match pixel for pixel. On the 0.85 pt dot and dash-dot lines, cairo spreads each sub-pixel dot over two columns at 72 dpi, so that test checks the same number of dots in the same places.
+- `scripts/test.sh`: 440 tests, 0 failures. `scripts/build-app.sh` succeeded. UI tests (`StrokeStyleUITests`: pick Dotted, draw, save, reopen, `style="dot"`; per-tool memory across relaunch with the Box row hidden; and `ToolbarTests` 7/7) on iPad Pro 11-inch (M5). Screenshots in `docs/screenshots/pr-stroke-style/` (iPad mini, Pro 11, Pro 13, portrait and landscape).
+- Seen, not changed here: on iPad mini portrait (744 pt) the toolbar's More and Ruler buttons sit under Undo and Redo. The toolbar layout is unchanged from master.
+
 ## Infinite whiteboard (#14, 26 Nov 2026)
 
 Parity with `xournal-web#30` / [PR #34](https://github.com/emmannyyy/xournal-web/pull/34); details in `docs/WHITEBOARD.md`.

@@ -1,4 +1,4 @@
-# AGENTS.md
+# AGENTS.md — Kallio Notes for iPad
 
 Read [docs/PLAN.md](docs/PLAN.md) and [docs/PROGRESS.md](docs/PROGRESS.md) before doing anything else.
 
@@ -62,7 +62,7 @@ Up to two implementation agents may work in this checkout at the same time, each
 
 ## Sister repos and parity
 
-This app has two sisters, all private under `emmannyyy`: `xournal-web` (the reference), `xournal-ios`, `xournal-android`. Local checkouts sit side by side in `~/Desktop/All Repos/`. See README.md "Sister apps".
+This is **Kallio Notes** for iPad (repo `emmannyyy/kallio-notes-ios`, formerly `xournal-ios`). Its sisters, all private under `emmannyyy`: `kallio-notes-web` (the reference), `kallio-notes-android`, `kallio-notes-linux`, `kallio-notes-windows`. Local checkouts keep their old `xournal-*` folder names, side by side in `~/Desktop/All Repos/`. See README.md "Sister apps". Brand rules (what to rename, what must keep `xournal`): `docs/BRAND.md`.
 - When you finish a feature, check whether the other two apps have it. If not, say so in your report (and in the PR) so a sub-issue can be opened in that repo.
 - Never change the .xopp format or the Supabase tables in only one app without flagging it as a cross-app change.
 - Read-only access to sister checkouts unless your brief says otherwise.

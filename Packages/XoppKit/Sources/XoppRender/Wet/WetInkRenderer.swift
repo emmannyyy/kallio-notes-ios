@@ -15,6 +15,7 @@ public enum WetInkRenderer {
         tool: DrawingTool,
         color: Rgba,
         width: Double,
+        dashes: [Double] = [],
         view: InkView,
         into bitmap: BitmapContext,
         regionFill: Rgba?,
@@ -29,6 +30,7 @@ public enum WetInkRenderer {
             tool: tool,
             color: color,
             width: width,
+            dashes: dashes,
             view: view,
             into: ctx,
             regionFill: regionFill,
@@ -44,6 +46,7 @@ public enum WetInkRenderer {
         tool: DrawingTool,
         color: Rgba,
         width: Double,
+        dashes: [Double] = [],
         view: InkView,
         into context: CGContext,
         regionFill: Rgba?,
@@ -71,7 +74,8 @@ public enum WetInkRenderer {
         let drawnTool = opaqueOverlay ? DrawingTool.pen.rawValue : tool.rawValue
         var drawnColor = color
         drawnColor.a = 255
-        for run in frame.runs where run.count >= 2 {
+        for (index, run) in frame.runs.enumerated() where run.count >= 2 {
+            let phase = index < frame.runDashPhases.count ? frame.runDashPhases[index] : 0
             StrokePainter.draw(
                 in: context,
                 tool: drawnTool,
@@ -81,7 +85,8 @@ public enum WetInkRenderer {
                 range: run,
                 fill: -1,
                 cap: .round,
-                dashes: []
+                dashes: dashes,
+                dashPhase: phase
             )
         }
         if frame.tail.count >= 2 {
@@ -93,7 +98,8 @@ public enum WetInkRenderer {
                 points: frame.tail,
                 fill: -1,
                 cap: .round,
-                dashes: []
+                dashes: dashes,
+                dashPhase: frame.tailDashPhase
             )
         }
         context.restoreGState()

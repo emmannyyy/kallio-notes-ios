@@ -55,8 +55,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var showLatency = false
     var penColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     var penWidth = 0.85
+    var penStyle: LineStyle = .solid
     var highlighterColor = Rgba(r: 255, g: 255, b: 0)
     var highlighterWidth = 8.5
+    var highlighterStyle: LineStyle = .solid
     var inkColor: Rgba {
         get { editorTool == .highlighter ? highlighterColor : penColor }
         set {
@@ -67,6 +69,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         get { editorTool == .highlighter ? highlighterWidth : penWidth }
         set {
             if editorTool == .highlighter { highlighterWidth = newValue } else { penWidth = newValue }
+        }
+    }
+    var inkStyle: LineStyle {
+        get { editorTool == .highlighter ? highlighterStyle : penStyle }
+        set {
+            if editorTool == .highlighter { highlighterStyle = newValue } else { penStyle = newValue }
         }
     }
     var holdSnap: HoldToSnapController!
@@ -927,8 +935,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "eraserWidth": eraser?.width ?? 8.5,
             "penColor": colorToHex(penColor),
             "penWidth": penWidth,
+            "penStyle": penStyle.rawValue,
             "highlighterColor": colorToHex(highlighterColor),
             "highlighterWidth": highlighterWidth,
+            "highlighterStyle": highlighterStyle.rawValue,
             "strokeFacts": strokeFacts(),
             "rulerOn": rulerController?.isOn ?? false,
             "rulerX": rulerController?.model?.x ?? -1,

@@ -136,6 +136,7 @@ final class InkInputPipeline {
         tool: DrawingTool,
         color: Rgba,
         width: Double,
+        dashes: [Double] = [],
         sample: InkSample,
         view: InkView,
         clip: CGRect? = nil,
@@ -171,7 +172,7 @@ final class InkInputPipeline {
             color: color,
             width: width,
             sample: Sample(x: sample.x, y: sample.y, pressure: curved),
-            options: BeginOptions(pressure: usePressure)
+            options: BeginOptions(pressure: usePressure, dashes: dashes)
         )
         previousTime = sampleTime(timeStamp: sample.time, previous: 0)
         pointTimes = [previousTime]
@@ -370,7 +371,8 @@ final class InkInputPipeline {
             color: stroke.color,
             width: stroke.width,
             hasPressure: false,
-            points: stroke.points
+            points: stroke.points,
+            dashes: stroke.dashes
         )
         let planner = WetInkPlanner(
             canvasWidth: surface.canvasWidth,
@@ -430,6 +432,7 @@ final class InkInputPipeline {
             tool: planner.draft.tool,
             color: planner.draft.color,
             width: planner.draft.width,
+            dashes: planner.draft.dashes,
             view: planner.view,
             into: context,
             regionFill: nil,
