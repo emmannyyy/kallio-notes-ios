@@ -58,7 +58,7 @@ struct SettingsSheet: View {
                 Section("About") {
                     LabeledContent("Version", value: AppSettings.versionLabel)
                         .accessibilityIdentifier("settings-version")
-                    Text("Xournal for iPad. The same notebooks open on xournal.studyszn.com.")
+                    Text("Kallio Notes for iPad. The same notebooks open on xournal.studyszn.com.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

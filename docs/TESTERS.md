@@ -1,4 +1,4 @@
-# Xournal for iPad — tester note
+# Kallio Notes for iPad — tester note
 
 Build **0.1.0 (1)**. Bundle id `com.studyszn.xournal`. This is the native iPad app for the same notebooks as [xournal.studyszn.com](https://xournal.studyszn.com).
 
