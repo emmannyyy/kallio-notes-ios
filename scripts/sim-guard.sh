@@ -9,8 +9,11 @@ free_gb() {
 }
 
 browser_busy() {
-  # pgrep matches its own command line, so drop that line.
-  pgrep -fl "playwright|chrome-headless" | grep -v -E '(^|[[:space:]])pgrep( |$)' >/dev/null
+  # Look at executable paths, not command lines: a queued `lockf … npx playwright`
+  # (or an agent's shell wrapper that mentions playwright) is not a running browser,
+  # and waiting on it while we hold the build lock deadlocks. Playwright's browsers
+  # live under ms-playwright; headless Chrome is chrome-headless-shell.
+  ps -axo comm= | grep -E 'ms-playwright|chrome-headless-shell|headless_shell' >/dev/null
 }
 
 while true; do
