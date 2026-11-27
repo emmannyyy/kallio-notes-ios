@@ -116,5 +116,5 @@ public func accessShowsSignOut(_ state: AccessState) -> Bool {
 
 public func accessUnavailableCopy(email: String) -> String {
     let who = email.isEmpty ? "this account" : email
-    return "Couldn't check whether \(who) may use Xournal."
+    return "Couldn't check whether \(who) may use Kallio Notes."
 }
