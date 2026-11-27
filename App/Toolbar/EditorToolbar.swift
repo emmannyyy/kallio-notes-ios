@@ -13,6 +13,7 @@ final class EditorToolbar: UIView {
     var selectLasso = false
     var onWidth: ((Double) -> Void)?
     var onColor: ((Rgba) -> Void)?
+    var onStyle: ((LineStyle) -> Void)?
     var onEraserMode: ((EraserMode) -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
@@ -75,6 +76,7 @@ final class EditorToolbar: UIView {
     private var highlighterPresets = defaultHighlighterPresets
     private var shownColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     private var shownWidth = 0.85
+    private var shownStyle: LineStyle = .solid
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -432,6 +434,7 @@ final class EditorToolbar: UIView {
             stabilizer: stabilizer,
             color: presets.activeColor,
             size: presets.activeSize,
+            style: shownStyle,
             shape: shapeKind,
             highlight: highlightShape
         )
@@ -440,6 +443,9 @@ final class EditorToolbar: UIView {
     private func wirePopover() {
         popover.ball.addTarget(self, action: #selector(ballTapped), for: .touchUpInside)
         popover.fountain.addTarget(self, action: #selector(fountainTapped), for: .touchUpInside)
+        for index in 0..<LineStyle.allCases.count {
+            popover.styleButton(index)?.addTarget(self, action: #selector(styleTapped(_:)), for: .touchUpInside)
+        }
         for index in 0..<8 {
             popover.shapeButton(index)?.addTarget(self, action: #selector(shapeTapped(_:)), for: .touchUpInside)
         }
@@ -482,9 +488,10 @@ final class EditorToolbar: UIView {
         }
     }
 
-    func setInk(color: Rgba, width: Double) {
+    func setInk(color: Rgba, width: Double, style: LineStyle) {
         shownColor = color
         shownWidth = width
+        shownStyle = style
         applyPresetView(for: tools.tool)
         refreshPopover()
     }
@@ -602,6 +609,13 @@ final class EditorToolbar: UIView {
         rebuildMenu()
         onPenType?(.fountain)
     }
+    @objc private func styleTapped(_ sender: UIButton) {
+        let styles = LineStyle.allCases
+        guard styles.indices.contains(sender.tag) else { return }
+        shownStyle = styles[sender.tag]
+        refreshPopover()
+        onStyle?(shownStyle)
+    }
     @objc private func shapeTapped(_ sender: UIButton) {
         guard shapes.indices.contains(sender.tag) else { return }
         shapeKind = shapes[sender.tag].id
@@ -615,6 +629,7 @@ final class EditorToolbar: UIView {
         highlightShape = kinds[sender.tag]
         UserDefaults.standard.set(highlightShape.rawValue, forKey: "xournal-highlight-shape")
         refreshPopover()
+        setNeedsLayout() // Box hides the line-style row, so the card changes height.
         onHighlightShape?(highlightShape)
     }
     @objc private func undoTapped() { onUndo?() }

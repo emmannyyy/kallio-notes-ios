@@ -23,6 +23,24 @@ public struct WetFrame: Sendable {
     public var tail: [StrokePoint]
     public var runs: [Range<Int>]
     public var touchedPoints: Int
+    public var tailDashPhase: Double
+    public var runDashPhases: [Double]
+
+    public init(
+        region: CGRect?,
+        tail: [StrokePoint],
+        runs: [Range<Int>],
+        touchedPoints: Int,
+        tailDashPhase: Double = 0,
+        runDashPhases: [Double] = []
+    ) {
+        self.region = region
+        self.tail = tail
+        self.runs = runs
+        self.touchedPoints = touchedPoints
+        self.tailDashPhase = tailDashPhase
+        self.runDashPhases = runDashPhases
+    }
 }
 
 /// The live stroke, planned with constant work per frame. Port of `ink/wetInk.ts`.
@@ -55,6 +73,8 @@ public final class WetInkPlanner {
     }
     /// Device-pixel box of the pixels that are not final yet, before snapping.
     private var stale: CGRect?
+    /// Cumulative arc length from `draft.points[0]` for dashed wet strokes.
+    private var cumLengths: [Double] = []
 
     public init(
         canvasWidth: Int,
@@ -79,6 +99,7 @@ public final class WetInkPlanner {
     /// Call after a full overlay repaint. Every point is stale once more.
     public func reset() {
         baked = 0
+        cumLengths.removeAll(keepingCapacity: true)
         stale = box(of: draft.points, from: 0)
         fullRedraws += 1
     }
@@ -147,7 +168,45 @@ public final class WetInkPlanner {
         }
         flush()
         tailDraws += 1
-        return WetFrame(region: region, tail: planned.tail, runs: runs, touchedPoints: touched)
+        var tailPhase = 0.0
+        var runPhases: [Double] = []
+        if !draft.dashes.isEmpty {
+            syncCumLengths(for: points)
+            if tailStart < cumLengths.count {
+                tailPhase = cumLengths[tailStart]
+            }
+            runPhases.reserveCapacity(runs.count)
+            for run in runs {
+                runPhases.append(run.lowerBound < cumLengths.count ? cumLengths[run.lowerBound] : 0)
+            }
+        }
+        return WetFrame(
+            region: region,
+            tail: planned.tail,
+            runs: runs,
+            touchedPoints: touched,
+            tailDashPhase: tailPhase,
+            runDashPhases: runPhases
+        )
+    }
+
+    private func syncCumLengths(for points: [StrokePoint]) {
+        if points.isEmpty {
+            cumLengths.removeAll(keepingCapacity: true)
+            return
+        }
+        if cumLengths.count > points.count {
+            cumLengths.removeAll(keepingCapacity: true)
+        }
+        if cumLengths.isEmpty {
+            cumLengths.append(0)
+        }
+        while cumLengths.count < points.count {
+            let index = cumLengths.count
+            let prev = points[index - 1]
+            let cur = points[index]
+            cumLengths.append(cumLengths[index - 1] + hypot(cur.x - prev.x, cur.y - prev.y))
+        }
     }
 
     private struct Forecast {
@@ -177,7 +236,8 @@ public final class WetInkPlanner {
                 color: draft.color,
                 width: draft.width,
                 hasPressure: draft.hasPressure,
-                points: tail
+                points: tail,
+                dashes: draft.dashes
             )
             // Drop our reference first so `extendStroke` mutates the scratch buffer in place
             // instead of copying the whole tail on the first predicted sample.

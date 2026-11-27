@@ -70,6 +70,9 @@ public let prefPenColor = "xournal-pen-color"
 public let prefHighlighterColor = "xournal-highlighter-color"
 public let prefPenWidth = "xournal-pen-width"
 public let prefHighlighterWidth = "xournal-highlighter-width"
+/// Line style per tool (`solid`, `dot`, `dash`, `dashdot`), same keys as the web. Shapes use the pen's.
+public let prefPenLineStyle = "xournal-pen-line-style"
+public let prefHighlighterLineStyle = "xournal-highlighter-line-style"
 
 /// Missing or unknown values mean whole-stroke erase, which is the default.
 public func storedEraserMode(_ raw: String) -> String {

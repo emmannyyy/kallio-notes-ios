@@ -165,7 +165,8 @@ private func plainStroke(
     _ path: [Pt],
     _ color: Rgba,
     _ width: Double,
-    _ fill: Int = -1
+    _ fill: Int = -1,
+    dashes: [Double] = []
 ) -> Stroke {
     Stroke(
         tool: tool,
@@ -174,7 +175,7 @@ private func plainStroke(
         points: path.map { StrokePoint(x: $0.x, y: $0.y, z: noPressure) },
         fill: fill,
         cap: .round,
-        dashes: []
+        dashes: dashes
     )
 }
 
@@ -190,13 +191,14 @@ public func pathStroke(
     _ path: [Pt],
     _ color: Rgba,
     _ width: Double,
-    _ fill: Int = -1
+    _ fill: Int = -1,
+    dashes: [Double] = []
 ) -> Stroke {
-    plainStroke(tool.rawValue, path, color, width, fill)
+    plainStroke(tool.rawValue, path, color, width, fill, dashes: dashes)
 }
 
-public func splineStroke(_ points: [Pt], _ color: Rgba, _ width: Double) -> Stroke {
-    plainStroke("pen", splinePath(points), color, width)
+public func splineStroke(_ points: [Pt], _ color: Rgba, _ width: Double, dashes: [Double] = []) -> Stroke {
+    plainStroke("pen", splinePath(points), color, width, dashes: dashes)
 }
 
 public func highlightStroke(
@@ -204,9 +206,10 @@ public func highlightStroke(
     _ a: Pt,
     _ b: Pt,
     _ color: Rgba,
-    _ width: Double
+    _ width: Double,
+    dashes: [Double] = []
 ) -> Stroke {
-    if kind == .line { return plainStroke("highlighter", [a, b], color, width) }
+    if kind == .line { return plainStroke("highlighter", [a, b], color, width, dashes: dashes) }
     return plainStroke("highlighter", shapePath(.rect, a, b, width), color, 0.5, highlightFill)
 }
 
@@ -216,9 +219,10 @@ public func shapeStroke(
     _ b: Pt,
     _ color: Rgba,
     _ width: Double,
-    _ fill: Double = -1
+    _ fill: Double = -1,
+    dashes: [Double] = []
 ) -> Stroke {
-    plainStroke("pen", shapePath(kind, a, b, width), color, width, shapeFill(kind.rawValue, fill))
+    plainStroke("pen", shapePath(kind, a, b, width), color, width, shapeFill(kind.rawValue, fill), dashes: dashes)
 }
 
 public func isShapeLargeEnough(_ a: Pt, _ b: Pt) -> Bool {
