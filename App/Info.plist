@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Xournal</string>
+	<string>Kallio Notes</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -40,7 +40,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Xournal</string>
+	<string>Kallio Notes</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -63,11 +63,11 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Xournal scans pages with the camera to start a new notebook.</string>
+	<string>Kallio Notes scans pages with the camera to start a new notebook.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Xournal saves an image to your photo library only when you choose Save Image from the share sheet.</string>
+	<string>Kallio Notes saves an image to your photo library only when you choose Save Image from the share sheet.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Xournal inserts a photo you pick into the notebook.</string>
+	<string>Kallio Notes inserts a photo you pick into the notebook.</string>
 	<key>SupabaseAnonKey</key>
 	<string>$(SUPABASE_ANON_KEY)</string>
 	<key>SupabaseHost</key>
