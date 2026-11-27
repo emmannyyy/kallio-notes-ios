@@ -32,6 +32,7 @@ final class AppModel {
     private enum PendingLeave {
         case close
         case newBlank(BlankPaperStyle, PageOrientation)
+        case newWhiteboard
         case newPDF
         case newPhotos
         case importFile
@@ -177,6 +178,12 @@ final class AppModel {
         }
     }
 
+    func newWhiteboard() {
+        Task { @MainActor in
+            await self.makeWhiteboard()
+        }
+    }
+
     func newFromPDF() {
         if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
@@ -288,6 +295,8 @@ final class AppModel {
                 await self.leaveEditor()
             case .newBlank(let style, let orientation):
                 await self.makeBlank(style: style, orientation: orientation)
+            case .newWhiteboard:
+                await self.makeWhiteboard()
             case .newPDF:
                 self.newFromPDF()
             case .newPhotos:
@@ -469,11 +478,22 @@ final class AppModel {
     @MainActor
     private func makeBlank(style: BlankPaperStyle, orientation: PageOrientation) async {
         guard await requireSave(.newBlank(style, orientation)) else { return }
-        let document = blankDocument(style: style, orientation: orientation)
+        createAndOpen(blankDocument(style: style, orientation: orientation), title: "Untitled")
+    }
+
+    /// Issue #14 (web #30): one plain page marked by a `Whiteboard` layer that grows as you pan.
+    @MainActor
+    private func makeWhiteboard() async {
+        guard await requireSave(.newWhiteboard) else { return }
+        createAndOpen(whiteboardDocument(), title: "Whiteboard")
+    }
+
+    /// Writes a new local notebook for `document` and opens it.
+    @MainActor
+    private func createAndOpen(_ document: XoppDocument, title: String) {
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
-        let title = "Untitled"
         let token = beginOpening("Opening…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {

@@ -1,5 +1,6 @@
 import UIKit
 import XoppCore
+import XoppRender
 
 enum ViewportEvent {
     /// The user scrolled. Tiles for the new visible rect may be requested.
@@ -17,6 +18,7 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
     private(set) var pageViews: [PageView] = []
     private(set) var placements: [PagePlacement] = []
     private(set) var isSettled = true
+    private(set) var isWhiteboard = false
     var onEvent: ((ViewportEvent) -> Void)?
 
     /// How many times the UI-test pinch tracker wrote `zoomScale`. A device session wants this at 0.
@@ -57,6 +59,9 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         // A second document is often installed while the scroll view is still at the
         // fit zoom. Setting the content frame in that state shrinks the bounds by the
         // zoom, so the next fit is too large and the old offset sticks. Back to zoom 1 first.
+        isWhiteboard = document.isWhiteboard
+        // The board is never centred and has no edge to bounce off on the right.
+        alwaysBounceHorizontal = isWhiteboard
         applyingFit = true
         minimumZoomScale = min(minimumZoomScale, 1)
         maximumZoomScale = max(maximumZoomScale, 1)
@@ -82,6 +87,9 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
 
     /// Rebuild page views after insert, delete, move, or their undo. Keeps the zoom and the centre.
     func relayout(_ document: XoppDocument) {
+        // A layer rename can turn a whiteboard into an ordinary notebook, or undo it back.
+        isWhiteboard = document.isWhiteboard
+        alwaysBounceHorizontal = isWhiteboard
         let zoom = zoomScale
         let center = zoom1Point(bounds: bounds, offset: contentOffset)
         applyingFit = true
@@ -102,10 +110,7 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         }
         contentSize = contentView.bounds.size
         if bounds.width > 1, contentView.bounds.width > 1 {
-            let minimum = ZoomMath.minimumZoom(
-                pageWidth: Double(contentView.bounds.width),
-                viewportWidth: Double(bounds.width)
-            )
+            let minimum = currentMinimumZoom()
             minimumZoomScale = CGFloat(minimum)
             maximumZoomScale = CGFloat(ZoomMath.maxZoom)
             let clamped = ZoomMath.clampZoom(Double(zoom), minimum: minimum)
@@ -126,14 +131,132 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         setContentOffset(CGPoint(x: -contentInset.left, y: y), animated: false)
     }
 
-    func nudgeZoom(_ factor: Double) {
-        guard bounds.width > 1, contentView.bounds.width > 1 else { return }
-        let minimum = ZoomMath.minimumZoom(
+    func currentMinimumZoom() -> Double {
+        if isWhiteboard { return Whiteboard.minZoom }
+        guard bounds.width > 1, contentView.bounds.width > 1 else { return 0.2 }
+        return ZoomMath.minimumZoom(
             pageWidth: Double(contentView.bounds.width),
             viewportWidth: Double(bounds.width)
         )
+    }
+
+    func nudgeZoom(_ factor: Double) {
+        guard bounds.width > 1, contentView.bounds.width > 1 else { return }
+        let minimum = currentMinimumZoom()
+        minimumZoomScale = CGFloat(minimum)
         let next = ZoomMath.clampZoom(Double(zoomScale) * factor, minimum: minimum)
         setZoomScale(CGFloat(next), animated: false)
+    }
+
+    // MARK: Whiteboard (issue #14, web #30)
+
+    /// The part of the board inside the viewport, in page points.
+    func boardViewRect() -> Box? {
+        guard isWhiteboard, let place = placements.first, bounds.width > 1, bounds.height > 1 else { return nil }
+        let visible = visibleContentRect()
+        return Box(
+            minX: max(0, Double(visible.minX) - place.x),
+            minY: max(0, Double(visible.minY) - place.y),
+            maxX: max(0, Double(visible.maxX) - place.x),
+            maxY: max(0, Double(visible.maxY) - place.y)
+        )
+    }
+
+    /// Keeps at least half a screen of board past the view's right and bottom edges
+    /// (`Whiteboard.roomFor`). Not while a pinch is live: writing the content size then moves the
+    /// focal point; the zoom settling tries again. The page grows in the model only, the top-left
+    /// corner never moves, and no tile is repainted except the edge tiles that were cut short.
+    /// Returns true when the page grew.
+    @discardableResult
+    func growBoardIfNeeded() -> Bool {
+        guard isWhiteboard, !isZooming, !holdingZoom,
+              let pageView = pageViews.first, let view = boardViewRect() else { return false }
+        let page = pageView.page
+        guard let size = Whiteboard.roomFor(pageWidth: page.width, pageHeight: page.height, view: view) else {
+            return false
+        }
+        page.growOpenSize(width: size.width, height: size.height)
+        let layout = ZoomMath.layout(pageSizes: [(width: page.width, height: page.height)])
+        placements = layout.pages
+        let place = layout.pages[0]
+        let zoom = max(zoomScale, 0.0001)
+        let outer = applyingFit
+        applyingFit = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // contentView carries the zoom transform, so set bounds and centre, not frame.
+        contentView.bounds = CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.contentHeight)
+        contentView.center = CGPoint(
+            x: CGFloat(layout.contentWidth) * zoom / 2,
+            y: CGFloat(layout.contentHeight) * zoom / 2
+        )
+        pageView.frame = CGRect(x: place.x, y: place.y, width: place.width, height: place.height)
+        CATransaction.commit()
+        // The top-left corner is fixed and the board is never centred, so the offset is
+        // unchanged; it is not written again, which would cut a fling short.
+        contentSize = contentView.frame.size
+        snapPageOrigins()
+        applyingFit = outer
+        return true
+    }
+
+    /// A whiteboard opens at 100 % from its top-left corner (as on the web), never fitted.
+    func openBoardAtStart() {
+        guard bounds.width > 1 else { return }
+        minimumZoomScale = CGFloat(Whiteboard.minZoom)
+        maximumZoomScale = CGFloat(ZoomMath.maxZoom)
+        let outer = applyingFit
+        applyingFit = true
+        setZoomScale(1, animated: false)
+        contentSize = contentView.frame.size
+        updateCentering()
+        pinToTop()
+        snapPageOrigins()
+        applyingFit = outer
+        holdingZoom = false
+        isSettled = true
+        settleItem?.cancel()
+        attachPinchTracker()
+    }
+
+    /// Fit to content: everything drawn, centred in the view, up to 200 %. An empty board
+    /// frames its start area. Port of the web's `fitContent`.
+    func fitBoard(_ page: Page) {
+        guard isWhiteboard, bounds.width > 1, let place = placements.first else { return }
+        let viewH = max(1, bounds.height - contentInset.top - contentInset.bottom)
+        let fit = Whiteboard.fitContent(
+            page,
+            measure: measureTextBox,
+            viewWidth: Double(bounds.width),
+            viewHeight: Double(viewH)
+        )
+        minimumZoomScale = CGFloat(Whiteboard.minZoom)
+        maximumZoomScale = CGFloat(ZoomMath.maxZoom)
+        let outer = applyingFit
+        applyingFit = true
+        setZoomScale(CGFloat(ZoomMath.clampZoom(fit.zoom, minimum: Whiteboard.minZoom)), animated: false)
+        contentSize = contentView.frame.size
+        updateCentering()
+        applyingFit = outer
+        // Grow first at the new zoom, so the centred offset is inside the scroll range.
+        isSettled = true
+        holdingZoom = false
+        settleItem?.cancel()
+        let scale = zoomScale
+        let target = CGPoint(
+            x: CGFloat(place.x + fit.centerX) * scale - bounds.width / 2,
+            y: CGFloat(place.y + fit.centerY) * scale - contentInset.top - viewH / 2
+        )
+        applyingFit = true
+        setContentOffset(clampedContentOffset(target), animated: false)
+        applyingFit = outer
+        for _ in 0..<4 where growBoardIfNeeded() {
+            applyingFit = true
+            setContentOffset(clampedContentOffset(target), animated: false)
+            applyingFit = outer
+        }
+        snapPageOrigins()
+        attachPinchTracker()
     }
 
     /// Opening zoom, and the zoom after a rotation: the page is as wide as the viewport.
@@ -390,7 +513,8 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
 
     private func updateCentering() {
         let scaledWidth = contentView.bounds.width * zoomScale
-        let extra = max(0, bounds.width - scaledWidth)
+        // A whiteboard sits at the left edge at every zoom, so growing it moves nothing.
+        let extra = isWhiteboard ? 0 : max(0, bounds.width - scaledWidth)
         let unit = 1 / screenScale
         let inset = ((extra / 2) / unit).rounded() * unit
         if abs(contentInset.left - inset) > unit * 0.5 {
