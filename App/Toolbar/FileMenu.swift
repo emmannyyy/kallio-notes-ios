@@ -19,6 +19,7 @@ enum FileMenu {
     static var canDeletePage: () -> Bool = { false }
     static var canMoveUp: () -> Bool = { false }
     static var canMoveDown: () -> Bool = { false }
+    static var isWhiteboard: () -> Bool = { false }
     static var onInsertPhotos: (() -> Void)?
     static var onInsertFiles: (() -> Void)?
     static var onPasteImage: (() -> Void)?
@@ -72,12 +73,13 @@ enum FileMenu {
         let latency = UIAction(title: "Latency HUD", state: state.showLatency ? .on : .off) { _ in
             onLatency(!state.showLatency)
         }
-        return UIMenu(title: "File", children: [
-            files,
-            pagesMenu(),
-            UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }),
-            UIMenu(title: "Pen", options: .displayInline, children: [fountain, ball, off, light, strong, finger, latency]),
-        ])
+        var children: [UIMenuElement] = [files]
+        if !isWhiteboard() {
+            children.append(pagesMenu())
+        }
+        children.append(UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }))
+        children.append(UIMenu(title: "Pen", options: .displayInline, children: [fountain, ball, off, light, strong, finger, latency]))
+        return UIMenu(title: "File", children: children)
     }
 
     /// Rebuilt each time the menu opens, so Delete and Move follow the current page.

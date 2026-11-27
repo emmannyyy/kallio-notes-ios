@@ -8,6 +8,7 @@ final class ZoomControls: UIView {
 
     private let button = UIButton(type: .system)
     private let pop = UIView()
+    private var fitButton: UIButton!
     private var open = false
 
     override init(frame: CGRect) {
@@ -22,6 +23,7 @@ final class ZoomControls: UIView {
         let out = item("−", "Zoom out", #selector(zoomOut))
         let inn = item("+", "Zoom in", #selector(zoomIn))
         let fit = item("Fit", "Fit width", #selector(fit))
+        fitButton = fit
         out.frame = CGRect(x: 8, y: 8, width: 44, height: 36)
         inn.frame = CGRect(x: 56, y: 8, width: 44, height: 36)
         fit.frame = CGRect(x: 104, y: 8, width: 88, height: 36)
@@ -39,6 +41,11 @@ final class ZoomControls: UIView {
     func setLabel(_ text: String) {
         button.setTitle(text, for: .normal)
         button.accessibilityLabel = "Zoom \(text)"
+    }
+
+    func setWhiteboard(_ on: Bool) {
+        fitButton.setTitle(on ? "Fit all" : "Fit", for: .normal)
+        fitButton.accessibilityLabel = on ? "Fit to content" : "Fit width"
     }
 
     override func layoutSubviews() {

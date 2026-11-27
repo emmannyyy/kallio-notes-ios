@@ -20,6 +20,8 @@ final class DocumentSession {
     private(set) var isSaving = false
     private(set) var lastError: String?
     var onChange: (() -> Void)?
+    var onCloudChange: (() -> Void)?
+    var onTabChange: (() -> Void)?
     /// Fired on the main thread after the atomic replace, with the bytes that were written.
     var onLanded: ((Data, Int) -> Void)?
 
@@ -102,7 +104,13 @@ final class DocumentSession {
         guard !loadFailed else { return }
         dirty = document.generation != savedGeneration
         if dirty { scheduler?.poke() }
+        notifyChange()
+    }
+
+    private func notifyChange() {
         onChange?()
+        onCloudChange?()
+        onTabChange?()
     }
 
     func saveForBackground(end: @escaping () -> Void) {
@@ -169,7 +177,9 @@ final class DocumentSession {
             done?()
             return
         }
-        let snapshot = PageSnapshot(page: page)
+        // A whiteboard's cover is its saved, content-sized page, not the grown open page.
+        let coverPage = Whiteboard.pagesForExport(document, measure: measureTextBox).first ?? page
+        let snapshot = PageSnapshot(page: coverPage)
         let revision = page.revision
         let width = Self.coverPixelWidth()
         let id = notebookId
@@ -292,7 +302,16 @@ final class DocumentSession {
 
     /// Reads the file back with `XoppCore` and records whether it matches the open model.
     func verifyRoundTrip(completion: @escaping (Bool) -> Void) {
-        let live = modelSignature(document)
+        // A whiteboard's file holds its content size, not the size the view grew it to.
+        let live = modelSignature(document.isWhiteboard
+            ? XoppDocument(
+                creator: document.creator,
+                fileversion: document.fileversion,
+                title: document.title,
+                pages: Whiteboard.pagesForExport(document, measure: measureTextBox),
+                xml: document.xml
+            )
+            : document)
         let id = notebookId
         store.writer.async { [store] in
             let match: Bool
@@ -304,7 +323,7 @@ final class DocumentSession {
             }
             DispatchQueue.main.async { [weak self] in
                 self?.fileMatchesModel = match
-                self?.onChange?()
+                self?.notifyChange()
                 completion(match)
             }
         }
@@ -373,7 +392,7 @@ final class DocumentSession {
         retryWork?.cancel()
         running = false
         onLanded?(filed.bytes, generation)
-        onChange?()
+        notifyChange()
         scheduleCover(force: false)
         kickNext()
     }
@@ -382,7 +401,7 @@ final class DocumentSession {
         running = false
         dirty = document.generation != savedGeneration
         lastError = Self.message(for: error)
-        onChange?()
+        notifyChange()
         pending = false
         isSaving = false
         flushWaiters()

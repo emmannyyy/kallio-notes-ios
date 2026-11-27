@@ -49,6 +49,29 @@ public final class Page {
         if !same { touch() }
     }
 
+    /// Whiteboard only: the open page grows in the model (so the view can pan further) without
+    /// touching the file's `width`/`height` or `revision`. Growing is not an edit: tiles stay valid
+    /// and nothing is marked unsaved. The node gets the content size at save time
+    /// (`writeSavedSize`).
+    public func growOpenSize(width: Double, height: Double) {
+        self.width = max(self.width, width)
+        self.height = max(self.height, height)
+    }
+
+    /// Whiteboard only: writes the saved (content) size onto the page node, leaving the open
+    /// model size alone. Returns true when the node changed; the caller drops cached page bytes.
+    @discardableResult
+    public func writeSavedSize(_ size: (width: Double, height: Double)) -> Bool {
+        let widthText = formatCreateNumber(roundedPageSize(size.width))
+        let heightText = formatCreateNumber(roundedPageSize(size.height))
+        let same = node.value(forAttribute: "width") == widthText
+            && node.value(forAttribute: "height") == heightText
+        if same { return false }
+        writeAttribute("width", widthText, on: node)
+        writeAttribute("height", heightText, on: node)
+        return true
+    }
+
     /// Replaces the model background and bumps `revision` when it changed.
     /// The caller updates the `<background>` node when the file must change with it.
     public func setBackground(_ background: Background) {

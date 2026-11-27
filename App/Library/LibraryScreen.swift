@@ -153,6 +153,8 @@ struct LibraryScreen: View {
                     .accessibilityIdentifier("new-from-pdf")
                 Button("Blank notebook") { showBlankSheet = true }
                     .accessibilityIdentifier("new-blank")
+                Button("Whiteboard") { model.newWhiteboard() }
+                    .accessibilityIdentifier("new-whiteboard")
                 Button("Notebook from photos") { showPhotosSheet = true }
                     .accessibilityIdentifier("new-from-photos")
                 Divider()
@@ -189,6 +191,18 @@ struct LibraryScreen: View {
                 }
                 crumbs
                 Spacer()
+                if !model.tabs.isEmpty {
+                    Button {
+                        model.returnToEditor()
+                    } label: {
+                        Label(
+                            model.tabs.count == 1 ? "Open tab" : "Open tabs (\(model.tabs.count))",
+                            systemImage: "rectangle.stack"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("return-to-editor")
+                }
                 Button("Settings") { onSettings() }
                     .accessibilityIdentifier("open-settings")
                 CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable) {

@@ -55,8 +55,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var showLatency = false
     var penColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     var penWidth = 0.85
+    var penStyle: LineStyle = .solid
     var highlighterColor = Rgba(r: 255, g: 255, b: 0)
     var highlighterWidth = 8.5
+    var highlighterStyle: LineStyle = .solid
     var inkColor: Rgba {
         get { editorTool == .highlighter ? highlighterColor : penColor }
         set {
@@ -67,6 +69,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         get { editorTool == .highlighter ? highlighterWidth : penWidth }
         set {
             if editorTool == .highlighter { highlighterWidth = newValue } else { penWidth = newValue }
+        }
+    }
+    var inkStyle: LineStyle {
+        get { editorTool == .highlighter ? highlighterStyle : penStyle }
+        set {
+            if editorTool == .highlighter { highlighterStyle = newValue } else { penStyle = newValue }
         }
     }
     var holdSnap: HoldToSnapController!
@@ -147,13 +155,32 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var memoryTrims = 0
     private var memoryTrimDroppedTiles = 0
     private let memoryButton = UIButton(type: .system)
+    private var initialPdf: PdfDocumentHandle?
+    private var initialBanner: String?
+    private var initialViewport: TabViewport?
     /// Set when `-xwPdfPages` built a notebook. Opened in `viewDidLoad`.
     private static var launchedPdfURL: URL?
 
-    init(session: DocumentSession? = nil) {
+    init(
+        session: DocumentSession? = nil,
+        initialPdf: PdfDocumentHandle? = nil,
+        initialBanner: String? = nil,
+        initialViewport: TabViewport? = nil
+    ) {
         self.session = session
+        self.initialPdf = initialPdf
+        self.initialBanner = initialBanner
+        self.initialViewport = initialViewport
         self.document = session?.document ?? CanvasViewController.openingDocument()
         super.init(nibName: nil, bundle: nil)
+        Self.liveCount += 1
+    }
+
+    /// Canvases alive in memory (one per loaded tab). The tab UI test checks evicted tabs free theirs.
+    nonisolated(unsafe) private(set) static var liveCount = 0
+
+    deinit {
+        Self.liveCount -= 1
     }
 
     required init?(coder: NSCoder) {
@@ -171,7 +198,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
         view.insertSubview(laserView, aboveSubview: wetView)
-        if session != nil, let handle = AppModel.shared.takePDF() {
+        if let handle = initialPdf {
+            rasterizer.pdfDocument = handle
+            initialPdf = nil
+        } else if session != nil, let handle = AppModel.shared.takePDF() {
             rasterizer.pdfDocument = handle
         } else if let url = Self.launchedPdfURL {
             rasterizer.pdfDocument = try? PdfDocumentHandle(url: url)
@@ -210,7 +240,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         configureChrome()
         if session != nil {
             missingPdfName = session?.missingPdf
-            if let banner = AppModel.shared.takeBanner() {
+            if let banner = initialBanner {
+                bannerText = banner
+                initialBanner = nil
+            } else if let banner = AppModel.shared.takeBanner() {
                 bannerText = banner
             }
             updateMissingBanner()
@@ -249,16 +282,47 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             let first = fittedWidth < 0
             let center = first ? nil : scrollView.zoom1Point(bounds: previousBounds, offset: previousOffset)
             scrollView.performWithoutEvents {
-                if widthChanged || scaleChanged {
+                if document.isWhiteboard {
+                    // A whiteboard opens at 100 % from its top-left corner and keeps the
+                    // user's zoom on rotation (web #30).
                     fittedWidth = scrollView.bounds.width
-                    scrollView.fitWidth()
+                    // A tab coming back restores its own zoom and offset (tabs, #15).
+                    let restored = first ? initialViewport : nil
+                    if first {
+                        scrollView.openBoardAtStart()
+                        if let restored {
+                            initialViewport = nil
+                            applyRestoredViewport(restored)
+                        }
+                    } else if let center {
+                        scrollView.restoreViewportCenter(to: center)
+                    }
+                    scrollView.growBoardIfNeeded()
+                    if let restored, restored.hasOffset {
+                        // The board may only have grown far enough for the saved offset just now.
+                        applyRestoredViewport(restored)
+                    }
+                    if let center, !first {
+                        scrollView.restoreViewportCenter(to: center)
+                    }
+                    scrollView.snapPageOrigins()
+                } else {
+                    if widthChanged || scaleChanged {
+                        fittedWidth = scrollView.bounds.width
+                        scrollView.fitWidth()
+                    }
+                    if first {
+                        if let saved = initialViewport {
+                            initialViewport = nil
+                            applyRestoredViewport(saved)
+                        } else {
+                            scrollView.pinToTop()
+                        }
+                    } else if let center {
+                        scrollView.restoreViewportCenter(to: center)
+                    }
+                    scrollView.snapPageOrigins()
                 }
-                if first {
-                    scrollView.pinToTop()
-                } else if let center {
-                    scrollView.restoreViewportCenter(to: center)
-                }
-                scrollView.snapPageOrigins()
             }
             fittedHeight = scrollView.bounds.height
             fittedScale = scale
@@ -271,6 +335,87 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     private var boundsAreReady: Bool {
         scrollView.bounds.width > 1 && scrollView.bounds.height > 1
+    }
+
+    func captureViewport() -> TabViewport {
+        guard isViewLoaded, boundsAreReady else {
+            return initialViewport ?? TabViewport()
+        }
+        return TabViewport(
+            page: currentPageIndex,
+            zoom: Double(scrollView.zoomScale),
+            offsetX: Double(scrollView.contentOffset.x),
+            offsetY: Double(scrollView.contentOffset.y),
+            hasOffset: true
+        )
+    }
+
+    private func applyRestoredViewport(_ saved: TabViewport) {
+        if saved.zoom > 0 {
+            let clamped = min(scrollView.maximumZoomScale, max(scrollView.minimumZoomScale, CGFloat(saved.zoom)))
+            scrollView.setZoomScale(clamped, animated: false)
+            scrollView.contentSize = scrollView.contentView.frame.size
+            scrollView.updateCentering()
+        }
+        if saved.hasOffset {
+            let target = scrollView.clampedContentOffset(CGPoint(x: saved.offsetX, y: saved.offsetY))
+            scrollView.setContentOffset(target, animated: false)
+        } else if saved.page > 0, document.pages.indices.contains(saved.page) {
+            scrollView.revealPage(saved.page)
+        } else {
+            scrollView.pinToTop()
+        }
+    }
+
+    /// Called when a cached tab becomes the visible tab again. Re-binds shared delegates and syncs prefs.
+    func becomeActiveTab() {
+        guard isViewLoaded else { return }
+        AppModel.shared.onAttachDroppedPdf = { [weak self] url in
+            self?.attachPDF(url)
+        }
+        FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
+        FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
+        FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
+        // FileMenu.isWhiteboard is shared by every tab: point it back at this notebook.
+        applyWhiteboardChrome()
+        wireStructureChrome()
+        applyToolbarHidden()
+        let tools = ToolState.load()
+        setPenType(tools.penType, save: false)
+        setStabilizer(tools.stabilizer, save: false)
+        toolbar.setHistory(canUndo: coordinator?.canUndo ?? false, canRedo: coordinator?.canRedo ?? false)
+        updateSaveBanner()
+        becomeFirstResponder()
+        sync(.settled)
+        publishDebug()
+    }
+
+    /// Called before this tab is hidden when switching to another tab or to the Library.
+    func willDeactivateTab() {
+        guard isViewLoaded else { return }
+        textTool?.commit()
+        toolbar.closeShareMenu()
+        toolbar.closePresetEditors()
+        laserController?.clear()
+        if penDown {
+            strokeGesture.isEnabled = false
+            strokeGesture.isEnabled = true
+        }
+    }
+
+    /// Releases heavy tile, preview, backdrop, and decoded-image caches when a tab is evicted.
+    func releaseHeavyMemory() {
+        guard isViewLoaded else { return }
+        willDeactivateTab()
+        rasterizer.cancelAll()
+        rasterizer.pdfDocument = nil
+        rasterizer.images.removeAll()
+        rasterizer.backdrops.removeAll()
+        previews.removeAll()
+        for pageView in scrollView.pageViews {
+            pageView.releaseTiles()
+            pageView.setPreview(nil)
+        }
     }
 
     private struct FrameKey: Equatable {
@@ -288,6 +433,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     func sync(_ event: ViewportEvent, refreshPreviews: Bool = true) {
         // No new tiles while the nib is down. The page cannot move, and a re-tile would blink.
         if penDown { return }
+        // Whiteboard: keep board past the view (not mid-pinch; the settle grows it).
+        // The tile ranges can stay the same while edge tiles change size, so re-tile.
+        // Not before the first layout opened the board at 100 %: a tab that becomes active
+        // syncs earlier, and growing at the fit-width zoom would make the board far too big.
+        if event != .zooming, fittedWidth >= 0, scrollView.growBoardIfNeeded() {
+            markFrameDirty()
+        }
         textTool?.relayout()
         if event == .settled {
             scrollView.snapPageOrigins()
@@ -425,6 +577,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     func enqueuePreview(page: Int, priority: Int, attach: Bool) -> Set<String> {
         guard document.pages.indices.contains(page) else { return [] }
+        // A whiteboard has no full-page bitmap: its cost must follow the ink on screen, not the
+        // size of the board (web #30). Tiles paint on the white page view.
+        if document.isWhiteboard { return [] }
         let revision = document.pages[page].revision
         let structure = document.structureGeneration
         if let image = previews.image(page: page, revision: revision, structure: structure) {
@@ -524,6 +679,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let index = TileIndex(column: key.column, row: key.row)
         guard let record = pageView.tiles.records[index] else { return }
         guard PageRasterizer.TileKey.scaleKey(for: record.scale) == key.scaleKey else { return }
+        // Painted before a whiteboard edge tile grew: the bitmap is the old, shorter size.
+        if image.width != tilePixels(record.region.width, scale: record.scale)
+            || image.height != tilePixels(record.region.height, scale: record.scale) {
+            markFrameDirty()
+            sync(.settled, refreshPreviews: false)
+            return
+        }
         pageView.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop, revision: key.revision)
         tileEpoch += 1
         noteHoldTile(page: key.page, index: index)
@@ -703,6 +865,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func memoryWarning() {
+        guard view.window != nil else { return }
         applyMemoryWarning()
     }
 
@@ -890,6 +1053,24 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return nil
     }
 
+    /// UI tests: painted whiteboard tiles that show ink (a stroke's box meets the tile).
+    private func boardInkTiles() -> Int {
+        guard document.isWhiteboard, let pageView = scrollView.pageViews.first else { return -1 }
+        let boxes = pageView.page.layers.flatMap(\.elements).compactMap { element -> CGRect? in
+            guard case .stroke(let stroke) = element, let b = strokeBox(stroke) else { return nil }
+            return CGRect(x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY)
+        }
+        return pageView.tiles.records.values.filter { record in
+            record.image != nil && boxes.contains { $0.intersects(record.region) }
+        }.count
+    }
+
+    /// UI tests: the size a whiteboard would be saved at now.
+    private func boardSavedSize() -> (width: Double, height: Double)? {
+        guard document.isWhiteboard, let page = document.pages.first else { return nil }
+        return Whiteboard.savedSize(page, measure: measureTextBox)
+    }
+
     func publishDebug() {
         guard debug.uiTest else { return }
         let values = counters.snapshot
@@ -910,8 +1091,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "eraserWidth": eraser?.width ?? 8.5,
             "penColor": colorToHex(penColor),
             "penWidth": penWidth,
+            "penStyle": penStyle.rawValue,
             "highlighterColor": colorToHex(highlighterColor),
             "highlighterWidth": highlighterWidth,
+            "highlighterStyle": highlighterStyle.rawValue,
             "strokeFacts": strokeFacts(),
             "rulerOn": rulerController?.isOn ?? false,
             "rulerX": rulerController?.model?.x ?? -1,
@@ -921,13 +1104,25 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "missingStripHeight": Double(missingStripHeight),
             "missingStripTop": Double(missingStrip.frame.minY),
             "toolbarBottom": Double(toolbar.isHidden ? view.safeAreaInsets.top : toolbar.frame.maxY),
+            // The editor's top in window points (below the tab bar). The keys above are in the editor's own space.
+            "editorWindowY": Double(view.window.map { view.convert(CGPoint.zero, to: $0).y } ?? 0),
             "squiggle": squiggleEnabled,
             "fingerDraws": fingerDraws,
             "penType": penType.rawValue,
             "stabilizer": stabilizerLevel.rawValue,
             "penSeen": penSeen,
             "zoom": Double(scrollView.zoomScale),
+            "offsetX": Double(scrollView.contentOffset.x),
             "offsetY": Double(scrollView.contentOffset.y),
+            "isWhiteboard": document.isWhiteboard,
+            "pageWidth": document.pages.first?.width ?? 0,
+            "pageHeight": document.pages.first?.height ?? 0,
+            "tileBytes": scrollView.pageViews.reduce(0) { $0 + $1.tiles.bytes },
+            "boardFileWidth": Double(document.pages.first?.node.value(forAttribute: "width") ?? "") ?? -1,
+            "boardFileHeight": Double(document.pages.first?.node.value(forAttribute: "height") ?? "") ?? -1,
+            "boardSavedWidth": boardSavedSize()?.width ?? -1,
+            "boardSavedHeight": boardSavedSize()?.height ?? -1,
+            "boardInkTiles": boardInkTiles(),
             "pageScreenX": scrollView.pageViews.first.map { Double($0.convert($0.bounds, to: nil).minX) } ?? 0,
             "pageScreenY": scrollView.pageViews.first.map { Double($0.convert($0.bounds, to: nil).minY) } ?? 0,
             "screenScale": Double(scrollView.screenScale),
@@ -1034,6 +1229,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "laserPoints": laserController?.totalPoints ?? 0,
             "laserFrames": laserController?.framesPainted ?? 0,
             "laserLastFadeMs": laserController?.lastFadeMs ?? -1,
+            "tabCount": AppModel.shared.tabs.count,
+            "activeTabId": AppModel.shared.activeTabId ?? "",
+            "tabIds": AppModel.shared.tabs.map(\.id),
+            "loadedTabCount": AppModel.shared.loadedTabCount,
+            "residentTabCount": AppModel.shared.residentTabCount,
+            "liveCanvases": CanvasViewController.liveCount,
+            "loadedTabIds": AppModel.shared.loadedTabIds,
+            "evictedTabIds": AppModel.shared.tabs.filter { !$0.loaded }.map(\.id),
         ]
         if document.pages.count <= 5 && elementCount() < 100 {
             payload["documentXMLHash"] = PixelHash.hex(document.saver.xml(document))
@@ -1154,7 +1357,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(showToolbarButton)
         setupInk()
         wireToolbarActions()
+        applyWhiteboardChrome()
         applyToolbarHidden()
+    }
+
+    /// Whiteboard: no page number, page jump, page sidebar or page commands; the desk is the
+    /// paper's colour, so growing the board never shows an edge (web #30).
+    func applyWhiteboardChrome() {
+        let on = document.isWhiteboard
+        // Before the toolbar rebuilds its File menu: no Pages section on a whiteboard.
+        FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
+        indicator.isHidden = on
+        toolbar.setWhiteboard(on)
+        view.backgroundColor = on ? .white : UIColor(white: 0.93, alpha: 1)
+        if on {
+            pageSidebar.isHidden = true
+        }
     }
 
     private func wireToolbarActions() {
@@ -1182,7 +1400,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         toolbar.onZoomOut = { [weak self] in self?.zoom(by: 1 / 1.2) }
         toolbar.onZoomIn = { [weak self] in self?.zoom(by: 1.2) }
-        toolbar.onFit = { [weak self] in self?.fitWidth() }
+        toolbar.onFit = { [weak self] in self?.fitFromToolbar() }
+        toolbar.onFitContent = { [weak self] in self?.fitWhiteboardToContent() }
         toolbar.onEndEditing = { [weak self] in self?.becomeFirstResponder() }
     }
 
@@ -1194,6 +1413,25 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     func fitWidth() {
         scrollView.fitWidth()
         sync(.settled)
+    }
+
+    func fitFromToolbar() {
+        if document.isWhiteboard {
+            fitWhiteboardToContent()
+        } else {
+            fitWidth()
+        }
+    }
+
+    func fitWhiteboardToContent() {
+        guard document.isWhiteboard, let page = document.pages.first else {
+            fitWidth()
+            return
+        }
+        scrollView.fitBoard(page)
+        markFrameDirty()
+        sync(.settled)
+        publishDebug()
     }
 
     private func applyToolbarHidden() {
@@ -1444,6 +1682,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         lastFrameKey = nil
         cachedStrokeCounts = nil
         indicator.text = "1 / \(document.pages.count)"
+        applyWhiteboardChrome()
         updateMissingBanner()
         hideOpening()
         view.setNeedsLayout()
@@ -2038,13 +2277,27 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         rasterizer.cancelAll()
         previews.removeAll()
         rasterizer.backdrops.removeAll()
+        if scrollView.isWhiteboard, !document.isWhiteboard, let page = document.pages.first {
+            // The Whiteboard layer was renamed or deleted: it is an ordinary notebook now
+            // (web #30). Its open page may be far larger than the file's; settle on the
+            // content size so the model and the file agree and no ink falls off the page.
+            let saved = Whiteboard.savedSize(page, measure: measureTextBox)
+            page.setSize(width: saved.width, height: saved.height)
+        }
         scrollView.relayout(document)
+        applyWhiteboardChrome()
         lastFrameKey = nil
         cachedStrokeCounts = nil
     }
 
     static func openingDocument() -> XoppDocument {
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwWhiteboardDemo") {
+            return whiteboardDemoDocument()
+        }
+        if args.contains("-xwWhiteboard") {
+            return whiteboardDocument()
+        }
         if args.contains("-xwBlank") {
             return blankLinedDocument()
         }
@@ -2065,6 +2318,38 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         return milestoneLinedDocument()
     }
 
+    /// UI tests and screenshots: a small mind map near the start and one idea far out.
+    static func whiteboardDemoDocument() -> XoppDocument {
+        let doc = whiteboardDocument()
+        let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        let red = Rgba(r: 0xdc, g: 0x26, b: 0x26)
+        let green = Rgba(r: 0x16, g: 0xa3, b: 0x4a)
+        let centre = Pt(x: 430, y: 420)
+        var elements: [Element] = [
+            .stroke(shapeStroke(.ellipse, Pt(x: 300, y: 360), Pt(x: 560, y: 480), ink, 2.26)),
+            createText(x: 338, y: 404, text: "Revision plan", font: "Sans", size: 24, color: ink),
+            .stroke(highlightStroke(.line, Pt(x: 336, y: 432), Pt(x: 524, y: 432), Rgba(r: 0xff, g: 0xff, b: 0x00, a: 0x80), 8.5)),
+        ]
+        let nodes: [(Pt, String, Rgba)] = [
+            (Pt(x: 120, y: 160), "Kinematics", red),
+            (Pt(x: 620, y: 150), "Forces", green),
+            (Pt(x: 110, y: 700), "Energy", green),
+            (Pt(x: 640, y: 720), "Waves", red),
+        ]
+        for (at, label, color) in nodes {
+            elements.append(.stroke(shapeStroke(.rect, at, Pt(x: at.x + 180, y: at.y + 70), color, 1.41)))
+            elements.append(createText(x: at.x + 18, y: at.y + 20, text: label, font: "Sans", size: 20, color: color))
+            let end = Pt(x: at.x + 90, y: at.y < centre.y ? at.y + 70 : at.y)
+            elements.append(.stroke(shapeStroke(.arrow, centre, end, ink, 1.41)))
+        }
+        let far = Pt(x: 2300, y: 1700)
+        elements.append(.stroke(shapeStroke(.arrow, Pt(x: 560, y: 440), far, ink, 1.41)))
+        elements.append(.stroke(shapeStroke(.ellipse, Pt(x: far.x - 20, y: far.y - 10), Pt(x: far.x + 220, y: far.y + 80), red, 2.26)))
+        elements.append(createText(x: far.x + 20, y: far.y + 22, text: "Far idea", font: "Sans", size: 24, color: red))
+        _ = try? insertElements(doc, pageIndex: 0, elements: elements)
+        return doc
+    }
+
     private func offscreenTileCount() -> Int {
         var onScreen = Set<Int>()
         for pageView in scrollView.pageViews where scrollView.pageIntersectsViewport(pageView.index) {
@@ -2076,6 +2361,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func debugMemoryWarning() {
+        AppModel.shared.handleMemoryWarning()
         applyMemoryWarning()
         publishDebug()
     }

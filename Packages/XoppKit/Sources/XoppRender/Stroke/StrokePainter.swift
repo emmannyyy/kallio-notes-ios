@@ -22,6 +22,8 @@ public enum StrokePainter {
     }
 
     /// `range` limits the draw to those indexes. The point storage is only read.
+    /// `dashPhase` is the arc length already travelled before `span[0]`, so incremental wet frames
+    /// stay aligned with a full draw of the stroke.
     public static func draw(
         in context: CGContext,
         tool: String,
@@ -31,7 +33,8 @@ public enum StrokePainter {
         range: Range<Int>? = nil,
         fill: Int = -1,
         cap: CapStyle = .round,
-        dashes: [Double] = []
+        dashes: [Double] = [],
+        dashPhase: Double = 0
     ) {
         let span = StrokePointSpan(points, range: range)
         if span.count < 2 { return }
@@ -64,22 +67,22 @@ public enum StrokePainter {
                 context.beginPath()
                 trace(context, span)
                 context.fillPath()
-                drawNoPressure(context, width: width, cap: cap, dashes: dashes, span: span)
+                drawNoPressure(context, width: width, cap: cap, dashes: dashes, dashPhase: dashPhase, span: span)
                 context.endTransparencyLayer()
             } else {
                 context.setBlendMode(.multiply)
                 context.setAlpha(CGFloat(alpha))
                 setStroke(context, rgb, alpha: 1)
                 setFill(context, rgb, alpha: 1)
-                drawNoPressure(context, width: width, cap: cap, dashes: dashes, span: span)
+                drawNoPressure(context, width: width, cap: cap, dashes: dashes, dashPhase: dashPhase, span: span)
             }
         } else if spanHasPressure(span) {
             setFill(context, rgb, alpha: 1)
-            drawPressure(context, dashes: dashes, span: span)
+            drawPressure(context, dashes: dashes, dashPhase: dashPhase, span: span)
         } else {
             setStroke(context, rgb, alpha: 1)
             setFill(context, rgb, alpha: 1)
-            drawNoPressure(context, width: width, cap: cap, dashes: dashes, span: span)
+            drawNoPressure(context, width: width, cap: cap, dashes: dashes, dashPhase: dashPhase, span: span)
         }
         context.restoreGState()
     }
@@ -116,15 +119,21 @@ func dashesPaint(_ dashes: [Double]) -> Bool {
     return sum > 1e-6
 }
 
-private func setDash(_ ctx: CGContext, _ dashes: [Double]) {
+private func setDash(_ ctx: CGContext, _ dashes: [Double], phase: Double = 0) {
     guard dashesPaint(dashes) else {
         ctx.setLineDash(phase: 0, lengths: [])
         return
     }
     var lengths: [CGFloat] = []
     lengths.reserveCapacity(dashes.count)
-    for dash in dashes { lengths.append(CGFloat(dash)) }
-    ctx.setLineDash(phase: 0, lengths: lengths)
+    var sum = 0.0
+    for dash in dashes {
+        lengths.append(CGFloat(dash))
+        sum += dash
+    }
+    let period = dashes.count.isMultiple(of: 2) ? sum : sum * 2
+    let wrapped = phase > 0 && phase.isFinite && period > 1e-6 ? phase.truncatingRemainder(dividingBy: period) : 0
+    ctx.setLineDash(phase: CGFloat(wrapped), lengths: lengths)
 }
 
 private func trace(_ ctx: CGContext, _ span: StrokePointSpan) {
@@ -146,8 +155,9 @@ private func spanHasPressure(_ span: StrokePointSpan) -> Bool {
 }
 
 /// Split on non-positive pressure the way `LoadHandler::fixNullPressureValues` does.
-private func pressurePortions(_ span: StrokePointSpan) -> [[StrokePoint]] {
-    var out: [[StrokePoint]] = []
+/// Portions with the span index each one starts at (dashed strokes carry the pattern across gaps).
+private func pressurePortions(_ span: StrokePointSpan) -> [(points: [StrokePoint], start: Int)] {
+    var out: [(points: [StrokePoint], start: Int)] = []
     var index = 0
     while index < span.count {
         while index < span.count && !(span[index].z > 0) { index += 1 }
@@ -160,7 +170,7 @@ private func pressurePortions(_ span: StrokePointSpan) -> [[StrokePoint]] {
         portion.reserveCapacity(end - start)
         for cursor in start..<end { portion.append(span[cursor]) }
         portion[portion.count - 1].z = noPressure
-        if portion.count >= 2 { out.append(portion) }
+        if portion.count >= 2 { out.append((portion, start)) }
         if index < span.count && !(span[index].z > 0) { index += 1 }
     }
     return out
@@ -171,13 +181,14 @@ private func drawNoPressure(
     width: Double,
     cap: CapStyle,
     dashes: [Double],
+    dashPhase: Double,
     span: StrokePointSpan
 ) {
     let first = span[0]
     let last = span[span.count - 1]
     let zero = span.count == 2 && first.x == last.x && first.y == last.y
     ctx.setLineWidth(CGFloat(width))
-    setDash(ctx, dashes)
+    setDash(ctx, dashes, phase: dashPhase)
     ctx.setLineCap(cgCap(cap))
     ctx.setLineJoin(.round)
     if zero && cap == .round {
@@ -197,8 +208,11 @@ private func drawNoPressure(
     ctx.strokePath()
 }
 
-private func drawPressure(_ ctx: CGContext, dashes: [Double], span: StrokePointSpan) {
-    for portion in pressurePortions(span) where portion.count >= 2 {
+private func drawPressure(_ ctx: CGContext, dashes: [Double], dashPhase: Double, span: StrokePointSpan) {
+    // Arc length from span[0] to span[walked], advanced once over the whole stroke (portions are in order).
+    var along = 0.0
+    var walked = 0
+    for (portion, start) in pressurePortions(span) where portion.count >= 2 {
         let first = portion[0]
         let last = portion[portion.count - 1]
         ctx.beginPath()
@@ -211,7 +225,12 @@ private func drawPressure(_ ctx: CGContext, dashes: [Double], span: StrokePointS
                 clockwise: false
             )
         } else if dashesPaint(dashes) {
-            addDashedContour(ctx, portion, dashes)
+            // The pattern runs on along the whole stroke, across pressure gaps, like the PDF export.
+            while walked < start {
+                along += hypot(span[walked + 1].x - span[walked].x, span[walked + 1].y - span[walked].y)
+                walked += 1
+            }
+            addDashedContour(ctx, portion, dashes, phase: dashPhase + along)
         } else {
             addContour(ctx, portion)
         }

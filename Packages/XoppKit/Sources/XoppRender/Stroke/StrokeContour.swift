@@ -211,14 +211,29 @@ private func pointAlong(_ p1: StrokePoint, _ p2: StrokePoint, _ length: Double) 
 }
 
 /// Dashed variable-width outline. Port of `StrokeContourDashes::addToCairo`.
-/// The caller fills once after this returns.
-func addDashedContour(_ ctx: CGContext, _ path: [StrokePoint], _ dashes: [Double]) {
+/// `phase` advances into the dash pattern (arc length before `path[0]`) so incremental wet frames
+/// keep the same dash phase as a full draw. The caller fills once after this returns.
+func addDashedContour(_ ctx: CGContext, _ path: [StrokePoint], _ dashes: [Double], phase: Double = 0) {
     guard path.count >= 2, !dashes.isEmpty else { return }
     let pen = ContourPen(ctx)
     var ops: [ContourOp] = []
     var dashIndex = 0
     var drawing = true
     var dashOffset = 0.0
+    if phase > 0, phase.isFinite {
+        let sum = dashes.reduce(0, +)
+        let period = dashes.count.isMultiple(of: 2) ? sum : sum * 2
+        if period > 1e-6 {
+            var remaining = phase.truncatingRemainder(dividingBy: period)
+            while remaining >= dashes[dashIndex] {
+                remaining -= dashes[dashIndex]
+                dashIndex += 1
+                if dashIndex >= dashes.count { dashIndex = 0 }
+                drawing.toggle()
+            }
+            dashOffset = remaining
+        }
+    }
 
     func dashSegment(_ p1: StrokePoint, _ p2: StrokePoint, _ norm1: Double, _ a1: Double) {
         dashOffset += norm1

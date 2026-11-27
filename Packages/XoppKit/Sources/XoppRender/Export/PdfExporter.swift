@@ -17,7 +17,9 @@ public enum PdfExporter {
     ) -> Data {
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return Data() }
-        let first = document.pages.first
+        // A whiteboard is one big page at its saved (content) size (xournal-web#30).
+        let source = Whiteboard.pagesForExport(document, measure: measureTextBox)
+        let first = source.first
         var media = CGRect(
             x: 0,
             y: 0,
@@ -25,7 +27,7 @@ public enum PdfExporter {
             height: first?.height ?? 841.89
         )
         guard let context = CGContext(consumer: consumer, mediaBox: &media, nil) else { return Data() }
-        let pages = document.pages.isEmpty ? [blankPage()] : document.pages
+        let pages = source.isEmpty ? [blankPage()] : source
         let total = pages.count
         for (index, page) in pages.enumerated() {
             onPage?(index + 1, total)

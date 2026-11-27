@@ -102,7 +102,11 @@ final class ImageInsertController: NSObject, PHPickerViewControllerDelegate, UID
         guard canvas.document.pages.indices.contains(pageIndex) else { return }
         let page = canvas.document.pages[pageIndex]
         let centre = viewCentre(pageIndex: pageIndex)
-        let scale = min(1, (page.width * 0.8) / Double(pixels.width), (page.height * 0.8) / Double(pixels.height))
+        // A whiteboard page is huge: size the image to the view instead.
+        let visible = canvas.scrollView.visibleContentRect()
+        let maxW = canvas.document.isWhiteboard ? min(page.width * 0.8, Double(visible.width) * 0.65) : page.width * 0.8
+        let maxH = canvas.document.isWhiteboard ? min(page.height * 0.8, Double(visible.height) * 0.65) : page.height * 0.8
+        let scale = min(1, max(1, maxW) / Double(pixels.width), max(1, maxH) / Double(pixels.height))
         let width = Double(pixels.width) * scale
         let height = Double(pixels.height) * scale
         let element = createImage(

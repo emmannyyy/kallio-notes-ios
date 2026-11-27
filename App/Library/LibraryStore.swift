@@ -173,6 +173,7 @@ final class LibraryStore {
             persistNotebook(id, NotebookLibraryPatch(trashedAt: .set(now))) { $0.trashedAt = now }
         }
         selection.subtract(ids)
+        AppModel.shared.noteNotebooksRemoved(ids, permanent: false)
     }
 
     func restore(_ ids: [String]) {
@@ -202,6 +203,7 @@ final class LibraryStore {
         }
         patchRow(id) { $0.title = trimmed; $0.updatedAt = now }
         persistNotebook(id, NotebookLibraryPatch(title: .set(trimmed), updatedAt: .set(now)), local: nil)
+        AppModel.shared.noteNotebookRenamed(id, title: trimmed)
     }
 
     func duplicate(_ id: String) {
@@ -344,6 +346,7 @@ final class LibraryStore {
         let doomed = notebooks.filter { ids.contains($0.id) }
         notebooks.removeAll { ids.contains($0.id) }
         selection.subtract(ids)
+        AppModel.shared.noteNotebooksRemoved(ids, permanent: true)
         let directory = LocalStore.directory.pinned()
         let store = Self.cloudDirectory()
         for note in doomed {

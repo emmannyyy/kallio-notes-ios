@@ -8,13 +8,13 @@ struct AccessGateView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("Xournal")
+            Text("Kallio Notes")
                 .font(.largeTitle.bold())
             if checking {
                 Text("Checking access…")
                     .accessibilityIdentifier("access-checking")
             } else {
-                Text("\(email) doesn't have Xournal access yet.")
+                Text("\(email) doesn't have Kallio Notes access yet.")
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("access-denied")
                 Text("Approved StudySzn students and teachers can sign in. If your StudySzn account is still waiting for approval, ask your teacher. You can also sign out and work on notebooks on this device only.")

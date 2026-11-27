@@ -1,6 +1,7 @@
 import UIKit
 import XoppCore
 import XoppRender
+import XoppSync
 
 enum CanvasInkGesture {
     case draw
@@ -36,7 +37,7 @@ extension CanvasViewController {
             guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color
             self.saveInk()
-            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
         }
         pencil.onTool = { [weak self] tool in self?.setEditorTool(tool) }
         pencil.onSizeSlot = { [weak self] slot in self?.applySizeSlot(slot) }
@@ -69,14 +70,26 @@ extension CanvasViewController {
             guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkWidth = width
             self.saveInk()
-            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
             self.publishDebug()
         }
         toolbar.onColor = { [weak self] color in
             guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color
             self.saveInk()
-            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth)
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
+            self.publishDebug()
+        }
+        toolbar.onStyle = { [weak self] style in
+            guard let self else { return }
+            guard !self.penDown, self.editorTool != .laser else {
+                // Refused mid-stroke: put the card back on the style the tool is really using.
+                self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
+                return
+            }
+            self.inkStyle = style
+            self.saveInk()
+            self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
             self.publishDebug()
         }
         toolbar.onUndo = { [weak self] in self?.performUndo() }
@@ -134,7 +147,7 @@ extension CanvasViewController {
         loadInk()
         shapeTool.kind = toolbar.selectedShape
         shapeTool.highlight = toolbar.selectedHighlight
-        toolbar.setInk(color: inkColor, width: inkWidth)
+        toolbar.setInk(color: inkColor, width: inkWidth, style: inkStyle)
 
         let finger = NSNumber(value: UITouch.TouchType.direct.rawValue)
         scrollView.panGestureRecognizer.allowedTouchTypes = [finger]
@@ -633,7 +646,7 @@ extension CanvasViewController {
             inkGesture = .shape
             self.anchor = anchor
             if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
-            shapeTool.begin(anchor: anchor, point: point, tool: editorTool, color: inkColor, width: inkWidth)
+            shapeTool.begin(anchor: anchor, point: point, tool: editorTool, color: inkColor, width: inkWidth, style: inkStyle)
             return
         }
         if let side = rulerController.edge(pagePoint: point, zoom: scrollView.zoomScale, tool: editorTool, highlight: shapeTool.highlight) {
@@ -663,6 +676,7 @@ extension CanvasViewController {
             tool: drawingTool,
             color: inkColor,
             width: inkWidth,
+            dashes: dashesFor(inkStyle, width: inkWidth),
             sample: sample,
             view: InkGeometry.inkView(anchor: anchor),
             clip: InkGeometry.pageClip(anchor: anchor),
@@ -789,7 +803,7 @@ extension CanvasViewController {
             let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
             if let ends = rulerController.lockedEnds(start: start, current: point, side: side, width: inkWidth) {
                 let tool: DrawingTool = editorTool == .highlighter ? .highlighter : .pen
-                let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth)
+                let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth, dashes: dashesFor(inkStyle, width: inkWidth))
                 pipeline.cancel()
                 commit(stroke, pageIndex: anchor.pageIndex)
             }
@@ -1027,7 +1041,7 @@ extension CanvasViewController {
         guard let side = edgeSide,
               let ends = rulerController.lockedEnds(start: from, current: to, side: side, width: inkWidth) else { return }
         let tool: DrawingTool = editorTool == .highlighter ? .highlighter : .pen
-        let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth)
+        let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth, dashes: dashesFor(inkStyle, width: inkWidth))
         pipeline.showPreview(
             stroke,
             pageWidth: anchor.pageWidth,
@@ -1061,6 +1075,8 @@ extension CanvasViewController {
         highlighterColor = storedColor(defaults.string(forKey: prefHighlighterColor) ?? "", fallback: highlighterColor)
         penWidth = storedWidth(defaults.string(forKey: prefPenWidth) ?? "", fallback: penWidth)
         highlighterWidth = storedWidth(defaults.string(forKey: prefHighlighterWidth) ?? "", fallback: highlighterWidth)
+        penStyle = storedLineStyle(defaults.string(forKey: prefPenLineStyle) ?? "")
+        highlighterStyle = storedLineStyle(defaults.string(forKey: prefHighlighterLineStyle) ?? "")
     }
 
     func saveInk() {
@@ -1069,6 +1085,8 @@ extension CanvasViewController {
         writePref(prefs, prefHighlighterColor, colorToHex(highlighterColor))
         writePref(prefs, prefPenWidth, String(penWidth))
         writePref(prefs, prefHighlighterWidth, String(highlighterWidth))
+        writePref(prefs, prefPenLineStyle, penStyle.rawValue)
+        writePref(prefs, prefHighlighterLineStyle, highlighterStyle.rawValue)
     }
 
     private func storedHoldShape(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
@@ -1085,6 +1103,8 @@ extension CanvasViewController {
                 rows.append([
                     "points": stroke.points.count,
                     "width": formatStrokeWidth(stroke),
+                    "style": formatLineStyle(stroke.dashes) ?? "solid",
+                    "dashes": stroke.dashes.filter(\.isFinite), // JSONSerialization throws on inf/nan
                     "x0": first.x,
                     "y0": first.y,
                     "x1": last.x,
@@ -1284,7 +1304,8 @@ extension CanvasViewController {
         }
         let color = tool == .highlighter ? highlighterColor : penColor
         let width = tool == .highlighter ? highlighterWidth : penWidth
-        toolbar.setInk(color: color, width: width)
+        let style = tool == .highlighter ? highlighterStyle : penStyle
+        toolbar.setInk(color: color, width: width, style: style)
         toolbar.reflect(tool: tool, mode: eraser?.mode ?? .stroke)
         selection?.setEnabled(tool == .select)
         publishDebug()
@@ -1316,7 +1337,7 @@ extension CanvasViewController {
         guard widths.indices.contains(index) else { return }
         inkWidth = widths[index]
         saveInk()
-        toolbar.setInk(color: inkColor, width: inkWidth)
+        toolbar.setInk(color: inkColor, width: inkWidth, style: inkStyle)
     }
 
     @objc func keyZoomIn() {
@@ -1331,7 +1352,7 @@ extension CanvasViewController {
 
     @objc func keyFit() {
         guard !EditorKeyCommands.typing(view) else { return }
-        fitWidth()
+        fitFromToolbar()
     }
 
     @objc func keyReturn() {
@@ -1439,6 +1460,22 @@ extension CanvasViewController {
     @objc func keyRedo() {
         guard !EditorKeyCommands.typing(view) else { return }
         performRedo()
+    }
+
+    @objc func keySelectTab(_ command: UIKeyCommand) {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        guard let input = command.input, let number = TabStoreState.shortcutNumber(forKey: input) else { return }
+        AppModel.shared.activateTab(number: number)
+    }
+
+    @objc func keyNextTab() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.cycleTab(delta: 1)
+    }
+
+    @objc func keyPreviousTab() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.cycleTab(delta: -1)
     }
 
     private func keyTool(_ tool: CanvasTool) {

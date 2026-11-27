@@ -25,7 +25,7 @@ final class PolishAfterE2ETests: XCTestCase {
         // Toolbar: hidden from VoiceOver, and taps across the bar do nothing.
         let highlighter = app.buttons["tool-highlighter"]
         XCTAssertFalse(highlighter.exists)
-        let barY = number(before, "toolbarBottom") - 22
+        let barY = number(before, "editorWindowY") + number(before, "toolbarBottom") - 22
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
         for fraction in [0.2, 0.26, 0.32, 0.38, 0.44, 0.5] {
             origin.withOffset(CGVector(dx: app.frame.width * fraction, dy: barY)).tap()
@@ -72,9 +72,12 @@ final class PolishAfterE2ETests: XCTestCase {
         let stripHeight = number(report, "missingStripHeight")
         let stripBottom = stripTop + stripHeight
         XCTAssertGreaterThanOrEqual(stripTop, number(report, "toolbarBottom") - 0.5, debug.label)
+        // Element frames are in window points; the editor sits below the tab bar.
+        let windowStripTop = number(report, "editorWindowY") + stripTop
+        let windowStripBottom = windowStripTop + stripHeight
         // The canvas is inset by the strip, and the first page starts below it.
         XCTAssertEqual(number(report, "insetTop"), insetBefore + stripHeight, accuracy: 0.5, debug.label)
-        XCTAssertGreaterThanOrEqual(number(report, "pageScreenY"), stripBottom - 0.5, debug.label)
+        XCTAssertGreaterThanOrEqual(number(report, "pageScreenY"), windowStripBottom - 0.5, debug.label)
         XCTAssertEqual(number(report, "pageScreenY"), pageBefore + stripHeight, accuracy: 1, debug.label)
 
         // Label and both buttons sit inside the strip without overlapping each other.
@@ -82,8 +85,8 @@ final class PolishAfterE2ETests: XCTestCase {
         let dismiss = app.buttons["dismiss-missing-pdf"]
         XCTAssertTrue(choose.exists && dismiss.exists)
         for element in [label, choose, dismiss] {
-            XCTAssertGreaterThanOrEqual(element.frame.minY, stripTop - 0.5, "\(element.identifier) \(element.frame)")
-            XCTAssertLessThanOrEqual(element.frame.maxY, stripBottom + 0.5, "\(element.identifier) \(element.frame)")
+            XCTAssertGreaterThanOrEqual(element.frame.minY, windowStripTop - 0.5, "\(element.identifier) \(element.frame)")
+            XCTAssertLessThanOrEqual(element.frame.maxY, windowStripBottom + 0.5, "\(element.identifier) \(element.frame)")
         }
         XCTAssertLessThanOrEqual(label.frame.maxX, choose.frame.minX, "\(label.frame) \(choose.frame)")
         XCTAssertLessThanOrEqual(choose.frame.maxX, dismiss.frame.minX, "\(choose.frame) \(dismiss.frame)")

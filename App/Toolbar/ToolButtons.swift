@@ -12,9 +12,18 @@ enum CanvasTool: String {
     case laser
 }
 
-/// The drawing tools. Each target stays 44 pt. The row does not grow when the tool changes.
+/// The drawing tools. Each target is 44 pt (36–40 pt on iPad mini portrait or in Split View,
+/// see `EditorToolbar.compactSteps`). The row does not grow when the tool changes.
 final class ToolButtons: UIView {
     var onTool: ((CanvasTool) -> Void)?
+    /// Button side. The toolbar narrows it on a small iPad in portrait or in Split View.
+    var slotSize: CGFloat = 44 {
+        didSet {
+            guard abs(oldValue - slotSize) > 0.1 else { return }
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
     private(set) var tool: CanvasTool = .pen
     private var buttons: [CanvasTool: UIButton] = [:]
 
@@ -48,7 +57,7 @@ final class ToolButtons: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = 44
+        let side = slotSize
         var x: CGFloat = 0
         for item in order {
             buttons[item.0]?.frame = CGRect(x: x, y: 0, width: side, height: bounds.height)
@@ -56,8 +65,10 @@ final class ToolButtons: UIView {
         }
     }
 
+    var toolCount: Int { order.count }
+
     override var intrinsicContentSize: CGSize {
-        CGSize(width: CGFloat(order.count) * 46 - 2, height: 44)
+        CGSize(width: CGFloat(order.count) * (slotSize + 2) - 2, height: 44)
     }
 
     func reflect(_ tool: CanvasTool) {

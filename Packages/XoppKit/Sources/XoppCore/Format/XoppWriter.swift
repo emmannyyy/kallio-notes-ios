@@ -24,6 +24,9 @@ public final class XoppWriter {
     /// Off by default so a Debug app does not serialise every page twice on each save.
     /// The test bundle turns `verifiesCacheByDefault` on; the perf test sets the instance off.
     public static var verifiesCacheByDefault = false
+    /// Text measure for a whiteboard's saved size. XoppCore has no CoreText, so the app sets
+    /// this to XoppRender's `measureTextBox` at launch.
+    public static var boardTextMeasure: TextMeasure = estimateTextBox
     public var verifiesCache: Bool
 
     private var cache: [ObjectIdentifier: PageBytes] = [:]
@@ -42,6 +45,7 @@ public final class XoppWriter {
     public func xml(_ document: XoppDocument) -> Data {
         lastPageWrites = 0
         lastPageCacheHits = 0
+        prepareWhiteboard(document)
         var pages: [ObjectIdentifier: Page] = [:]
         pages.reserveCapacity(document.pages.count)
         for page in document.pages {
@@ -59,6 +63,14 @@ public final class XoppWriter {
         let live = Set(document.pages.map(ObjectIdentifier.init))
         cache = cache.filter { live.contains($0.key) }
         return data
+    }
+
+    /// A whiteboard is written at the size of its content (xournal-web#30). The page node
+    /// changes without a revision bump, so its cached bytes go. No-op for other documents.
+    public func prepareWhiteboard(_ document: XoppDocument) {
+        if Whiteboard.prepareForSave(document, measure: Self.boardTextMeasure), let page = document.pages.first {
+            cache[ObjectIdentifier(page)] = nil
+        }
     }
 
     public func write(_ document: XoppDocument) throws -> Data {

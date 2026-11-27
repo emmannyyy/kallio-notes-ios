@@ -25,6 +25,9 @@ struct LocalLibraryScreen: View {
                 Button("Blank notebook") { model.newBlank() }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("new-blank")
+                Button("Whiteboard") { model.newWhiteboard() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("new-whiteboard")
                 Button("Notebook from a PDF") { model.newFromPDF() }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("new-from-pdf")

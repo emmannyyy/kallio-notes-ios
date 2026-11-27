@@ -5,7 +5,36 @@ import XoppCore
 import XoppRender
 import XoppSync
 
-/// Library, the open notebook, and file import. The canvas reads `session` when it is the editor.
+/// In-memory resources for a currently loaded tab (active + at most 2 recent).
+/// Evicted tabs drop this object (freeing document, tiles, PDF handle, and undo history)
+/// while keeping a light `TabRecord` in `AppModel.tabState`.
+final class LoadedTab {
+    let id: String
+    let session: DocumentSession
+    /// Being put away: the canvas is gone and the document waits for its save before it is dropped.
+    var evicting = false
+    var initialPdf: PdfDocumentHandle?
+    var initialBanner: String?
+    var initialViewport: TabViewport?
+    var controller: CanvasViewController?
+
+    init(
+        id: String,
+        session: DocumentSession,
+        initialPdf: PdfDocumentHandle? = nil,
+        initialBanner: String? = nil,
+        initialViewport: TabViewport? = nil
+    ) {
+        self.id = id
+        self.session = session
+        self.initialPdf = initialPdf
+        self.initialBanner = initialBanner
+        self.initialViewport = initialViewport
+    }
+}
+
+/// Library, open notebook tabs, and file import.
+/// Keeps the active tab plus at most 2 recent tabs fully loaded; evicts older tabs to light records.
 @Observable
 final class AppModel {
     static let shared = AppModel()
@@ -31,7 +60,11 @@ final class AppModel {
 
     private enum PendingLeave {
         case close
+        case closeTab(String)
+        /// Only the save itself (the share button, or an account switch): nothing to continue after it.
+        case saveOnly
         case newBlank(BlankPaperStyle, PageOrientation)
+        case newWhiteboard
         case newPDF
         case newPhotos
         case importFile
@@ -41,6 +74,9 @@ final class AppModel {
     var route: Route = .library
     var notebooks: [LocalNotebookMeta] = []
     var session: DocumentSession?
+    private(set) var tabState = TabStoreState()
+    /// Bumped when the active tab's view controller changes (switch or reload), driving `CanvasTabsHost`.
+    var tabRenderRevision = 0
     var openingText: String?
     var pendingSamePdf: PendingSamePdf?
     var onAttachDroppedPdf: ((URL) -> Void)?
@@ -51,14 +87,33 @@ final class AppModel {
     var libraryEpoch = 0
     var pendingLink: String?
     var linkSettled = false
+
+    private var loadedTabs: [String: LoadedTab] = [:]
     private var restoredPDF: PdfDocumentHandle?
     private var restoredBanner: String?
     private var openToken = 0
     private var pendingLeave: PendingLeave?
+    /// The notebook whose save failed (held strongly: its unsaved edits live only here until the
+    /// user retries, shares a copy, or discards).
+    private var failedSession: DocumentSession?
+    /// The evicted tab being read back from disk (or downloaded), and the tab to go back to if that fails.
+    private var reloadingTabId: String?
+    private var reloadFallbackId: String?
+    /// Tabs whose × is being handled (a second tap must not run a second close).
+    private var closingTabs = Set<String>()
     private var accountSwitch = 0
     private var accountBusy = false
     private let importer = ImportController()
     private let photoImporter = PhotoNotebookController()
+    private var memoryObserver: NSObjectProtocol?
+
+    var tabs: [TabRecord] { tabState.tabs }
+    var activeTabId: String? { tabState.activeId }
+    /// Tabs counted as loaded (active + recent). A tab being put away is not counted.
+    var loadedTabCount: Int { tabState.loadedIds.count }
+    /// Documents actually in memory, including tabs still waiting for their save before they go.
+    var residentTabCount: Int { loadedTabs.count }
+    var loadedTabIds: [String] { tabState.loadedIds }
 
     private init() {
         ShareController.cleanup()
@@ -97,15 +152,44 @@ final class AppModel {
             self?.alertTitle = "Couldn’t create notebook"
             self?.alertMessage = message
         }
+        memoryObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleMemoryWarning()
+        }
+        Task { @MainActor in
+            CloudSession.shared.onTabUnsavedChange = { [weak self] id, unsaved in
+                guard let self, self.tabState.record(for: id)?.cloudUnsaved != unsaved else { return }
+                self.tabState.updateCloudUnsaved(id: id, unsaved: unsaved)
+            }
+        }
+
         let uiTest = args.contains("-xwUITest")
-        if args.contains("-xwOpenLast"), let id = LocalStore.lastOpenedId {
-            route = .editor(fromLibrary: false)
-            openExisting(id, fromLibrary: false)
+        if args.contains("-xwRestoreTabs") {
+            if !restoreSavedTabs(enterEditor: true, fromLibrary: true) {
+                route = .library
+            }
+        } else if args.contains("-xwOpenLast") {
+            if !restoreSavedTabs(enterEditor: true, fromLibrary: false),
+               let id = LocalStore.lastOpenedId {
+                route = .editor(fromLibrary: false)
+                openExisting(id, fromLibrary: false, viewport: nil)
+            } else if tabState.activeId == nil {
+                route = .library
+            }
         } else if uiTest && !args.contains("-xwLibrary") {
             route = .legacy
-        } else {
+        } else if uiTest {
+            _ = restoreSavedTabs(enterEditor: false, fromLibrary: true)
             route = .library
+        } else {
+            if !restoreSavedTabs(enterEditor: true, fromLibrary: true) {
+                route = .library
+            }
         }
+
         let owner = LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId
         let preview = PreviewLibrary.isOn
         LaunchTiming.onFirstFrame {
@@ -116,8 +200,27 @@ final class AppModel {
         }
     }
 
+    /// Returns (or lazily instantiates) the cached `CanvasViewController` for a loaded tab.
+    func canvasController(for tabId: String) -> CanvasViewController? {
+        guard let loaded = loadedTabs[tabId] else { return nil }
+        if let existing = loaded.controller {
+            return existing
+        }
+        let controller = CanvasViewController(
+            session: loaded.session,
+            initialPdf: loaded.initialPdf,
+            initialBanner: loaded.initialBanner,
+            initialViewport: loaded.initialViewport
+        )
+        loaded.initialPdf = nil
+        loaded.initialBanner = nil
+        loaded.initialViewport = nil
+        loaded.controller = controller
+        return controller
+    }
+
     /// Signed-in notebooks live under the user id. Nil keeps the local space.
-    /// An open notebook is saved and closed first, so its queued write stays in the space it was opened from.
+    /// Open notebooks are saved and closed first, so queued writes stay in the space they came from.
     func applyAccount(_ userId: String?) {
         let next = LocalLayout.isSafeId(userId ?? "") ? userId! : LibrarySpace.local
         if next == LocalStore.directory.spaceId {
@@ -130,9 +233,7 @@ final class AppModel {
         let token = accountSwitch
         accountBusy = true
         Task { @MainActor in
-            if self.session != nil {
-                await self.leaveEditor()
-            }
+            await self.closeAllTabsForAccountSwitch()
             guard token == self.accountSwitch else { return }
             LocalStore.useAccount(userId)
             let owner = LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId
@@ -142,6 +243,11 @@ final class AppModel {
             LibraryStore.shared.resetForAccount()
             self.accountBusy = false
             CloudSession.shared.drainUnsent()
+            let args = ProcessInfo.processInfo.arguments
+            let shouldAutoRestore = !args.contains("-xwUITest") || args.contains("-xwRestoreTabs")
+            if self.pendingLink == nil, shouldAutoRestore, self.tabs.isEmpty {
+                _ = self.restoreSavedTabs(enterEditor: true, fromLibrary: true)
+            }
             self.openPendingLink()
         }
     }
@@ -156,11 +262,9 @@ final class AppModel {
         open(id)
     }
 
-    /// Saves and uploads the open notebook before the account changes.
+    /// Saves and uploads every open tab before signing out.
     func flushBeforeSignOut() async {
-        if session != nil {
-            await leaveEditor()
-        }
+        await closeAllTabsForAccountSwitch()
     }
 
     func adopt(_ session: DocumentSession) {
@@ -182,6 +286,12 @@ final class AppModel {
     func newBlank(style: BlankPaperStyle = .lined, orientation: PageOrientation = .portrait) {
         Task { @MainActor in
             await self.makeBlank(style: style, orientation: orientation)
+        }
+    }
+
+    func newWhiteboard() {
+        Task { @MainActor in
+            await self.makeWhiteboard()
         }
     }
 
@@ -287,22 +397,229 @@ final class AppModel {
         }
     }
 
+    /// Leave the editor canvas to browse the Library while keeping open tabs intact.
     func closeEditor() {
         Task { @MainActor in
-            await self.leaveEditor()
+            await self.showLibrary()
         }
+    }
+
+    /// Return from the Library back to the active open tab.
+    func returnToEditor() {
+        guard let target = tabState.activeId ?? tabState.recentIds.first else { return }
+        selectTab(target)
+    }
+
+    /// Switch to an open tab: at once when it is loaded, after a reload from disk when it was evicted.
+    func selectTab(_ id: String, fromLibrary: Bool = true) {
+        focusTab(id, enterEditor: true, fromLibrary: fromLibrary)
+    }
+
+    /// Makes `id` the active tab. `enterEditor == false` keeps the Library on screen (a tab closed
+    /// from the Library), and an evicted tab then stays evicted until it is picked.
+    private func focusTab(_ id: String, enterEditor: Bool, fromLibrary: Bool = true) {
+        guard tabState.contains(id) else { return }
+        if tabState.activeId != id {
+            captureActiveViewport()
+            kickLocalSaveOnActive()
+        }
+        guard enterEditor || loadedTabs[id] != nil else {
+            // Library only: point at the tab without loading it.
+            _ = tabState.activateWithoutLoading(id: id)
+            session = nil
+            persistTabs()
+            return
+        }
+        let outcome = tabState.activate(id: id)
+        guard outcome.found else { return }
+        // A reload still running for another tab must not take the screen when it lands.
+        if reloadingTabId != nil, reloadingTabId != id {
+            openToken += 1
+            openingText = nil
+            if let stale = reloadingTabId, loadedTabs[stale] == nil {
+                tabState.markEvicted(id: stale)
+            }
+            reloadingTabId = nil
+        }
+        evictTabs(outcome.evictedIds)
+
+        if let loaded = loadedTabs[id] {
+            // Loaded, or still being put away (its save had not finished): keep it.
+            loaded.evicting = false
+            if loaded.controller == nil {
+                // Its canvas went with the eviction: the new one starts where the tab was, on its PDF.
+                loaded.initialViewport = tabState.record(for: id)?.viewport
+                if loaded.initialPdf == nil {
+                    let store = LocalStore.directory.pinned()
+                    if store.hasBackground(id: id), let url = store.fileURL(id: id, name: LocalNotebookName.background) {
+                        loaded.initialPdf = try? PdfDocumentHandle(url: url)
+                    }
+                }
+            }
+            session = loaded.session
+            let live = loaded.session
+            let pdfName = Self.pdfReference(live.document)?.name
+            MainActor.assumeIsolated {
+                CloudSession.shared.attach(live, pdfName: pdfName)
+            }
+            LocalStore.rememberOpen(id)
+            if enterEditor {
+                route = .editor(fromLibrary: fromLibrary)
+            }
+            tabRenderRevision += 1
+            persistTabs()
+            return
+        }
+
+        session = nil
+        tabRenderRevision += 1
+        if enterEditor {
+            route = .editor(fromLibrary: fromLibrary)
+        }
+        persistTabs()
+        let viewport = tabState.record(for: id)?.viewport
+        reloadingTabId = id
+        reloadFallbackId = outcome.previousActiveId
+        if fileIsOnDisk(id) {
+            openExisting(id, fromLibrary: fromLibrary, viewport: viewport)
+        } else {
+            Task { @MainActor in
+                await self.downloadAndOpenTab(id, viewport: viewport, fromLibrary: fromLibrary)
+            }
+        }
+    }
+
+    /// Something else took the screen (another notebook opened, the Library) while an evicted tab was
+    /// being read back: forget that reload so the tab does not count as loaded without a document.
+    private func abandonReload(except id: String? = nil) {
+        guard let stale = reloadingTabId, stale != id else { return }
+        let fallback = reloadFallbackId
+        reloadingTabId = nil
+        reloadFallbackId = nil
+        guard loadedTabs[stale] == nil else { return }
+        tabState.markEvicted(id: stale)
+        // Never leave an empty editor behind if what replaced the reload is cancelled or fails.
+        if let fallback, fallback != stale, loadedTabs[fallback] != nil {
+            focusTab(fallback, enterEditor: isEditorRoute, fromLibrary: currentFromLibrary)
+        } else if isEditorRoute {
+            route = .library
+        }
+    }
+
+    /// The Library button state of the editor route now on screen.
+    private var currentFromLibrary: Bool {
+        if case .editor(let fromLibrary) = route { return fromLibrary }
+        return true
+    }
+
+    /// A tab that could not be loaded again: go back to the tab shown before it, else the Library.
+    private func reloadFailed(_ id: String) {
+        guard reloadingTabId == id else { return }
+        reloadingTabId = nil
+        tabState.markEvicted(id: id)
+        let fallback = reloadFallbackId
+        reloadFallbackId = nil
+        if let fallback, fallback != id, loadedTabs[fallback] != nil {
+            focusTab(fallback, enterEditor: true)
+        } else {
+            route = .library
+            notebooks = LocalStore.list()
+        }
+        persistTabs()
+    }
+
+    /// Hardware keyboard `Cmd+1…9` (9 is the last tab).
+    func activateTab(number: Int) {
+        guard let id = tabState.tabId(forShortcutNumber: number), id != tabState.activeId else { return }
+        selectTab(id, fromLibrary: currentFromLibrary)
+    }
+
+    /// Hardware keyboard `Ctrl+Tab` (`+1`) / `Ctrl+Shift+Tab` (`-1`).
+    func cycleTab(delta: Int) {
+        guard let id = tabState.cycledTabId(delta: delta), id != tabState.activeId else { return }
+        selectTab(id, fromLibrary: currentFromLibrary)
+    }
+
+    /// Close a tab via its × button. Saves locally and flushes the cloud, or warns, as leaving does.
+    func closeTab(_ id: String) {
+        Task { @MainActor in
+            await self.performCloseTab(id)
+        }
+    }
+
+    /// Evict every non-active loaded tab when iOS reports memory pressure (or the debug memory hook).
+    func handleMemoryWarning() {
+        captureActiveViewport()
+        let evicted = tabState.evictForMemoryWarning()
+        guard !evicted.isEmpty else { return }
+        evictTabs(evicted)
+        persistTabs()
+    }
+
+    /// A Library rename of a notebook that is open in a tab. The tab's next save writes the new title.
+    func noteNotebookRenamed(_ id: String, title: String) {
+        tabState.updateTitle(id: id, title: title)
+        if let live = loadedTabs[id]?.session {
+            live.title = title
+            replaceDocumentTitle(live.document, title: title)
+        }
+        persistTabs()
+    }
+
+    /// Notebooks trashed or deleted from the Library close their tabs. A trashed notebook is saved
+    /// first (it can be restored); a deleted one stops writing.
+    func noteNotebooksRemoved(_ ids: [String], permanent: Bool) {
+        let wasActive = tabState.activeId
+        let removed = tabState.removeTabs(ids: Set(ids))
+        guard !removed.isEmpty else { return }
+        for id in removed {
+            guard let loaded = loadedTabs.removeValue(forKey: id) else { continue }
+            loaded.evicting = false
+            loaded.session.onTabChange = nil
+            loaded.controller?.releaseHeavyMemory()
+            loaded.controller = nil
+            let live = loaded.session
+            if permanent {
+                live.stopWriting()
+            }
+            Task { @MainActor in
+                if permanent {
+                    // Deleted for good: drop the link without a last upload racing the delete.
+                    CloudSession.shared.detach(notebookId: id, session: live)
+                } else {
+                    _ = await live.saveAndWait()
+                    await CloudSession.shared.leave(notebookId: id, session: live)
+                }
+            }
+        }
+        if let wasActive, removed.contains(wasActive) {
+            session = nil
+            if let next = tabState.activeId {
+                focusTab(next, enterEditor: isEditorRoute)
+            } else if isEditorRoute {
+                route = .library
+            }
+        }
+        tabRenderRevision += 1
+        persistTabs()
     }
 
     func retryFailedSave() {
         let retry = pendingLeave
+        let failed = failedSession
+        failedSession = nil
         alertMessage = nil
         alertKind = .message
         Task { @MainActor in
             switch retry {
             case .close:
-                await self.leaveEditor()
+                await self.showLibrary()
+            case .closeTab(let id):
+                await self.performCloseTab(id)
             case .newBlank(let style, let orientation):
                 await self.makeBlank(style: style, orientation: orientation)
+            case .newWhiteboard:
+                await self.makeWhiteboard()
             case .newPDF:
                 self.newFromPDF()
             case .newPhotos:
@@ -311,30 +628,32 @@ final class AppModel {
                 self.importFile()
             case .open(let id):
                 await self.openNotebook(id)
-            case nil:
-                let ok = await self.session?.saveAndWait() ?? true
-                if !ok { self.noteSaveFailed() }
+            case nil, .saveOnly:
+                let target = failed ?? self.session
+                let ok = await target?.saveAndWait() ?? true
+                if !ok { self.noteSaveFailed(for: target) }
             }
         }
     }
 
     /// The share button failed to write. Do not hand out the live file.
-    func noteSaveFailed() {
+    func noteSaveFailed(for target: DocumentSession? = nil) {
         pendingLeave = nil
+        failedSession = target ?? session
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "Could not save this notebook."
+        let detail = failedSession?.lastError ?? "Could not save this notebook."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
     func shareRecoveryCopy() {
-        guard let session else { return }
+        guard let target = failedSession ?? session else { return }
         alertMessage = nil
         alertKind = .message
-        let xml = session.document.saver.xml(session.document)
-        let title = session.title
-        let pdfURL = LocalStore.pdfURL(id: session.notebookId)
-        let pdfName = Self.pdfReference(session.document)?.filename
+        let xml = target.document.saver.xml(target.document)
+        let title = target.title
+        let pdfURL = LocalStore.pdfURL(id: target.notebookId)
+        let pdfName = Self.pdfReference(target.document)?.filename
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let data = try encodeXopp(xml)
@@ -362,20 +681,53 @@ final class AppModel {
     }
 
     func discardFailedEdits() {
+        let action = pendingLeave
+        let target = failedSession ?? session
         alertMessage = nil
         alertKind = .message
         pendingLeave = nil
-        session?.stopWriting()
-        session = nil
+        failedSession = nil
+        openingText = nil
+
+        if let target {
+            let doomedId = target.notebookId
+            target.stopWriting()
+            target.onTabChange = nil
+            if let loaded = loadedTabs[doomedId], loaded.session === target {
+                loadedTabs.removeValue(forKey: doomedId)
+                loaded.evicting = false
+                loaded.controller?.releaseHeavyMemory()
+                loaded.controller = nil
+            }
+            Task { @MainActor in
+                await CloudSession.shared.leave(notebookId: doomedId, session: target)
+            }
+            let outcome = tabState.close(id: doomedId)
+            if session === target {
+                session = nil
+            }
+            tabRenderRevision += 1
+            persistTabs()
+            // The Library button (`.close`) still goes to the Library. Otherwise stay in the editor
+            // on the next tab, or on the tab that was already shown.
+            let toLibrary: Bool
+            if case .close = action { toLibrary = true } else { toLibrary = false }
+            if !toLibrary, isEditorRoute, let nextId = outcome.nextActiveId {
+                if outcome.wasActive {
+                    focusTab(nextId, enterEditor: true, fromLibrary: currentFromLibrary)
+                }
+                notebooks = LocalStore.list()
+                return
+            }
+        }
         restoredPDF = nil
         restoredBanner = nil
         route = .library
-        openingText = nil
         notebooks = LocalStore.list()
     }
 
     func deleteNotebook(_ id: String) {
-        guard session?.notebookId != id else { return }
+        guard !tabState.contains(id), session?.notebookId != id else { return }
         LocalStore.removeNotebook(id)
         notebooks = LocalStore.list()
     }
@@ -406,22 +758,37 @@ final class AppModel {
         }
     }
 
-    /// Control Centre and the app switcher. The file is saved; the cloud upload waits for background.
+    /// Control Centre and the app switcher. Local files are saved and tabs persisted; cloud waits for background.
     func saveLocalForInactive() {
-        session?.saveForBackground { }
+        captureActiveViewport()
+        persistTabs()
+        let sessions = allLiveSessions()
+        for live in sessions {
+            live.saveForBackground { }
+        }
     }
 
     func saveForBackground() {
-        guard let session else { return }
+        captureActiveViewport()
+        persistTabs()
+        let sessions = allLiveSessions()
+        guard !sessions.isEmpty else { return }
         let application = UIApplication.shared
         var task: UIBackgroundTaskIdentifier = .invalid
-        task = application.beginBackgroundTask(withName: "Save notebook") {
+        task = application.beginBackgroundTask(withName: "Save notebooks") {
             if task != .invalid {
                 application.endBackgroundTask(task)
                 task = .invalid
             }
         }
-        session.saveForBackground {
+        let group = DispatchGroup()
+        for live in sessions {
+            group.enter()
+            live.saveForBackground {
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
             Task { @MainActor in
                 CloudSession.shared.background {
                     if task != .invalid {
@@ -481,14 +848,279 @@ final class AppModel {
         return true
     }
 
+    // MARK: - Tab lifecycle helpers
+
+    /// Brings back the tabs this space had open. Only the active tab loads; the rest load when picked.
+    /// `enterEditor` opens the active tab when the editor was on screen at the time they were saved.
+    private func restoreSavedTabs(enterEditor: Bool, fromLibrary: Bool) -> Bool {
+        guard let persisted = LocalStore.loadSavedTabs(), !persisted.tabs.isEmpty else {
+            return false
+        }
+        let existing = Set(notebooks.filter { $0.trashedAt == nil }.map(\.id))
+        let titles = Dictionary(notebooks.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let activeId = tabState.restore(from: persisted, existingIds: existing, titlesById: titles)
+        persistTabs()
+        guard let activeId else { return false }
+        if enterEditor, persisted.editorShown != false {
+            route = .editor(fromLibrary: fromLibrary)
+            selectTab(activeId, fromLibrary: fromLibrary)
+            return true
+        }
+        return false
+    }
+
+    private var isEditorRoute: Bool {
+        if case .editor = route { return true }
+        return false
+    }
+
+    private func persistTabs() {
+        LocalStore.saveTabs(tabState.persisted(editorShown: isEditorRoute))
+        refreshActiveDebug()
+    }
+
+    /// The UI tests read tab counts from the shown canvas's debug label, which otherwise only
+    /// refreshes on canvas events.
+    private func refreshActiveDebug() {
+        guard let id = tabState.activeId, let controller = loadedTabs[id]?.controller, controller.isViewLoaded else { return }
+        controller.publishDebug()
+    }
+
+    private func captureActiveViewport() {
+        guard let activeId = tabState.activeId,
+              let loaded = loadedTabs[activeId],
+              let controller = loaded.controller else { return }
+        tabState.updateViewport(id: activeId, viewport: controller.captureViewport())
+    }
+
+    private func kickLocalSaveOnActive() {
+        guard let activeId = tabState.activeId,
+              let loaded = loadedTabs[activeId] else { return }
+        if loaded.session.dirty {
+            loaded.session.save()
+        }
+    }
+
+    /// Every document in memory: loaded tabs, tabs still being put away, and the legacy canvas's.
+    private func allLiveSessions() -> [DocumentSession] {
+        var result: [DocumentSession] = []
+        var seen = Set<ObjectIdentifier>()
+        for loaded in loadedTabs.values where seen.insert(ObjectIdentifier(loaded.session)).inserted {
+            result.append(loaded.session)
+        }
+        if let session, seen.insert(ObjectIdentifier(session)).inserted {
+            result.append(session)
+        }
+        return result
+    }
+
+    /// Puts tabs away to save memory. The canvas (tiles, previews, decoded images) goes at once.
+    /// The document and its undo history stay until the local save has landed and the cloud has
+    /// been flushed; if the save fails the tab stays loaded, so unsaved work is never dropped.
+    /// Picking the tab again before that finishes keeps it loaded.
+    private func evictTabs(_ ids: [String]) {
+        for id in ids {
+            guard let loaded = loadedTabs[id], !loaded.evicting else { continue }
+            if let controller = loaded.controller {
+                tabState.updateViewport(id: id, viewport: controller.captureViewport())
+                controller.releaseHeavyMemory()
+            }
+            loaded.controller = nil
+            loaded.initialPdf = nil
+            loaded.initialBanner = nil
+            loaded.initialViewport = nil
+            loaded.evicting = true
+            tabRenderRevision += 1
+            let dying = loaded.session
+            Task { @MainActor in
+                let ok = await dying.saveAndWait()
+                guard self.loadedTabs[id] === loaded, loaded.evicting else { return }
+                guard ok, !dying.dirty else {
+                    // Keep it in memory (save failed, or edited by a late commit). Its autosave keeps
+                    // retrying; closing it shows the usual warning.
+                    loaded.evicting = false
+                    self.tabState.markLoaded(id: id)
+                    return
+                }
+                await CloudSession.shared.leave(notebookId: id, session: dying)
+                await dying.writeCover(force: true)
+                CloudSession.shared.uploadCover(notebookId: id, reason: "leave")
+                guard self.loadedTabs[id] === loaded, loaded.evicting else { return }
+                if dying.dirty {
+                    // Edited while the cloud flushed: keep it, and link it to the cloud again.
+                    loaded.evicting = false
+                    self.tabState.markLoaded(id: id)
+                    let pdfName = Self.pdfReference(dying.document)?.name
+                    CloudSession.shared.attach(dying, pdfName: pdfName, makeActive: self.tabState.activeId == id)
+                    return
+                }
+                dying.onTabChange = nil
+                self.loadedTabs.removeValue(forKey: id)
+                self.refreshActiveDebug()
+            }
+        }
+    }
+
+    @MainActor
+    private func performCloseTab(_ id: String) async {
+        guard closingTabs.insert(id).inserted else { return }
+        defer { closingTabs.remove(id) }
+        if tabState.activeId == id {
+            captureActiveViewport()
+        }
+        if let loaded = loadedTabs[id] {
+            let live = loaded.session
+            // The same steps as leaving a notebook: save (or warn), flush the cloud, write the cover.
+            openingText = "Saving…"
+            let ok = await live.saveAndWait()
+            if !ok {
+                openingText = nil
+                showSaveFailed(.closeTab(id), session: live)
+                return
+            }
+            openingText = "Saving to the cloud…"
+            await CloudSession.shared.leave(notebookId: id, session: live)
+            await live.writeCover(force: true)
+            CloudSession.shared.uploadCover(notebookId: id, reason: "leave")
+            openingText = nil
+            live.onTabChange = nil
+            loaded.evicting = false
+            loaded.controller?.releaseHeavyMemory()
+            loaded.controller = nil
+            if loadedTabs[id] === loaded {
+                loadedTabs.removeValue(forKey: id)
+            }
+        }
+        if reloadingTabId == id {
+            openToken += 1
+            reloadingTabId = nil
+            openingText = nil
+        }
+        let outcome = tabState.close(id: id)
+        if session.map({ $0.notebookId == id }) == true {
+            session = nil
+        }
+        tabRenderRevision += 1
+        notebooks = LocalStore.list()
+
+        if let nextId = outcome.nextActiveId {
+            if outcome.wasActive {
+                focusTab(nextId, enterEditor: isEditorRoute)
+            }
+        } else {
+            session = nil
+            restoredPDF = nil
+            restoredBanner = nil
+            route = .library
+        }
+        persistTabs()
+    }
+
+    /// The Library button: save the shown tab (or warn) and flush its cloud upload. Tabs stay open.
+    @MainActor
+    private func showLibrary() async {
+        captureActiveViewport()
+        if reloadingTabId != nil {
+            openToken += 1
+            openingText = nil
+            abandonReload()
+        }
+        guard await requireSave(.close) else { return }
+        if let active = session {
+            openingText = "Saving to the cloud…"
+            await CloudSession.shared.flush(notebookId: active.notebookId)
+            await active.writeCover(force: true)
+            CloudSession.shared.uploadCover(notebookId: active.notebookId, reason: "leave")
+        }
+        route = .library
+        // The Library's cloud chip must not act on the hidden tab.
+        MainActor.assumeIsolated {
+            CloudSession.shared.setActive(notebookId: nil)
+        }
+        openingText = nil
+        notebooks = LocalStore.list()
+        persistTabs()
+    }
+
+    /// Before the account (and so the local space) changes: save, flush, and unload every tab.
+    /// The tab list stays stored under the old space and comes back when that account signs in.
+    @MainActor
+    private func closeAllTabsForAccountSwitch() async {
+        captureActiveViewport()
+        // A second call (sign-out flushes, then the account change runs this again) has no tabs:
+        // writing then would erase the list just stored for this space.
+        if !tabState.tabs.isEmpty {
+            persistTabs()
+        }
+        let sessions = allLiveSessions()
+        var failed: DocumentSession?
+        if !sessions.isEmpty {
+            openingText = "Saving to the cloud…"
+            for live in sessions {
+                if await live.saveAndWait() {
+                    await live.writeCover(force: true)
+                } else if failed == nil {
+                    failed = live
+                }
+            }
+            await CloudSession.shared.leaveAll()
+            for live in sessions where live !== failed {
+                CloudSession.shared.uploadCover(notebookId: live.notebookId, reason: "leave")
+            }
+        }
+        reloadingTabId = nil
+        reloadFallbackId = nil
+        openToken += 1
+        for loaded in loadedTabs.values {
+            loaded.evicting = false
+            loaded.session.onTabChange = nil
+            loaded.controller?.releaseHeavyMemory()
+            loaded.controller = nil
+        }
+        loadedTabs.removeAll()
+        tabState.clearAll()
+        session = nil
+        restoredPDF = nil
+        restoredBanner = nil
+        tabRenderRevision += 1
+        route = .library
+        openingText = nil
+        if let failed {
+            // Its edits stay in memory (writing to the old space) until Try again, Share a copy or Discard.
+            showSaveFailed(.saveOnly, session: failed)
+        }
+    }
+
+    // MARK: - Open & create notebooks
+
     @MainActor
     private func makeBlank(style: BlankPaperStyle, orientation: PageOrientation) async {
-        guard await requireSave(.newBlank(style, orientation)) else { return }
-        let document = blankDocument(style: style, orientation: orientation)
+        prepareNewTab()
+        createAndOpen(blankDocument(style: style, orientation: orientation), title: "Untitled")
+    }
+
+    /// Issue #14 (web #30): one plain page marked by a `Whiteboard` layer that grows as you pan.
+    /// Opens in a new tab, like a new blank notebook.
+    @MainActor
+    private func makeWhiteboard() async {
+        prepareNewTab()
+        createAndOpen(whiteboardDocument(), title: "Whiteboard")
+    }
+
+    /// A new notebook opens beside the others: keep the active tab's viewport and start its save.
+    @MainActor
+    private func prepareNewTab() {
+        captureActiveViewport()
+        kickLocalSaveOnActive()
+        abandonReload()
+    }
+
+    /// Writes a new local notebook for `document` and opens it.
+    @MainActor
+    private func createAndOpen(_ document: XoppDocument, title: String) {
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
-        let title = "Untitled"
         let token = beginOpening("Opening…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
@@ -530,17 +1162,25 @@ final class AppModel {
 
     @MainActor
     private func openNotebook(_ id: String) async {
-        if session?.notebookId == id {
-            route = .editor(fromLibrary: true)
-            openingText = nil
+        if tabState.contains(id) {
+            // Never open a notebook twice: go to its tab.
+            selectTab(id, fromLibrary: true)
             return
         }
-        guard await requireSave(.open(id)) else { return }
+        captureActiveViewport()
+        kickLocalSaveOnActive()
+        abandonReload()
         if fileIsOnDisk(id) {
-            openExisting(id, fromLibrary: true)
+            openExisting(id, fromLibrary: true, viewport: nil)
             return
         }
+        await downloadAndOpenTab(id, viewport: nil, fromLibrary: true)
+    }
+
+    @MainActor
+    private func downloadAndOpenTab(_ id: String, viewport: TabViewport?, fromLibrary: Bool) async {
         guard let cloud = libraryCloudStore() else {
+            reloadFailed(id)
             fail(LocalStoreError.unreadable, title: "Couldn’t open the notebook")
             return
         }
@@ -554,7 +1194,7 @@ final class AppModel {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
             guard self.openToken == token else { return }
-            self.downloadCloudNotebook(id, token: token, cloud: cloud, directory: directory)
+            self.downloadCloudNotebook(id, token: token, cloud: cloud, directory: directory, viewport: viewport, fromLibrary: fromLibrary)
         }
     }
 
@@ -562,8 +1202,11 @@ final class AppModel {
         _ id: String,
         token: Int,
         cloud: NotebookDirectory,
-        directory: LocalDirectory
+        directory: LocalDirectory,
+        viewport: TabViewport?,
+        fromLibrary: Bool
     ) {
+        let openTabIds = Set(tabState.tabs.map(\.id))
         SyncEngine.shared.queue.async { [weak self] in
             do {
                 guard let meta = try cloud.getNotebook(id: id) else {
@@ -573,7 +1216,8 @@ final class AppModel {
                     meta: meta,
                     store: cloud,
                     directory: directory,
-                    protecting: id
+                    protecting: id,
+                    alsoProtecting: openTabIds
                 ) { sent, expected in
                     DispatchQueue.main.async {
                         guard let self, self.openToken == token else { return }
@@ -587,38 +1231,24 @@ final class AppModel {
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     self.openingText = "Opening…"
-                    self.openExisting(id, fromLibrary: true)
+                    self.openExisting(id, fromLibrary: fromLibrary, viewport: viewport)
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     self.openingText = nil
-                    self.route = .library
+                    if self.reloadingTabId == id {
+                        self.reloadFailed(id)
+                    } else if self.session == nil {
+                        self.route = .library
+                    }
                     self.fail(error, title: "Couldn’t open the notebook")
                 }
             }
         }
     }
 
-    @MainActor
-    private func leaveEditor() async {
-        guard await requireSave(.close) else { return }
-        openingText = "Saving to the cloud…"
-        let closing = session
-        await CloudSession.shared.leave()
-        if let closing {
-            await closing.writeCover(force: true)
-            CloudSession.shared.uploadCover(notebookId: closing.notebookId, reason: "leave")
-        }
-        session = nil
-        restoredPDF = nil
-        restoredBanner = nil
-        route = .library
-        openingText = nil
-        notebooks = LocalStore.list()
-    }
-
-    private func openExisting(_ id: String, fromLibrary: Bool) {
+    private func openExisting(_ id: String, fromLibrary: Bool, viewport: TabViewport?) {
         let token = beginOpening("Opening…")
         let store = LocalStore.directory.pinned()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -657,15 +1287,18 @@ final class AppModel {
                         store: store
                     )
                     Task { @MainActor in
-                        await self.present(session, fromLibrary: fromLibrary, pdf: handle, banner: banner)
+                        await self.present(session, fromLibrary: fromLibrary, pdf: handle, banner: banner, viewport: viewport)
                     }
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     self.openingText = nil
-                    self.session = nil
-                    self.route = .library
+                    if self.reloadingTabId == id {
+                        self.reloadFailed(id)
+                    } else if self.session == nil {
+                        self.route = .library
+                    }
                     self.fail(error, title: "Couldn’t open the notebook")
                 }
             }
@@ -690,7 +1323,9 @@ final class AppModel {
 
     @MainActor
     private func importXopp(_ url: URL, pickedPdfs: [URL] = []) async {
-        guard await requireSave(.importFile) else { return }
+        captureActiveViewport()
+        kickLocalSaveOnActive()
+        abandonReload()
         let token = beginOpening("Opening…")
         let scoped = url.startAccessingSecurityScopedResource()
         let scopedPdfs = pickedPdfs.map { ($0, $0.startAccessingSecurityScopedResource()) }
@@ -802,11 +1437,7 @@ final class AppModel {
     @MainActor
     private func importPhotoFiles(_ files: [URL], names: [String?], title: String, folder: URL) async {
         let photos = photoImporter
-        guard await requireSave(.newPhotos) else {
-            try? FileManager.default.removeItem(at: folder)
-            photos.endImport()
-            return
-        }
+        prepareNewTab()
         let initial = files.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(files.count)…"
         let token = beginOpening(initial)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -874,7 +1505,9 @@ final class AppModel {
         forceFresh: Bool = false,
         precomputedHash: String? = nil
     ) async {
-        guard await requireSave(.newPDF) else { return }
+        captureActiveViewport()
+        kickLocalSaveOnActive()
+        abandonReload()
         let token = beginOpening(forceFresh ? "Opening the PDF…" : "Checking your notebooks…")
         let scoped = url.startAccessingSecurityScopedResource()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -945,32 +1578,62 @@ final class AppModel {
         _ session: DocumentSession,
         fromLibrary: Bool,
         pdf: PdfDocumentHandle? = nil,
-        banner: String? = nil
+        banner: String? = nil,
+        viewport: TabViewport? = nil
     ) async {
         if let old = self.session, old !== session {
-            let ok = await old.saveAndWait()
-            guard ok else {
-                openingText = nil
-                showSaveFailed(.close)
-                return
+            captureActiveViewport()
+            if old.dirty {
+                old.save()
             }
-            openingText = "Saving to the cloud…"
-            await CloudSession.shared.leave()
-            await old.writeCover(force: true)
-            CloudSession.shared.uploadCover(notebookId: old.notebookId, reason: "leave")
         }
-        restoredPDF = pdf
-        restoredBanner = banner
+
+        let id = session.notebookId
+        abandonReload(except: id)
+        if reloadingTabId == id {
+            reloadingTabId = nil
+            reloadFallbackId = nil
+        }
+        if let existing = loadedTabs[id], existing.session !== session {
+            // Already in memory (it may hold edits the copy just read from disk lacks): keep that one
+            // and make sure the fresh copy never writes.
+            session.stopWriting()
+            openingText = nil
+            focusTab(id, enterEditor: true, fromLibrary: fromLibrary)
+            return
+        }
+        let outcome = tabState.open(id: id, title: session.title, viewport: viewport)
+        session.onTabChange = { [weak self, weak session] in
+            guard let self, let session else { return }
+            // Reading first: a write to the observed tab state re-renders the tab bar, and every stroke reports here.
+            guard self.tabState.record(for: session.notebookId)?.dirty != session.dirty else { return }
+            self.tabState.updateDirty(id: session.notebookId, dirty: session.dirty)
+        }
+        let loaded = LoadedTab(
+            id: id,
+            session: session,
+            initialPdf: pdf,
+            initialBanner: banner,
+            initialViewport: viewport ?? tabState.record(for: id)?.viewport
+        )
+        loadedTabs[id] = loaded
+        evictTabs(outcome.evictedIds)
+
+        restoredPDF = nil
+        restoredBanner = nil
         self.session = session
-        CloudSession.shared.prepare(ownerId: LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId, preview: PreviewLibrary.isOn)
+        CloudSession.shared.prepare(
+            ownerId: LocalStore.directory.spaceId == LibrarySpace.local ? nil : LocalStore.directory.spaceId,
+            preview: PreviewLibrary.isOn
+        )
         CloudSession.shared.attach(session, pdfName: Self.pdfReference(session.document)?.name)
-        LocalStore.rememberOpen(session.notebookId)
-        let openedId = session.notebookId
+        LocalStore.rememberOpen(id)
+
         let stamp = LocalLayout.timestamp()
         let directory = LocalStore.directory.pinned()
         let cloud = libraryCloudStore()
         directory.writer.async {
-            guard var meta = try? directory.readMeta(id: openedId) else { return }
+            guard var meta = try? directory.readMeta(id: id) else { return }
             meta.lastOpenedAt = stamp
             try? directory.writeMeta(meta)
             guard let cloudId = meta.cloudId, (meta.baseVersion ?? 0) >= 1, let cloud else { return }
@@ -978,16 +1641,18 @@ final class AppModel {
                 _ = try? cloud.patchMeta(id: cloudId, patch: NotebookLibraryPatch(openedAt: .set(stamp)))
             }
         }
-        if let meta = try? LocalStore.directory.readMeta(id: session.notebookId),
+        if let meta = try? LocalStore.directory.readMeta(id: id),
            meta.pageCount != session.document.pages.count || meta.missingPdf != session.missingPdf {
             session.refreshListing()
         }
-        if LocalStore.thumbnailURL(id: session.notebookId) == nil {
+        if LocalStore.thumbnailURL(id: id) == nil {
             session.scheduleCover(force: true)
         }
+        tabRenderRevision += 1
         route = .editor(fromLibrary: fromLibrary)
         openingText = nil
         notebooks = LocalStore.list()
+        persistTabs()
     }
 
     @MainActor
@@ -997,18 +1662,19 @@ final class AppModel {
         let ok = await session.saveAndWait()
         if !ok {
             openingText = nil
-            showSaveFailed(retry)
+            showSaveFailed(retry, session: session)
             return false
         }
         openingText = nil
         return true
     }
 
-    private func showSaveFailed(_ retry: PendingLeave) {
+    private func showSaveFailed(_ retry: PendingLeave, session target: DocumentSession? = nil) {
         pendingLeave = retry
+        failedSession = target ?? session
         alertKind = .saveFailed
         alertTitle = "Couldn’t save this notebook"
-        let detail = session?.lastError ?? "Could not save this notebook."
+        let detail = failedSession?.lastError ?? "Could not save this notebook."
         alertMessage = detail + " Free up space on this iPad, then try again."
     }
 
