@@ -5,20 +5,34 @@ import UniformTypeIdentifiers
 import VisionKit
 import XoppRender
 
-/// Presents PhotosPicker (ordered multi-select) or VisionKit document camera to build a new notebook.
+/// Presents PhotosPicker (ordered multi-select, at most `PhotoImportLimits.maxPhotos`) or the
+/// VisionKit document camera to build a new notebook. Photos are copied to files one at a time
+/// (iCloud photos download here, with "Adding photo i of n…"), so no photo is held decoded while
+/// the next one loads. One import at a time: a second one is refused until the first has finished.
 final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, VNDocumentCameraViewControllerDelegate {
-    var onImageData: (([Data], [String?], String) -> Void)?
+    /// Photo files in order, their names, the notebook title, and the folder to delete afterwards.
+    var onImageFiles: (([URL], [String?], String, URL) -> Void)?
+    var onProgress: ((String) -> Void)?
     var onError: ((String) -> Void)?
+    private let gate = PhotoImportGate()
+
+    var isBusy: Bool { gate.isBusy }
+
+    /// Called by the builder when the notebook opened or failed. Frees the gate for the next import.
+    func endImport() {
+        gate.end()
+    }
 
     func presentPhotos(from controller: UIViewController) {
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest") {
-            let fixtures = Self.uiTestFixtureImages()
-            onImageData?(fixtures, fixtures.indices.map { "photo-\($0 + 1).jpg" }, "Photos")
+        guard !gate.isBusy else { return }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwUITest") {
+            runUITestFixtures(names: { "photo-\($0 + 1).jpg" }, title: "Photos")
             return
         }
         var config = PHPickerConfiguration()
         config.filter = .images
-        config.selectionLimit = 0
+        config.selectionLimit = PhotoImportLimits.maxPhotos
         config.selection = .ordered
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
@@ -26,9 +40,9 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
     }
 
     func presentScanner(from controller: UIViewController) {
+        guard !gate.isBusy else { return }
         if ProcessInfo.processInfo.arguments.contains("-xwUITest") {
-            let fixtures = Self.uiTestFixtureImages()
-            onImageData?(fixtures, fixtures.indices.map { "scan-\($0 + 1).jpg" }, "Scan")
+            runUITestFixtures(names: { "scan-\($0 + 1).jpg" }, title: "Scan")
             return
         }
         guard VNDocumentCameraViewController.isSupported else {
@@ -43,75 +57,101 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
         guard !results.isEmpty else { return }
+        if PhotoImportLimits.isTooMany(results.count) {
+            onError?(PhotoImportLimits.tooManyMessage(count: results.count))
+            return
+        }
         let firstSuggested = results.first?.itemProvider.suggestedName
         let title = PhotosPdfBuilder.notebookTitle(fromSuggestedName: firstSuggested)
         let names = results.map { $0.itemProvider.suggestedName }
-        let group = DispatchGroup()
-        var loaded = Array<Data?>(repeating: nil, count: results.count)
-        var anyFailed = false
-        let lock = NSLock()
-
-        for (index, result) in results.enumerated() {
-            let provider = result.itemProvider
-            group.enter()
-            Self.loadCompressedImageData(from: provider) { data in
-                lock.lock()
-                if let data, !data.isEmpty {
-                    loaded[index] = data
-                } else {
-                    anyFailed = true
-                }
-                lock.unlock()
-                group.leave()
-            }
-        }
-        group.notify(queue: .main) { [weak self] in
-            if anyFailed {
-                self?.onError?("Could not make a notebook from those photos.")
-                return
-            }
-            let ordered = loaded.compactMap { $0 }
-            if ordered.count != results.count || ordered.isEmpty {
-                self?.onError?("Could not make a notebook from those photos.")
-            } else {
-                self?.onImageData?(ordered, names, title)
-            }
+        let providers = results.map(\.itemProvider)
+        load(count: providers.count, names: names, title: title) { index, folder, done in
+            Self.copyImageFile(from: providers[index], index: index, into: folder, completion: done)
         }
     }
 
-    /// Loads compressed image bytes (HEIC, JPEG, PNG, etc.) without keeping decoded bitmaps in memory.
-    /// Falls back to `UIImage` compressed immediately to JPEG inside an autoreleasepool if no file representation exists.
-    private static func loadCompressedImageData(
+    /// Fetches every photo to `folder`, strictly one after another, then hands over the files.
+    private func load(
+        count: Int,
+        names: [String?],
+        title: String,
+        fetch: @escaping (Int, URL, @escaping (URL?) -> Void) -> Void
+    ) {
+        guard gate.tryBegin() else { return }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("photos-\(UUID().uuidString.lowercased())", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            gate.end()
+            onError?("Could not make a notebook from those photos.")
+            return
+        }
+        onProgress?(PhotoImportLimits.addingText(index: 1, count: count))
+        SequentialPhotoLoader.run(count: count, load: { index, done in
+            fetch(index, folder, done)
+        }, progress: { [weak self] index, total in
+            DispatchQueue.main.async {
+                self?.onProgress?(PhotoImportLimits.addingText(index: index, count: total))
+            }
+        }, completion: { [weak self] outcome in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch outcome {
+                case .loaded(let urls):
+                    self.onImageFiles?(urls, names, title, folder)
+                case .failed:
+                    try? FileManager.default.removeItem(at: folder)
+                    self.gate.end()
+                    self.onError?("Could not make a notebook from those photos.")
+                }
+            }
+        })
+    }
+
+    /// Copies the photo's file (HEIC, JPEG, PNG…) without decoding it. The provider's file is only
+    /// valid inside the callback, so it is copied there. Falls back to a JPEG of the `UIImage`.
+    private static func copyImageFile(
         from provider: NSItemProvider,
-        completion: @escaping (Data?) -> Void
+        index: Int,
+        into folder: URL,
+        completion: @escaping (URL?) -> Void
     ) {
         let imageType = UTType.image.identifier
         if provider.hasItemConformingToTypeIdentifier(imageType) {
             provider.loadFileRepresentation(forTypeIdentifier: imageType) { url, _ in
-                if let url, let bytes = try? Data(contentsOf: url), !bytes.isEmpty {
-                    completion(bytes)
-                    return
+                if let url {
+                    let ext = url.pathExtension.isEmpty ? "img" : url.pathExtension
+                    let dest = folder.appendingPathComponent(String(format: "%03d.%@", index, ext))
+                    if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+                        completion(dest)
+                        return
+                    }
                 }
-                Self.loadImageObjectAsJpeg(from: provider, completion: completion)
+                Self.writeImageObjectAsJpeg(from: provider, index: index, into: folder, completion: completion)
             }
             return
         }
-        Self.loadImageObjectAsJpeg(from: provider, completion: completion)
+        Self.writeImageObjectAsJpeg(from: provider, index: index, into: folder, completion: completion)
     }
 
-    private static func loadImageObjectAsJpeg(
+    private static func writeImageObjectAsJpeg(
         from provider: NSItemProvider,
-        completion: @escaping (Data?) -> Void
+        index: Int,
+        into folder: URL,
+        completion: @escaping (URL?) -> Void
     ) {
         guard provider.canLoadObject(ofClass: UIImage.self) else {
             completion(nil)
             return
         }
         provider.loadObject(ofClass: UIImage.self) { object, _ in
-            let data: Data? = autoreleasepool {
-                (object as? UIImage)?.jpegData(compressionQuality: 0.9)
+            let dest = folder.appendingPathComponent(String(format: "%03d.jpg", index))
+            let ok: Bool = autoreleasepool {
+                guard let data = (object as? UIImage)?.jpegData(compressionQuality: 0.9) else { return false }
+                return (try? data.write(to: dest)) != nil
             }
-            completion(data)
+            completion(ok ? dest : nil)
         }
     }
 
@@ -132,48 +172,75 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         didFinishWith scan: VNDocumentCameraScan
     ) {
         controller.dismiss(animated: true)
-        var pages: [Data] = []
-        pages.reserveCapacity(scan.pageCount)
-        for index in 0..<scan.pageCount {
-            let jpeg: Data? = autoreleasepool {
-                scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9)
-            }
-            if let jpeg, !jpeg.isEmpty {
-                pages.append(jpeg)
-            }
-        }
-        if pages.isEmpty {
+        guard scan.pageCount > 0 else {
             onError?("No pages were scanned.")
-        } else if pages.count != scan.pageCount {
-            // Never make a notebook with a page silently missing.
-            onError?("Could not make a notebook from those photos.")
-        } else {
-            onImageData?(pages, pages.indices.map { "Scan \($0 + 1)" }, "Scan")
+            return
+        }
+        if PhotoImportLimits.isTooMany(scan.pageCount) {
+            onError?(PhotoImportLimits.tooManyMessage(count: scan.pageCount))
+            return
+        }
+        let names: [String?] = (0..<scan.pageCount).map { "Scan \($0 + 1)" }
+        // One scanned page decoded at a time; a page that cannot be written stops the import,
+        // so a notebook never has a page silently missing.
+        load(count: scan.pageCount, names: names, title: "Scan") { index, folder, done in
+            // Off the main thread, so the progress line updates between pages.
+            DispatchQueue.global(qos: .userInitiated).async {
+                let dest = folder.appendingPathComponent(String(format: "%03d.jpg", index))
+                let ok: Bool = autoreleasepool {
+                    guard let jpeg = scan.imageOfPage(at: index).jpegData(compressionQuality: 0.9) else { return false }
+                    return (try? jpeg.write(to: dest)) != nil
+                }
+                done(ok ? dest : nil)
+            }
         }
     }
 
-    /// Three deterministic synthetic fixture images (portrait, landscape, portrait) for UI tests.
-    private static func uiTestFixtureImages() -> [Data] {
+    /// UI tests: synthetic photos through the same one-at-a-time path. `-xwPhotoFixtureCount n`
+    /// picks n photos (to hit the cap), `-xwPhotoLoadDelayMs ms` slows each one like an iCloud fetch.
+    private func runUITestFixtures(names: @escaping (Int) -> String, title: String) {
+        let args = ProcessInfo.processInfo.arguments
+        let count = Self.launchInt(args, "-xwPhotoFixtureCount") ?? 3
+        let delay = Double(Self.launchInt(args, "-xwPhotoLoadDelayMs") ?? 0) / 1000
+        if PhotoImportLimits.isTooMany(count) {
+            onError?(PhotoImportLimits.tooManyMessage(count: count))
+            return
+        }
+        load(count: count, names: (0..<count).map(names), title: title) { index, folder, done in
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
+                let dest = folder.appendingPathComponent(String(format: "%03d.jpg", index))
+                let ok = (try? Self.uiTestFixtureImage(index).write(to: dest)) != nil
+                done(ok ? dest : nil)
+            }
+        }
+    }
+
+    private static func launchInt(_ args: [String], _ flag: String) -> Int? {
+        guard let index = args.firstIndex(of: flag), args.index(after: index) < args.endIndex else { return nil }
+        return Int(args[args.index(after: index)])
+    }
+
+    /// Deterministic synthetic fixture photos for UI tests: portrait, landscape, portrait, repeating.
+    private static func uiTestFixtureImage(_ index: Int) -> Data {
         let specs: [(width: Int, height: Int, color: UIColor)] = [
             (600, 800, UIColor(red: 0.90, green: 0.32, blue: 0.28, alpha: 1)),
             (800, 500, UIColor(red: 0.25, green: 0.62, blue: 0.88, alpha: 1)),
             (500, 750, UIColor(red: 0.28, green: 0.72, blue: 0.44, alpha: 1)),
         ]
-        return specs.compactMap { spec in
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            format.opaque = true
-            let image = UIGraphicsImageRenderer(
-                size: CGSize(width: spec.width, height: spec.height),
-                format: format
-            ).image { ctx in
-                UIColor.white.setFill()
-                ctx.fill(CGRect(x: 0, y: 0, width: spec.width, height: spec.height))
-                spec.color.setFill()
-                ctx.fill(CGRect(x: 60, y: 60, width: spec.width - 120, height: spec.height - 120))
-            }
-            return image.jpegData(compressionQuality: 0.9)
+        let spec = specs[index % specs.count]
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(
+            size: CGSize(width: spec.width, height: spec.height),
+            format: format
+        ).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: spec.width, height: spec.height))
+            spec.color.setFill()
+            ctx.fill(CGRect(x: 60, y: 60, width: spec.width - 120, height: spec.height - 120))
         }
+        return image.jpegData(compressionQuality: 0.9) ?? Data()
     }
 }
 
@@ -193,7 +260,7 @@ struct FromPhotosSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("From photos")
                     .font(.title3.weight(.semibold))
-                Text("Each photo or scanned page becomes one page in your new notebook. You can reorder pages later in the page sidebar.")
+                Text("Each photo or scanned page becomes one page in your new notebook. You can reorder pages later in the page sidebar. \(PhotoImportLimits.hint)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

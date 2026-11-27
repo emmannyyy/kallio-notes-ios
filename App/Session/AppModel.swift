@@ -134,12 +134,20 @@ final class AppModel {
                 await self?.importXournalFiles(urls)
             }
         }
-        photoImporter.onImageData = { [weak self] items, names, title in
+        importer.onPickPDF = { [weak self] url in
+            self?.newNotebookFromPickedPDF(url)
+        }
+        photoImporter.onProgress = { [weak self] text in
+            self?.openingText = text
+        }
+        photoImporter.onImageFiles = { [weak self] files, names, title, folder in
             Task { @MainActor in
-                await self?.importPhotoData(items, names: names, title: title)
+                await self?.importPhotoFiles(files, names: names, title: title, folder: folder)
             }
         }
         photoImporter.onError = { [weak self] message in
+            // A failed download must not leave "Adding photo i of n…" over the alert.
+            self?.openingText = nil
             self?.alertKind = .message
             self?.alertTitle = "Couldn’t create notebook"
             self?.alertMessage = message
@@ -287,25 +295,32 @@ final class AppModel {
         }
     }
 
+    /// Library, start page and the editor's own "New from PDF". Always a new notebook, through the
+    /// same-PDF check ("Continue your notes" / "Start a fresh copy"). Never attaches the PDF to the
+    /// open notebook, even when that one's PDF is missing.
     func newFromPDF() {
         if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
-            Task { @MainActor in
-                await self.importPDF(url, displayName: url.lastPathComponent)
-            }
+            newNotebookFromPickedPDF(url)
             return
         }
         guard let controller = topController() else { return }
         importer.presentPDF(from: controller)
     }
 
+    private func newNotebookFromPickedPDF(_ url: URL) {
+        Task { @MainActor in
+            await self.importPDF(url, displayName: url.lastPathComponent)
+        }
+    }
+
     func newFromPhotos() {
-        guard let controller = topController() else { return }
+        guard !photoImporter.isBusy, let controller = topController() else { return }
         photoImporter.presentPhotos(from: controller)
     }
 
     func newFromCameraScan() {
-        guard let controller = topController() else { return }
+        guard !photoImporter.isBusy, let controller = topController() else { return }
         photoImporter.presentScanner(from: controller)
     }
 
@@ -1417,25 +1432,29 @@ final class AppModel {
         }
     }
 
+    /// Photo files fetched one at a time by `PhotoNotebookController`. The PDF is streamed to disk
+    /// photo by photo, then the files and their folder are deleted.
     @MainActor
-    private func importPhotoData(_ items: [Data], names: [String?], title: String) async {
-        captureActiveViewport()
-        kickLocalSaveOnActive()
-        abandonReload()
-        let initial = items.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(items.count)…"
+    private func importPhotoFiles(_ files: [URL], names: [String?], title: String, folder: URL) async {
+        let photos = photoImporter
+        prepareNewTab()
+        let initial = files.count == 1 ? "Preparing your photo…" : "Preparing photo 1 of \(files.count)…"
         let token = beginOpening(initial)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let temp = FileManager.default.temporaryDirectory
                 .appendingPathComponent("\(LocalLayout.newNotebookId())-\(title).pdf")
-            defer { try? FileManager.default.removeItem(at: temp) }
+            defer {
+                try? FileManager.default.removeItem(at: temp)
+                try? FileManager.default.removeItem(at: folder)
+                DispatchQueue.main.async { photos.endImport() }
+            }
             do {
-                let pdfBytes = try PhotosPdfBuilder.makePDF(imageData: items) { index, count in
+                try PhotosPdfBuilder.writePDF(photoCount: files.count, to: temp, imageFile: { files[$0] }) { index, count in
                     DispatchQueue.main.async {
                         guard let self, self.openToken == token else { return }
                         self.openingText = count == 1 ? "Preparing your photo…" : "Preparing photo \(index) of \(count)…"
                     }
                 }
-                try pdfBytes.write(to: temp, options: .atomic)
                 let opened = try LocalStore.createFromPDF(source: temp, displayName: "\(title).pdf", title: title) { index, count in
                     DispatchQueue.main.async {
                         guard let self, self.openToken == token else { return }

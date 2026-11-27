@@ -40,6 +40,8 @@ final class DocumentSession {
     private var coveredRevision: Int?
     private var lastCoverAt: Date?
     private var coverPending = false
+    /// Opened on `coverQueue` only. Reused while the notebook's PDF file stays the same.
+    private var coverPdf: (url: URL, stamp: Date?, handle: PdfDocumentHandle)?
 
     init(
         notebookId: String,
@@ -183,13 +185,15 @@ final class DocumentSession {
         let id = notebookId
         let writing = store
         let cache = coverCache
+        let pdfURL = Self.coverPdfURL(page: page, store: writing, id: id)
         coverPending = true
         coverQueue.async { [weak self] in
             let png = Thumbnailer.png(
                 snapshot: snapshot,
                 width: width,
                 cache: cache,
-                assets: PdfAssetBag()
+                assets: PdfAssetBag(),
+                pdfDocument: pdfURL.flatMap { self?.coverPdfHandle($0) }
             )
             if let png {
                 try? writing.writeThumbnail(id: id, data: png)
@@ -206,6 +210,32 @@ final class DocumentSession {
                 done?()
             }
         }
+    }
+
+    /// The PDF was attached or replaced: the next cover must repaint even if the ink did not change.
+    func pdfChanged() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        coveredRevision = nil
+        scheduleCover(force: true)
+    }
+
+    private static func coverPdfURL(page: Page, store: LocalDirectory, id: String) -> URL? {
+        guard case .pdf = page.background, store.hasBackground(id: id) else { return nil }
+        return store.fileURL(id: id, name: LocalNotebookName.background)
+    }
+
+    /// Runs on `coverQueue`. Re-opens the PDF when the file was replaced (Choose PDF).
+    private func coverPdfHandle(_ url: URL) -> PdfDocumentHandle? {
+        let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        if let coverPdf, coverPdf.url == url, coverPdf.stamp == stamp {
+            return coverPdf.handle
+        }
+        guard let handle = try? PdfDocumentHandle(url: url) else {
+            coverPdf = nil
+            return nil
+        }
+        coverPdf = (url, stamp, handle)
+        return handle
     }
 
     /// Writes the cover, then returns. Used before the cloud cover upload.

@@ -53,6 +53,7 @@ public enum PhotosPdfBuilder {
     }
 
     /// Build a PDF from raw image bytes (PNG, JPEG, HEIC, etc.). EXIF orientation is applied.
+    /// Each photo is decoded, drawn and released before the next one is touched.
     public static func makePDF(
         imageData: [Data],
         maxLongSide: Int = defaultMaxLongSide,
@@ -60,23 +61,53 @@ public enum PhotosPdfBuilder {
         onPage: ((Int, Int) -> Void)? = nil
     ) throws -> Data {
         guard !imageData.isEmpty else { throw PhotosPdfError.empty }
-        var prepared: [(jpeg: Data, width: Int, height: Int)] = []
-        prepared.reserveCapacity(imageData.count)
+        let out = NSMutableData()
+        guard let consumer = CGDataConsumer(data: out as CFMutableData) else {
+            throw PhotosPdfError.couldNotCreatePdf
+        }
+        let writer = try PageWriter(consumer: consumer)
         for (index, bytes) in imageData.enumerated() {
             onPage?(index + 1, imageData.count)
-            let item: (jpeg: Data, width: Int, height: Int) = try autoreleasepool {
-                guard let decoded = decodeAndDownscale(bytes, maxLongSide: maxLongSide) else {
+            try autoreleasepool {
+                guard let source = CGImageSourceCreateWithData(bytes as CFData, nil) else {
                     throw PhotosPdfError.unreadableImage(index)
                 }
-                let opaque = flattenOnWhite(decoded)
-                guard let jpeg = encodeJPEG(opaque, quality: jpegQuality) else {
-                    throw PhotosPdfError.unreadableImage(index)
-                }
-                return (jpeg, opaque.width, opaque.height)
+                try writer.addPhoto(source: source, index: index, maxLongSide: maxLongSide, quality: jpegQuality)
             }
-            prepared.append(item)
         }
-        return try assemblePDF(pages: prepared)
+        try writer.finish()
+        guard out.length > 0 else { throw PhotosPdfError.couldNotCreatePdf }
+        return out as Data
+    }
+
+    /// Streams photo files straight into a PDF file. `imageFile(index)` is asked for one photo at a
+    /// time, after the previous page is written, so at most one decoded photo is ever alive.
+    /// `onPage(i, n)` fires before photo `i` (1-based) is read.
+    public static func writePDF(
+        photoCount: Int,
+        to destination: URL,
+        maxLongSide: Int = defaultMaxLongSide,
+        jpegQuality: CGFloat = defaultJpegQuality,
+        imageFile: (Int) -> URL,
+        onPage: ((Int, Int) -> Void)? = nil,
+        onPageWritten: ((Int) -> Void)? = nil
+    ) throws {
+        guard photoCount > 0 else { throw PhotosPdfError.empty }
+        guard let consumer = CGDataConsumer(url: destination as CFURL) else {
+            throw PhotosPdfError.couldNotCreatePdf
+        }
+        let writer = try PageWriter(consumer: consumer)
+        for index in 0..<photoCount {
+            onPage?(index + 1, photoCount)
+            try autoreleasepool {
+                guard let source = CGImageSourceCreateWithURL(imageFile(index) as CFURL, nil) else {
+                    throw PhotosPdfError.unreadableImage(index)
+                }
+                try writer.addPhoto(source: source, index: index, maxLongSide: maxLongSide, quality: jpegQuality)
+            }
+            onPageWritten?(index)
+        }
+        try writer.finish()
     }
 
     /// Build a PDF from already-oriented `CGImage`s (for example from `VNDocumentCameraScan`).
@@ -87,61 +118,78 @@ public enum PhotosPdfBuilder {
         onPage: ((Int, Int) -> Void)? = nil
     ) throws -> Data {
         guard !cgImages.isEmpty else { throw PhotosPdfError.empty }
-        var prepared: [(jpeg: Data, width: Int, height: Int)] = []
-        prepared.reserveCapacity(cgImages.count)
-        for (index, image) in cgImages.enumerated() {
-            onPage?(index + 1, cgImages.count)
-            let item: (jpeg: Data, width: Int, height: Int) = try autoreleasepool {
-                let sized = downscaleAndFlattenOnWhite(image, maxLongSide: maxLongSide)
-                guard let jpeg = encodeJPEG(sized, quality: jpegQuality) else {
-                    throw PhotosPdfError.unreadableImage(index)
-                }
-                return (jpeg, sized.width, sized.height)
-            }
-            prepared.append(item)
-        }
-        return try assemblePDF(pages: prepared)
-    }
-
-    private static func assemblePDF(pages: [(jpeg: Data, width: Int, height: Int)]) throws -> Data {
         let out = NSMutableData()
         guard let consumer = CGDataConsumer(data: out as CFMutableData) else {
             throw PhotosPdfError.couldNotCreatePdf
         }
-        let firstSize = pageSize(pixelWidth: pages[0].width, pixelHeight: pages[0].height)
-        var media = CGRect(x: 0, y: 0, width: firstSize.width, height: firstSize.height)
-        guard let context = CGContext(consumer: consumer, mediaBox: &media, nil) else {
-            throw PhotosPdfError.couldNotCreatePdf
-        }
-        for (index, entry) in pages.enumerated() {
+        let writer = try PageWriter(consumer: consumer)
+        for (index, image) in cgImages.enumerated() {
+            onPage?(index + 1, cgImages.count)
             try autoreleasepool {
-                guard let provider = CGDataProvider(data: entry.jpeg as CFData),
-                      let jpegImage = CGImage(
-                        jpegDataProviderSource: provider,
-                        decode: nil,
-                        shouldInterpolate: true,
-                        intent: .defaultIntent
-                      ) else {
+                let sized = downscaleAndFlattenOnWhite(image, maxLongSide: maxLongSide)
+                guard let jpeg = encodeJPEG(sized, quality: jpegQuality) else {
                     throw PhotosPdfError.unreadableImage(index)
                 }
-                let size = pageSize(pixelWidth: entry.width, pixelHeight: entry.height)
-                var box = CGRect(x: 0, y: 0, width: size.width, height: size.height)
-                let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size) as CFData
-                context.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-                context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
-                context.fill(box)
-                let dest = imageRect(pixelWidth: entry.width, pixelHeight: entry.height)
-                context.draw(jpegImage, in: dest)
-                context.endPDFPage()
+                try writer.addPage(jpeg: jpeg, width: sized.width, height: sized.height, index: index)
             }
         }
-        context.closePDF()
+        try writer.finish()
         guard out.length > 0 else { throw PhotosPdfError.couldNotCreatePdf }
         return out as Data
     }
 
-    private static func decodeAndDownscale(_ data: Data, maxLongSide: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    /// Writes each page as soon as its photo is ready, so finished pages hold only PDF bytes.
+    private final class PageWriter {
+        private let context: CGContext
+        private var pages = 0
+
+        init(consumer: CGDataConsumer) throws {
+            var media = CGRect(x: 0, y: 0, width: a4Width, height: a4Height)
+            guard let context = CGContext(consumer: consumer, mediaBox: &media, nil) else {
+                throw PhotosPdfError.couldNotCreatePdf
+            }
+            self.context = context
+        }
+
+        func addPhoto(source: CGImageSource, index: Int, maxLongSide: Int, quality: CGFloat) throws {
+            guard let decoded = decodeAndDownscale(source, maxLongSide: maxLongSide) else {
+                throw PhotosPdfError.unreadableImage(index)
+            }
+            let opaque = flattenOnWhite(decoded)
+            guard let jpeg = encodeJPEG(opaque, quality: quality) else {
+                throw PhotosPdfError.unreadableImage(index)
+            }
+            try addPage(jpeg: jpeg, width: opaque.width, height: opaque.height, index: index)
+        }
+
+        func addPage(jpeg: Data, width: Int, height: Int, index: Int) throws {
+            guard let provider = CGDataProvider(data: jpeg as CFData),
+                  let jpegImage = CGImage(
+                    jpegDataProviderSource: provider,
+                    decode: nil,
+                    shouldInterpolate: true,
+                    intent: .defaultIntent
+                  ) else {
+                throw PhotosPdfError.unreadableImage(index)
+            }
+            let size = pageSize(pixelWidth: width, pixelHeight: height)
+            var box = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+            let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size) as CFData
+            context.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            context.fill(box)
+            context.draw(jpegImage, in: imageRect(pixelWidth: width, pixelHeight: height))
+            context.endPDFPage()
+            pages += 1
+        }
+
+        func finish() throws {
+            context.closePDF()
+            if pages == 0 { throw PhotosPdfError.couldNotCreatePdf }
+        }
+    }
+
+    private static func decodeAndDownscale(_ source: CGImageSource, maxLongSide: Int) -> CGImage? {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let rawW = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let rawH = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
