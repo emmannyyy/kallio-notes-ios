@@ -788,3 +788,21 @@ Parity with `xournal-web#30` / [PR #34](https://github.com/emmannyyy/xournal-web
 - The toolbar now fits iPad mini portrait for every notebook: it drops Hide, then narrows the buttons; the ruler and zoom always stay.
 - `scripts/test.sh`: 454 tests, 0 failures (incl. 19 `WhiteboardTests` ported from the web, 6 render, 4 perf, 2 cross-app with a web-written golden that round-trips byte-identically). `scripts/xournalpp-check.sh .diff/whiteboard-sample.xopp` succeeded.
 - UI tests ran through a locked scratch runner, not `scripts/uitest.sh`: its `sim-guard` `pgrep -f playwright` also matches queued `lockf … npx playwright` waiters, which deadlocks while this job holds the lock. Results: iPad Pro 11 (M5) — `WhiteboardUITests` 1/1, `ToolbarTests` 7/7, `WhiteboardScreenshotTests` 1/1; iPad mini (A17 Pro) — `WhiteboardScreenshotTests` 1/1 and `ToolbarTests.testPortraitControlsDoNotOverlap` 1/1 (this overlapped before the toolbar fix); iPad Pro 13 (M5) — `WhiteboardScreenshotTests` 1/1. Screenshots are in `docs/screenshots/pr-whiteboard/`.
+
+## Tabs for open notebooks (#15, 25 Nov 2026)
+
+Mirrors `emmannyyy/xournal-web#31` (the web work in progress on `feat/doc-tabs`: `src/tabs/tabStore.ts`, `TabBar.tsx`).
+
+- **Tab model** (`XoppSync/TabManager.swift`, `TabStoreState`): open order on the bar, the active tab, the last-shown order, dedupe by notebook id, close picks the right neighbour else the left one (web `removeTab`), `Cmd+1…8` that tab and `Cmd+9` the last one (web `tabForDigit`), `Ctrl+Tab` / `Ctrl+Shift+Tab` wrap (web `cycleTab`), and the relaunch snapshot (id, title, page, zoom, offset, recent order, whether the editor was on screen) in UserDefaults per space (`xournal-open-tabs-<space>`).
+- **Tab bar** (`App/Toolbar/TabBarView.swift`) above the editor toolbar: Library, the tabs (one row that scrolls sideways, never wraps; the active tab is scrolled into view), an unsaved dot, ×, a + menu (Open from Library, Blank notebook, Notebook from a PDF), the cloud chip and Settings. The Library, Settings and cloud buttons used to float over the toolbar; they now live in the bar. The Library shows "Open tabs (n)" to go back.
+- **Memory**: the active tab plus at most 2 recently shown tabs keep their `DocumentSession` (document, undo history) and `CanvasViewController` (scroll, zoom, tiles). Older tabs are evicted to a light record (id, title, page, zoom, offset) and read back from disk (or downloaded) when picked; undo history of an evicted tab is dropped. A memory warning evicts every tab but the active one. Eviction drops the canvas at once but keeps the document until its local save has landed and its cloud link has flushed; if the save fails the tab stays loaded, so nothing unsaved is dropped. The download cache cap never removes a notebook that is open in a tab.
+- **Save and sync**: `CloudSession` keeps one cloud link per loaded tab (each keeps its 25 s / 2 min autosave); the chip shows the active tab. × runs the same steps as leaving a notebook did: save (or the usual Try again / Share a copy / Discard alert), flush the cloud, write and upload the cover. Library saves the shown tab and flushes its upload; tabs stay open. Sign-out and account switches save, flush and unload every tab; the tab list stays stored under the old space.
+- **Keyboard**: `Cmd+1…9`, `Ctrl+Tab`, `Ctrl+Shift+Tab` in `KeyCommands.swift` (no clash with the existing `Cmd+0/=/-/z/c/x/v` shortcuts).
+
+### Merged with the whiteboard (#17), 27 Nov 2026
+
+- Toolbar: #17's narrow-toolbar rules (`EditorToolbar.compactSteps`, `ToolButtons.slotSize`) replace this branch's own slot formula; the tab bar keeps Library, cloud and Settings.
+- New → Whiteboard opens in a new tab, like a new blank notebook (no save prompt).
+- A whiteboard tab restores its own zoom and offset when it comes back; `FileMenu.isWhiteboard` is re-pointed at the active tab.
+- The board no longer grows before its first layout: a tab syncs on activation while the zoom is still fit-width, which made new boards start 1600 × 3200.
+- `WhiteboardUITests`: the library card now returns to the open tab (zoom kept); the test closes the tab before checking a reopen from the file at 100 %.

@@ -150,13 +150,32 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var memoryTrims = 0
     private var memoryTrimDroppedTiles = 0
     private let memoryButton = UIButton(type: .system)
+    private var initialPdf: PdfDocumentHandle?
+    private var initialBanner: String?
+    private var initialViewport: TabViewport?
     /// Set when `-xwPdfPages` built a notebook. Opened in `viewDidLoad`.
     private static var launchedPdfURL: URL?
 
-    init(session: DocumentSession? = nil) {
+    init(
+        session: DocumentSession? = nil,
+        initialPdf: PdfDocumentHandle? = nil,
+        initialBanner: String? = nil,
+        initialViewport: TabViewport? = nil
+    ) {
         self.session = session
+        self.initialPdf = initialPdf
+        self.initialBanner = initialBanner
+        self.initialViewport = initialViewport
         self.document = session?.document ?? CanvasViewController.openingDocument()
         super.init(nibName: nil, bundle: nil)
+        Self.liveCount += 1
+    }
+
+    /// Canvases alive in memory (one per loaded tab). The tab UI test checks evicted tabs free theirs.
+    nonisolated(unsafe) private(set) static var liveCount = 0
+
+    deinit {
+        Self.liveCount -= 1
     }
 
     required init?(coder: NSCoder) {
@@ -174,7 +193,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
         view.insertSubview(laserView, aboveSubview: wetView)
-        if session != nil, let handle = AppModel.shared.takePDF() {
+        if let handle = initialPdf {
+            rasterizer.pdfDocument = handle
+            initialPdf = nil
+        } else if session != nil, let handle = AppModel.shared.takePDF() {
             rasterizer.pdfDocument = handle
         } else if let url = Self.launchedPdfURL {
             rasterizer.pdfDocument = try? PdfDocumentHandle(url: url)
@@ -213,7 +235,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         configureChrome()
         if session != nil {
             missingPdfName = session?.missingPdf
-            if let banner = AppModel.shared.takeBanner() {
+            if let banner = initialBanner {
+                bannerText = banner
+                initialBanner = nil
+            } else if let banner = AppModel.shared.takeBanner() {
                 bannerText = banner
             }
             updateMissingBanner()
@@ -256,12 +281,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                     // A whiteboard opens at 100 % from its top-left corner and keeps the
                     // user's zoom on rotation (web #30).
                     fittedWidth = scrollView.bounds.width
+                    // A tab coming back restores its own zoom and offset (tabs, #15).
+                    let restored = first ? initialViewport : nil
                     if first {
                         scrollView.openBoardAtStart()
+                        if let restored {
+                            initialViewport = nil
+                            applyRestoredViewport(restored)
+                        }
                     } else if let center {
                         scrollView.restoreViewportCenter(to: center)
                     }
                     scrollView.growBoardIfNeeded()
+                    if let restored, restored.hasOffset {
+                        // The board may only have grown far enough for the saved offset just now.
+                        applyRestoredViewport(restored)
+                    }
                     if let center, !first {
                         scrollView.restoreViewportCenter(to: center)
                     }
@@ -272,7 +307,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                         scrollView.fitWidth()
                     }
                     if first {
-                        scrollView.pinToTop()
+                        if let saved = initialViewport {
+                            initialViewport = nil
+                            applyRestoredViewport(saved)
+                        } else {
+                            scrollView.pinToTop()
+                        }
                     } else if let center {
                         scrollView.restoreViewportCenter(to: center)
                     }
@@ -292,6 +332,87 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         scrollView.bounds.width > 1 && scrollView.bounds.height > 1
     }
 
+    func captureViewport() -> TabViewport {
+        guard isViewLoaded, boundsAreReady else {
+            return initialViewport ?? TabViewport()
+        }
+        return TabViewport(
+            page: currentPageIndex,
+            zoom: Double(scrollView.zoomScale),
+            offsetX: Double(scrollView.contentOffset.x),
+            offsetY: Double(scrollView.contentOffset.y),
+            hasOffset: true
+        )
+    }
+
+    private func applyRestoredViewport(_ saved: TabViewport) {
+        if saved.zoom > 0 {
+            let clamped = min(scrollView.maximumZoomScale, max(scrollView.minimumZoomScale, CGFloat(saved.zoom)))
+            scrollView.setZoomScale(clamped, animated: false)
+            scrollView.contentSize = scrollView.contentView.frame.size
+            scrollView.updateCentering()
+        }
+        if saved.hasOffset {
+            let target = scrollView.clampedContentOffset(CGPoint(x: saved.offsetX, y: saved.offsetY))
+            scrollView.setContentOffset(target, animated: false)
+        } else if saved.page > 0, document.pages.indices.contains(saved.page) {
+            scrollView.revealPage(saved.page)
+        } else {
+            scrollView.pinToTop()
+        }
+    }
+
+    /// Called when a cached tab becomes the visible tab again. Re-binds shared delegates and syncs prefs.
+    func becomeActiveTab() {
+        guard isViewLoaded else { return }
+        AppModel.shared.onAttachDroppedPdf = { [weak self] url in
+            self?.attachPDF(url)
+        }
+        FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
+        FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
+        FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
+        // FileMenu.isWhiteboard is shared by every tab: point it back at this notebook.
+        applyWhiteboardChrome()
+        wireStructureChrome()
+        applyToolbarHidden()
+        let tools = ToolState.load()
+        setPenType(tools.penType, save: false)
+        setStabilizer(tools.stabilizer, save: false)
+        toolbar.setHistory(canUndo: coordinator?.canUndo ?? false, canRedo: coordinator?.canRedo ?? false)
+        updateSaveBanner()
+        becomeFirstResponder()
+        sync(.settled)
+        publishDebug()
+    }
+
+    /// Called before this tab is hidden when switching to another tab or to the Library.
+    func willDeactivateTab() {
+        guard isViewLoaded else { return }
+        textTool?.commit()
+        toolbar.closeShareMenu()
+        toolbar.closePresetEditors()
+        laserController?.clear()
+        if penDown {
+            strokeGesture.isEnabled = false
+            strokeGesture.isEnabled = true
+        }
+    }
+
+    /// Releases heavy tile, preview, backdrop, and decoded-image caches when a tab is evicted.
+    func releaseHeavyMemory() {
+        guard isViewLoaded else { return }
+        willDeactivateTab()
+        rasterizer.cancelAll()
+        rasterizer.pdfDocument = nil
+        rasterizer.images.removeAll()
+        rasterizer.backdrops.removeAll()
+        previews.removeAll()
+        for pageView in scrollView.pageViews {
+            pageView.releaseTiles()
+            pageView.setPreview(nil)
+        }
+    }
+
     private struct FrameKey: Equatable {
         var mounted: [Int]
         var center: Int
@@ -309,7 +430,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         if penDown { return }
         // Whiteboard: keep board past the view (not mid-pinch; the settle grows it).
         // The tile ranges can stay the same while edge tiles change size, so re-tile.
-        if event != .zooming, scrollView.growBoardIfNeeded() {
+        // Not before the first layout opened the board at 100 %: a tab that becomes active
+        // syncs earlier, and growing at the fit-width zoom would make the board far too big.
+        if event != .zooming, fittedWidth >= 0, scrollView.growBoardIfNeeded() {
             markFrameDirty()
         }
         textTool?.relayout()
@@ -737,6 +860,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func memoryWarning() {
+        guard view.window != nil else { return }
         applyMemoryWarning()
     }
 
@@ -1067,6 +1191,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "laserPoints": laserController?.totalPoints ?? 0,
             "laserFrames": laserController?.framesPainted ?? 0,
             "laserLastFadeMs": laserController?.lastFadeMs ?? -1,
+            "tabCount": AppModel.shared.tabs.count,
+            "activeTabId": AppModel.shared.activeTabId ?? "",
+            "tabIds": AppModel.shared.tabs.map(\.id),
+            "loadedTabCount": AppModel.shared.loadedTabCount,
+            "residentTabCount": AppModel.shared.residentTabCount,
+            "liveCanvases": CanvasViewController.liveCount,
+            "loadedTabIds": AppModel.shared.loadedTabIds,
+            "evictedTabIds": AppModel.shared.tabs.filter { !$0.loaded }.map(\.id),
         ]
         if document.pages.count <= 5 && elementCount() < 100 {
             payload["documentXMLHash"] = PixelHash.hex(document.saver.xml(document))
@@ -2122,6 +2254,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func debugMemoryWarning() {
+        AppModel.shared.handleMemoryWarning()
         applyMemoryWarning()
         publishDebug()
     }

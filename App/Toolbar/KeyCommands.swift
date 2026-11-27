@@ -47,6 +47,32 @@ enum EditorKeyCommands {
         commands.append(UIKeyCommand(title: "Paste", action: #selector(CanvasViewController.keyPaste), input: "v", modifierFlags: .command))
         commands.append(UIKeyCommand(title: "Delete", action: #selector(CanvasViewController.keyDeleteSelection), input: UIKeyCommand.inputDelete))
         commands.append(UIKeyCommand(title: "Close menu", action: #selector(CanvasViewController.keyEscape), input: UIKeyCommand.inputEscape))
+        for number in 1...9 {
+            let cmd = UIKeyCommand(
+                title: "Tab \(number)",
+                action: #selector(CanvasViewController.keySelectTab(_:)),
+                input: "\(number)",
+                modifierFlags: .command
+            )
+            cmd.wantsPriorityOverSystemBehavior = true
+            commands.append(cmd)
+        }
+        let nextTab = UIKeyCommand(
+            title: "Next tab",
+            action: #selector(CanvasViewController.keyNextTab),
+            input: "\t",
+            modifierFlags: .control
+        )
+        nextTab.wantsPriorityOverSystemBehavior = true
+        commands.append(nextTab)
+        let prevTab = UIKeyCommand(
+            title: "Previous tab",
+            action: #selector(CanvasViewController.keyPreviousTab),
+            input: "\t",
+            modifierFlags: [.control, .shift]
+        )
+        prevTab.wantsPriorityOverSystemBehavior = true
+        commands.append(prevTab)
         return commands
     }
 

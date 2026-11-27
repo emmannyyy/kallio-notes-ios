@@ -1,8 +1,9 @@
 import Foundation
 import XoppSync
 
-/// The open notebook's cloud link. Edits autosave on the web's 25 s / 2 min clock.
+/// Cloud sync state for every loaded open tab. Edits autosave on the web's 25 s / 2 min clock.
 /// A local notebook stays local until "Save to cloud".
+/// Publishes the active tab's status for the top chip while keeping background loaded tabs syncing.
 @MainActor
 @Observable
 final class CloudSession {
@@ -18,24 +19,54 @@ final class CloudSession {
     private(set) var noticeIsError = false
     /// In-memory cloud used by `-xwLibraryPreview`. Tests never touch Supabase.
     let previewStore = InMemoryStore()
-    private var controller: CloudSyncController?
-    private var seenGeneration = -1
+    /// Notified when any open tab's cloud-unsaved state changes, so the tab strip can show a dot.
+    var onTabUnsavedChange: ((String, Bool) -> Void)?
+
+    private final class TabEntry {
+        let folderId: String
+        weak var session: DocumentSession?
+        var controller: CloudSyncController?
+        var pdfName: String?
+        var seenGeneration = -1
+        var unsentMarked = false
+        var lastThumbMs: Double?
+        var phase: CloudPhase = .idle
+        var unsaved = false
+        var linked = false
+        var notice: String?
+        var noticeIsError = false
+        var savedAtMs: Double?
+        var appliedPhase: CloudPhase = .idle
+        var appliedUnsaved = false
+        /// A leave is flushing this link; attaching the same document again cancels the detach.
+        var leaving = false
+
+        init(folderId: String, session: DocumentSession, pdfName: String?) {
+            self.folderId = folderId
+            self.session = session
+            self.pdfName = pdfName
+        }
+    }
+
+    private var entries: [String: TabEntry] = [:]
+    /// Link state of tabs that just left, read once by the cover upload that follows the leave.
+    private var leftLinks: [String: (linked: Bool, lastThumbMs: Double?)] = [:]
+    private var activeId: String?
     private var ownerId: String?
     private var usingPreview = false
-    private var lastThumbMs: Double?
-    private var openId: String?
-    private var session: DocumentSession?
-    private var pdfName: String?
-    private var unsentMarked = false
-    private var appliedPhase: CloudPhase = .idle
-    private var appliedUnsaved = false
 
     private init() {
         SyncEngine.shared.start()
     }
 
     var tappable: Bool {
-        controller != nil && (!linked || unsaved)
+        guard let entry = activeEntry else { return false }
+        return entry.controller != nil && (!entry.linked || entry.unsaved)
+    }
+
+    private var activeEntry: TabEntry? {
+        guard let activeId else { return nil }
+        return entries[activeId]
     }
 
     func prepare(ownerId: String?, preview: Bool) {
@@ -43,13 +74,23 @@ final class CloudSession {
         usingPreview = preview
     }
 
-    func attach(_ session: DocumentSession, pdfName: String?) {
+    /// `makeActive == false` links a background tab (an eviction cancelled after its leave).
+    func attach(_ session: DocumentSession, pdfName: String?, makeActive: Bool = true) {
         let folder = session.notebookId
+        if let existing = entries[folder], existing.session === session {
+            existing.leaving = false
+            if makeActive {
+                activeId = folder
+                publishActive()
+            }
+            return
+        }
         _ = CloudClaims.claim(folder)
-        openId = folder
-        self.session = session
-        self.pdfName = pdfName
-        unsentMarked = false
+        leftLinks.removeValue(forKey: folder)
+        let entry = TabEntry(folderId: folder, session: session, pdfName: pdfName)
+        entries[folder] = entry
+        if makeActive { activeId = folder }
+
         let directory = LocalStore.directory.pinned()
         let meta = try? directory.readMeta(id: folder)
         let cloud = activeStore()
@@ -65,7 +106,7 @@ final class CloudSession {
                 folderId: folder,
                 directory: directory
             )
-            controller = made
+            entry.controller = made
             let pages = session.document.pages.count
             let title = session.title
             let generation = session.document.generation
@@ -85,7 +126,7 @@ final class CloudSession {
                     made.noteEdit(generation: generation)
                     made.noteLanded(bytes: bytes, generation: generation)
                 }
-                let snapshot = Self.snapshot(made)
+                let snapshot = Self.snapshot(made, folderId: folder)
                 Task { @MainActor in
                     self.apply(snapshot)
                 }
@@ -98,89 +139,127 @@ final class CloudSession {
                 folderId: folder,
                 directory: directory
             )
-            controller = made
+            entry.controller = made
             let title = session.title
             SyncEngine.shared.queue.async {
                 made.attachLocal(id: folder, title: title)
-                let snapshot = Self.snapshot(made)
+                let snapshot = Self.snapshot(made, folderId: folder)
                 Task { @MainActor in
                     self.apply(snapshot)
                 }
             }
         } else {
-            controller = nil
+            entry.controller = nil
         }
-        seenGeneration = session.document.generation
-        let previous = session.onChange
-        session.onChange = { [weak session] in
-            previous?()
+
+        entry.seenGeneration = session.document.generation
+        session.onCloudChange = { [weak session] in
             guard let session else { return }
             let generation = session.document.generation
+            let notebookId = session.notebookId
             Task { @MainActor in
-                CloudSession.shared.edited(generation: generation)
+                CloudSession.shared.edited(notebookId: notebookId, generation: generation)
             }
         }
-        session.onLanded = { bytes, generation in
+        session.onLanded = { [weak session] bytes, generation in
+            let notebookId = session?.notebookId ?? folder
             Task { @MainActor in
-                CloudSession.shared.landed(bytes: bytes, generation: generation)
+                CloudSession.shared.landed(notebookId: notebookId, bytes: bytes, generation: generation)
             }
         }
         if session.dirty {
-            edited(generation: session.document.generation)
+            edited(notebookId: folder, generation: session.document.generation)
         }
-        publishFromController()
+        publishFromEntry(entry)
+    }
+
+    func setActive(notebookId: String?) {
+        activeId = notebookId
+        publishActive()
     }
 
     func saveToCloud() {
-        guard controller != nil else {
+        guard let entry = activeEntry, entry.controller != nil else {
             notice = "Sign in to save to the cloud."
             noticeIsError = false
             return
         }
-        mutate { $0.saveToCloud() }
+        mutate(folderId: entry.folderId) { $0.saveToCloud() }
     }
 
-    /// Flushes the open notebook. Returns after the upload, or after 10 seconds if it is still going.
-    func leave() async {
-        let folder = openId
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let gate = LeaveGate()
-            let finish = {
-                guard gate.claim() else { return }
-                continuation.resume()
-            }
-            guard let controller else {
-                finish()
-                return
-            }
-            SyncEngine.shared.queue.async {
-                controller.leave()
-                let snapshot = Self.snapshot(controller)
-                Task { @MainActor in
-                    self.apply(snapshot)
-                    finish()
+    /// Flushes one open tab without detaching it (used when visiting Library while keeping tabs open).
+    func flush(notebookId: String) async {
+        guard let entry = entries[notebookId], let controller = entry.controller else { return }
+        await flushController(controller, folderId: notebookId)
+    }
+
+    /// Flushes and detaches one tab (closing or evicting it). Returns after the upload, or after
+    /// 10 seconds if it is still going. With `session`, only that document's link is detached: a tab
+    /// picked again while this ran (attached again) keeps syncing.
+    func leave(notebookId: String, session: DocumentSession? = nil) async {
+        guard let entry = entries[notebookId] else { return }
+        if let session, entry.session !== session { return }
+        entry.leaving = true
+        if let controller = entry.controller {
+            await flushController(controller, folderId: notebookId)
+        }
+        guard entries[notebookId] === entry, entry.leaving else { return }
+        // The cover upload after a leave still needs to know whether this notebook was linked.
+        leftLinks[notebookId] = (entry.linked, entry.lastThumbMs)
+        entries.removeValue(forKey: notebookId)
+        CloudClaims.release(notebookId)
+        onTabUnsavedChange?(notebookId, false)
+        if activeId == notebookId {
+            activeId = nil
+            publishActive()
+        }
+    }
+
+    /// Flushes and detaches every open tab (used before sign-out or account switch).
+    func leaveAll() async {
+        let ids = Array(entries.keys)
+        // In parallel: each flush has its own 10 s cap, so this waits at most about 10 s in all.
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask { @MainActor in
+                    await self.leave(notebookId: id)
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-                finish()
-            }
         }
-        controller = nil
-        session = nil
-        openId = nil
-        if let folder { CloudClaims.release(folder) }
+        activeId = nil
+    }
+
+    /// Drops a tab's cloud link without uploading (its notebook was deleted for good).
+    func detach(notebookId: String, session: DocumentSession) {
+        guard let entry = entries[notebookId], entry.session === session else { return }
+        entries.removeValue(forKey: notebookId)
+        CloudClaims.release(notebookId)
+        onTabUnsavedChange?(notebookId, false)
+        if activeId == notebookId {
+            activeId = nil
+            publishActive()
+        }
     }
 
     func background(done: @escaping () -> Void = {}) {
-        guard let controller else {
+        let activePairs: [(String, CloudSyncController)] = entries.compactMap { id, entry in
+            guard let controller = entry.controller else { return nil }
+            return (id, controller)
+        }
+        guard !activePairs.isEmpty else {
             done()
             return
         }
         SyncEngine.shared.queue.async {
-            controller.background()
-            let snapshot = Self.snapshot(controller)
+            var snapshots: [Snapshot] = []
+            for (folderId, controller) in activePairs {
+                controller.background()
+                snapshots.append(Self.snapshot(controller, folderId: folderId))
+            }
             Task { @MainActor in
-                self.apply(snapshot)
+                for snap in snapshots {
+                    self.apply(snap)
+                }
                 done()
             }
         }
@@ -189,21 +268,23 @@ final class CloudSession {
     func setOnline(_ online: Bool) {
         let changed = self.online != online
         self.online = online
-        mutate { $0.setOnline(online) }
+        for folderId in entries.keys {
+            mutate(folderId: folderId) { $0.setOnline(online) }
+        }
         if online && changed { drainUnsent() }
     }
 
-    /// Uploads notebooks that were edited offline and then killed, except the one open now.
+    /// Uploads notebooks that were edited offline and then killed, except ones currently open in tabs.
     func drainUnsent() {
         guard let owner = ownerId ?? (usingPreview ? PreviewLibrary.ownerId : nil),
               let store = activeStore() else { return }
         let directory = LocalStore.directory.pinned()
-        let open = openId
+        let openIds = Set(entries.keys)
         let onlineNow = online
         SyncEngine.shared.queue.async {
             let metas = PendingSaveStore.loadUnsent(directory: directory)
             for meta in metas {
-                if meta.id == open { continue }
+                if openIds.contains(meta.id) { continue }
                 guard CloudClaims.claim(meta.id) else { continue }
                 guard let cloudId = meta.cloudId, let version = meta.baseVersion, version >= 1,
                       let bytes = try? directory.readDocument(id: meta.id), !bytes.isEmpty else {
@@ -236,19 +317,25 @@ final class CloudSession {
     func dismissNotice() {
         notice = nil
         noticeIsError = false
-        controller.map { made in
-            SyncEngine.shared.queue.async { made.dismissNotice() }
+        if let entry = activeEntry {
+            entry.notice = nil
+            entry.noticeIsError = false
+            entry.controller.map { made in
+                SyncEngine.shared.queue.async { made.dismissNotice() }
+            }
         }
     }
 
     func uploadCover(notebookId: String, reason: String) {
-        guard coverMayUpload(linked: linked) else { return }
+        let left = leftLinks.removeValue(forKey: notebookId)
+        let isLinked = entries[notebookId]?.linked ?? left?.linked ?? false
+        guard coverMayUpload(linked: isLinked) else { return }
         let owner = ownerId ?? (usingPreview ? PreviewLibrary.ownerId : nil)
         let store = activeStore()
         guard let owner, let store else { return }
         let nowMs = Date().timeIntervalSince1970 * 1000
-        let known = lastThumbMs != nil
-        let last = lastThumbMs
+        let last = entries[notebookId]?.lastThumbMs ?? left?.lastThumbMs
+        let known = last != nil
         let directory = LocalStore.directory.pinned()
         SyncEngine.shared.queue.async { [weak self] in
             let path = CoverUploader.uploadIfDue(
@@ -262,7 +349,30 @@ final class CloudSession {
                 reason: reason
             )
             guard path != nil else { return }
-            Task { @MainActor in self?.lastThumbMs = nowMs }
+            Task { @MainActor in
+                self?.entries[notebookId]?.lastThumbMs = nowMs
+            }
+        }
+    }
+
+    private func flushController(_ controller: CloudSyncController, folderId: String) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let gate = LeaveGate()
+            let finish = {
+                guard gate.claim() else { return }
+                continuation.resume()
+            }
+            SyncEngine.shared.queue.async {
+                controller.leave()
+                let snapshot = Self.snapshot(controller, folderId: folderId)
+                Task { @MainActor in
+                    self.apply(snapshot)
+                    finish()
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                finish()
+            }
         }
     }
 
@@ -272,23 +382,23 @@ final class CloudSession {
         return nil
     }
 
-    private func edited(generation: Int) {
-        guard generation != seenGeneration else { return }
-        seenGeneration = generation
-        let folder = openId
-        mutate { controller in
+    private func edited(notebookId: String, generation: Int) {
+        guard let entry = entries[notebookId] else { return }
+        guard generation != entry.seenGeneration else { return }
+        entry.seenGeneration = generation
+        mutate(folderId: notebookId) { controller in
             controller.noteEdit(generation: generation)
-            if controller.link?.linked == true, let folder {
+            if controller.link?.linked == true {
                 Task { @MainActor in
-                    self.markUnsentOnce(folder)
+                    self.markUnsentOnce(notebookId)
                 }
             }
         }
     }
 
     private func markUnsentOnce(_ folder: String) {
-        guard !unsentMarked else { return }
-        unsentMarked = true
+        guard let entry = entries[folder], !entry.unsentMarked else { return }
+        entry.unsentMarked = true
         let directory = LocalStore.directory.pinned()
         directory.writer.async {
             guard var meta = try? directory.readMeta(id: folder), meta.unsent != true else { return }
@@ -297,22 +407,23 @@ final class CloudSession {
         }
     }
 
-    private func landed(bytes: Data, generation: Int) {
-        let pages = session?.document.pages.count ?? 1
-        mutate { controller in
+    private func landed(notebookId: String, bytes: Data, generation: Int) {
+        guard let entry = entries[notebookId] else { return }
+        let pages = entry.session?.document.pages.count ?? 1
+        mutate(folderId: notebookId) { controller in
             controller.pageCount = pages
             controller.noteLanded(bytes: bytes, generation: generation)
         }
     }
 
-    private func mutate(_ body: @escaping (CloudSyncController) -> Void) {
-        guard let controller else {
-            publishFromController()
+    private func mutate(folderId: String, _ body: @escaping (CloudSyncController) -> Void) {
+        guard let entry = entries[folderId], let controller = entry.controller else {
+            if folderId == activeId { publishActive() }
             return
         }
         SyncEngine.shared.queue.async {
             body(controller)
-            let snapshot = Self.snapshot(controller)
+            let snapshot = Self.snapshot(controller, folderId: folderId)
             Task { @MainActor in
                 self.apply(snapshot)
             }
@@ -320,6 +431,7 @@ final class CloudSession {
     }
 
     private struct Snapshot {
+        var folderId: String
         var token: ObjectIdentifier
         var phase: CloudPhase
         var unsaved: Bool
@@ -330,8 +442,9 @@ final class CloudSession {
         var queued: Bool
     }
 
-    private static func snapshot(_ controller: CloudSyncController) -> Snapshot {
+    private static func snapshot(_ controller: CloudSyncController, folderId: String) -> Snapshot {
         Snapshot(
+            folderId: folderId,
             token: ObjectIdentifier(controller),
             phase: controller.phase,
             unsaved: controller.unsaved,
@@ -344,26 +457,33 @@ final class CloudSession {
     }
 
     private func apply(_ snapshot: Snapshot) {
-        guard let controller, ObjectIdentifier(controller) == snapshot.token else { return }
-        let phaseChanged = appliedPhase != snapshot.phase
-        let unsavedChanged = appliedUnsaved != snapshot.unsaved
-        let finishedSave = !snapshot.queued && snapshot.phase == .saved && (appliedPhase == .saving || appliedUnsaved)
-        phase = snapshot.phase
-        unsaved = snapshot.unsaved
-        linked = snapshot.linked
-        appliedPhase = snapshot.phase
-        appliedUnsaved = snapshot.unsaved
-        noticeIsError = snapshot.noticeIsError
+        guard let entry = entries[snapshot.folderId],
+              let controller = entry.controller,
+              ObjectIdentifier(controller) == snapshot.token else { return }
+        let phaseChanged = entry.appliedPhase != snapshot.phase
+        let unsavedChanged = entry.appliedUnsaved != snapshot.unsaved
+        let finishedSave = !snapshot.queued && snapshot.phase == .saved && (entry.appliedPhase == .saving || entry.appliedUnsaved)
+        entry.phase = snapshot.phase
+        entry.unsaved = snapshot.unsaved
+        entry.linked = snapshot.linked
+        entry.savedAtMs = snapshot.savedAtMs
+        entry.appliedPhase = snapshot.phase
+        entry.appliedUnsaved = snapshot.unsaved
+        entry.noticeIsError = snapshot.noticeIsError
         if let notice = snapshot.notice, !notice.isEmpty {
-            self.notice = notice
+            entry.notice = notice
         } else if !snapshot.noticeIsError, snapshot.phase == .saved, snapshot.notice == nil {
-            if self.noticeIsError { self.notice = nil }
+            if entry.noticeIsError { entry.notice = nil }
         }
-        refreshLabels(savedAt: snapshot.savedAtMs)
-        guard phaseChanged || unsavedChanged, let folder = openId else { return }
+        onTabUnsavedChange?(snapshot.folderId, entry.linked && entry.unsaved)
+        if activeId == snapshot.folderId {
+            publishActive()
+        }
+        guard phaseChanged || unsavedChanged else { return }
+        let folder = snapshot.folderId
         let directory = LocalStore.directory.pinned()
         if finishedSave {
-            unsentMarked = false
+            entry.unsentMarked = false
             directory.writer.async {
                 directory.clearPending(id: folder)
                 if var meta = try? directory.readMeta(id: folder) {
@@ -380,7 +500,37 @@ final class CloudSession {
         }
     }
 
-    private func refreshLabels(savedAt: Double?) {
+    private func publishFromEntry(_ entry: TabEntry) {
+        entry.linked = entry.controller?.link?.linked == true
+        entry.phase = entry.controller?.phase ?? .idle
+        entry.unsaved = entry.controller?.unsaved ?? false
+        entry.appliedPhase = entry.phase
+        entry.appliedUnsaved = entry.unsaved
+        if activeId == entry.folderId {
+            publishActive()
+        }
+    }
+
+    private func publishActive() {
+        guard let entry = activeEntry else {
+            phase = .idle
+            unsaved = false
+            linked = false
+            notice = nil
+            noticeIsError = false
+            refreshLabels(linked: false, phase: .idle, savedAt: nil, unsaved: false)
+            return
+        }
+        phase = entry.phase
+        unsaved = entry.unsaved
+        linked = entry.linked
+        // Each tab's own notice: switching tabs never carries another tab's error along.
+        noticeIsError = entry.noticeIsError
+        notice = (entry.notice?.isEmpty == false) ? entry.notice : nil
+        refreshLabels(linked: entry.linked, phase: entry.phase, savedAt: entry.savedAtMs, unsaved: entry.unsaved)
+    }
+
+    private func refreshLabels(linked: Bool, phase: CloudPhase, savedAt: Double?, unsaved: Bool) {
         let text = cloudStatusText(
             linked: linked,
             phase: phase,
@@ -391,15 +541,6 @@ final class CloudSession {
         )
         label = text.label
         title = text.title
-    }
-
-    private func publishFromController() {
-        linked = controller?.link?.linked == true
-        phase = controller?.phase ?? .idle
-        unsaved = controller?.unsaved ?? false
-        appliedPhase = phase
-        appliedUnsaved = unsaved
-        refreshLabels(savedAt: nil)
     }
 }
 

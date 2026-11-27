@@ -8,6 +8,7 @@ enum NotebookDownloader {
         store: NotebookDirectory,
         directory: LocalDirectory,
         protecting: String? = nil,
+        alsoProtecting: Set<String> = [],
         progress: ((Int64, Int64) -> Void)? = nil
     ) throws -> Data {
         if let remote = store as? SupabaseStore {
@@ -55,13 +56,15 @@ enum NotebookDownloader {
                 try directory.writeMeta(local)
             }
         }
-        enforceCap(directory: directory, protecting: protecting ?? meta.id)
+        enforceCap(directory: directory, protecting: protecting ?? meta.id, alsoProtecting: alsoProtecting)
         return data
     }
 
-    static func enforceCap(directory: LocalDirectory, protecting: String?) {
+    /// `alsoProtecting`: notebooks open in tabs. Their folders must stay while a tab may still write to them.
+    static func enforceCap(directory: LocalDirectory, protecting: String?, alsoProtecting: Set<String> = []) {
         let metas = (try? directory.list()) ?? []
         let entries = metas.compactMap { meta -> DownloadCacheEntry? in
+            guard !alsoProtecting.contains(meta.id) else { return nil }
             guard isEvictableCacheNotebook(cloudId: meta.cloudId, unsent: meta.unsent) else { return nil }
             let bytes = meta.byteSize ?? ((try? directory.readDocument(id: meta.id).count) ?? 0)
             let opened = LocalLayout.parseTimestamp(meta.lastOpenedAt ?? meta.updatedAt)?.timeIntervalSince1970 ?? 0

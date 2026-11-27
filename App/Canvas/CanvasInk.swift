@@ -1,6 +1,7 @@
 import UIKit
 import XoppCore
 import XoppRender
+import XoppSync
 
 enum CanvasInkGesture {
     case draw
@@ -1459,6 +1460,22 @@ extension CanvasViewController {
     @objc func keyRedo() {
         guard !EditorKeyCommands.typing(view) else { return }
         performRedo()
+    }
+
+    @objc func keySelectTab(_ command: UIKeyCommand) {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        guard let input = command.input, let number = TabStoreState.shortcutNumber(forKey: input) else { return }
+        AppModel.shared.activateTab(number: number)
+    }
+
+    @objc func keyNextTab() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.cycleTab(delta: 1)
+    }
+
+    @objc func keyPreviousTab() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.cycleTab(delta: -1)
     }
 
     private func keyTool(_ tool: CanvasTool) {

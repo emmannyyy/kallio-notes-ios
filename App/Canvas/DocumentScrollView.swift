@@ -511,7 +511,7 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
         onEvent?(isZooming || holdingZoom ? .zooming : .scroll)
     }
 
-    private func updateCentering() {
+    func updateCentering() {
         let scaledWidth = contentView.bounds.width * zoomScale
         // A whiteboard sits at the left edge at every zoom, so growing it moves nothing.
         let extra = isWhiteboard ? 0 : max(0, bounds.width - scaledWidth)

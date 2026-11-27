@@ -113,6 +113,20 @@ final class WhiteboardUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         XCTAssertTrue(app.images["cover-\(notebookId)"].waitForExistence(timeout: 20))
 
+        // The board is still open as a tab (#15): its card goes back to that tab, zoom kept.
+        card.tap()
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { r in
+            r["notebookId"] as? String == notebookId && number(r, "tabCount") == 1
+                && number(r, "zoom") < 0.9 && strokeTotal(r) == 2
+        }, "back to the open tab: \(debug.label)")
+
+        // Close the tab (it is saved) and reopen from the file.
+        let close = app.buttons["tab-close-\(notebookId)"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the last tab closed to the Library")
+
         // Reopen: both strokes, still a whiteboard, the file holds the content size.
         card.tap()
         XCTAssertTrue(debug.waitForExistence(timeout: 20))

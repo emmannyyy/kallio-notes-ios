@@ -16,6 +16,8 @@ enum LocalStoreError: Error, Equatable {
 enum LocalStore {
     static let lastOpenedKey = "xournal-last-notebook"
     static let uiTestLastOpenedKey = "xournal-last-notebook-uitest"
+    static let savedTabsBaseKey = "xournal-open-tabs"
+    static let uiTestSavedTabsBaseKey = "xournal-open-tabs-uitest"
 
     static var isUITest: Bool {
         ProcessInfo.processInfo.arguments.contains("-xwUITest")
@@ -42,6 +44,11 @@ enum LocalStore {
         return "\(base)-\(directory.spaceId)"
     }
 
+    static var savedTabsKey: String {
+        let base = isUITest ? uiTestSavedTabsBaseKey : savedTabsBaseKey
+        return "\(base)-\(directory.spaceId)"
+    }
+
     static var lastOpenedId: String? {
         get { UserDefaults.standard.string(forKey: openedKey) }
         set {
@@ -51,6 +58,25 @@ enum LocalStore {
                 UserDefaults.standard.removeObject(forKey: openedKey)
             }
         }
+    }
+
+    static func loadSavedTabs() -> PersistedTabs? {
+        guard let data = UserDefaults.standard.data(forKey: savedTabsKey) else { return nil }
+        return TabStoreState.decodePersisted(data)
+    }
+
+    static func saveTabs(_ persisted: PersistedTabs) {
+        if persisted.tabs.isEmpty {
+            UserDefaults.standard.removeObject(forKey: savedTabsKey)
+            return
+        }
+        if let data = TabStoreState.encodePersisted(persisted) {
+            UserDefaults.standard.set(data, forKey: savedTabsKey)
+        }
+    }
+
+    static func clearSavedTabs() {
+        UserDefaults.standard.removeObject(forKey: savedTabsKey)
     }
 
     /// Signed-in notebooks live under their user id. Nil keeps the Local space.
@@ -71,6 +97,7 @@ enum LocalStore {
         #if DEBUG
         guard LibraryRoots.resetIfTestRoot(activeRoot: root, realRoot: realRoot) else { return }
         lastOpenedId = nil
+        clearSavedTabs()
         #endif
     }
 
