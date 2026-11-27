@@ -86,6 +86,17 @@ final class LibraryPreviewTests: XCTestCase {
         XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         let updated = app.descendants(matching: .any)["cover-\(PreviewIds.kinematics)"]
         XCTAssertTrue(updated.waitForExistence(timeout: 10))
+        let deadline = Date().addingTimeInterval(15)
+        while updated.label != "Cover" && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        XCTAssertEqual(updated.label, "Cover")
+
+        // Tabs (#15): the Library's chip never shows the hidden tab, so check the upload on the
+        // tab's own chip. Library flushed it before showing the cover.
+        let back = app.buttons["return-to-editor"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
         let saved = app.descendants(matching: .any)["cloud-status"]
         XCTAssertTrue(saved.waitForExistence(timeout: 15))
         let savedBy = Date().addingTimeInterval(15)
@@ -93,11 +104,6 @@ final class LibraryPreviewTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
         XCTAssertTrue(saved.label.contains("Saved"), saved.label)
-        let deadline = Date().addingTimeInterval(15)
-        while updated.label != "Cover" && Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        }
-        XCTAssertEqual(updated.label, "Cover")
     }
 
     func testLibraryScreenshots() throws {

@@ -172,6 +172,14 @@ final class AppModel {
                 route = .library
             }
         } else if args.contains("-xwOpenLast") {
+            // The legacy test canvas opens notebooks without tabs: when the last one opened is not
+            // in the saved tab list, that list is from an earlier run, so open the last one alone.
+            let last = LocalStore.lastOpenedId
+            let savedIds = LocalStore.loadSavedTabs()?.tabs.map(\.id) ?? []
+            if last.map({ !savedIds.contains($0) }) == true {
+                tabState.clearAll()
+                persistTabs()
+            }
             if !restoreSavedTabs(enterEditor: true, fromLibrary: false),
                let id = LocalStore.lastOpenedId {
                 route = .editor(fromLibrary: false)

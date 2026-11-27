@@ -2176,6 +2176,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             missingLabel.text = "Not saved – storage is full"
             missingLabel.accessibilityIdentifier = "save-failed"
             missingLabel.isHidden = false
+            // The label lives in the reminder strip (#21): show the strip too.
+            if missingStrip.isHidden {
+                missingStrip.isHidden = false
+                view.setNeedsLayout()
+            }
             return
         }
         missingLabel.accessibilityIdentifier = "missing-pdf"

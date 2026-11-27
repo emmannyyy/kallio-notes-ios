@@ -83,7 +83,18 @@ struct TabBarView: View {
                     }
                     .onChange(of: tabs.count) { _, _ in
                         guard let activeId else { return }
-                        scrollProxy.scrollTo(activeId, anchor: .trailing)
+                        // After the new tab is laid out, or it is scrolled to its old place.
+                        DispatchQueue.main.async {
+                            scrollProxy.scrollTo(activeId, anchor: .trailing)
+                        }
+                    }
+                    .onAppear {
+                        // The bar is built when the editor appears (from the Library, an import or a
+                        // relaunch): its active tab may already sit past the edge.
+                        guard let activeId else { return }
+                        DispatchQueue.main.async {
+                            scrollProxy.scrollTo(activeId, anchor: .center)
+                        }
                     }
                 }
 

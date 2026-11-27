@@ -50,8 +50,13 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
         dismiss.tap()
         XCTAssertFalse(banner.exists)
 
-        // Leave and reopen: missing PDF dialog returns because nothing was deleted.
-        app.buttons["back-to-library"].tap()
+        // Close the tab and reopen: missing PDF dialog returns because nothing was deleted.
+        // (Library alone keeps the tab open, dismissed reminder and all — tabs, #15.)
+        let openId = json(app.staticTexts["xw-debug"].label)["notebookId"] as? String ?? ""
+        XCTAssertFalse(openId.isEmpty)
+        let closeTab = app.buttons["tab-close-\(openId)"]
+        XCTAssertTrue(closeTab.waitForExistence(timeout: 5))
+        closeTab.tap()
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notebook-'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         card.tap()

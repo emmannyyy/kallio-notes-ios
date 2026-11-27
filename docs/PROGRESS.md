@@ -824,3 +824,12 @@ Fixes the notes at the end of `docs/E2E-2026-11-24.md`.
 - The missing-PDF dialog, its modal lock and the reminder strip live in each tab's own editor, so each notebook keeps its own dialog/strip state.
 - New from photos opens as a new tab (no save prompt), like every other new notebook.
 - Debug report: `editorWindowY` (the editor's top in window points, below the tab bar). `PolishAfterE2ETests` uses it to compare XCUI frames with the strip and toolbar.
+
+## Post-merge check (#16–#21, 27 Nov 2026)
+
+- Full UI suite, one class at a time on iPad Pro 11-inch (M5): 30 classes, 4 with failures after the merges, all fixed here. `scripts/test.sh`: 497 tests, 0 failures.
+- Save failed: the "Not saved – storage is full" label sits in the reminder strip since #21; the strip is now shown with it.
+- `-xwOpenLast` (UI tests): opens the last notebook alone when it is not in the saved tab list (that list was left by an earlier run).
+- Tab bar: the active tab is scrolled into view when the editor appears (it was cut off on iPad mini when opened from the Library).
+- Tests updated for tabs: Library keeps a tab open, so `XournalImportAndPdfFlowTests` closes the tab before checking that the dialog returns, and `LibraryPreviewTests` checks "Saved" on the tab's own chip.
+- Manual check and screenshots: `docs/E2E-2026-11-27.md`.
