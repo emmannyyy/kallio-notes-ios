@@ -175,7 +175,9 @@ final class DocumentSession {
             done?()
             return
         }
-        let snapshot = PageSnapshot(page: page)
+        // A whiteboard's cover is its saved, content-sized page, not the grown open page.
+        let coverPage = Whiteboard.pagesForExport(document, measure: measureTextBox).first ?? page
+        let snapshot = PageSnapshot(page: coverPage)
         let revision = page.revision
         let width = Self.coverPixelWidth()
         let id = notebookId
@@ -270,7 +272,16 @@ final class DocumentSession {
 
     /// Reads the file back with `XoppCore` and records whether it matches the open model.
     func verifyRoundTrip(completion: @escaping (Bool) -> Void) {
-        let live = modelSignature(document)
+        // A whiteboard's file holds its content size, not the size the view grew it to.
+        let live = modelSignature(document.isWhiteboard
+            ? XoppDocument(
+                creator: document.creator,
+                fileversion: document.fileversion,
+                title: document.title,
+                pages: Whiteboard.pagesForExport(document, measure: measureTextBox),
+                xml: document.xml
+            )
+            : document)
         let id = notebookId
         store.writer.async { [store] in
             let match: Bool

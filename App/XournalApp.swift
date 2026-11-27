@@ -11,6 +11,8 @@ struct XournalApp: App {
         _ = XoppRenderInfo.module
         _ = XoppLatexInfo.module
         _ = XoppSyncInfo.module
+        // A whiteboard is saved at its content size, which needs real text metrics.
+        XoppWriter.boardTextMeasure = measureTextBox
     }
 
     var body: some Scene {

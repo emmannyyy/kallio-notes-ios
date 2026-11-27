@@ -7,12 +7,18 @@ final class EditorToolbar: UIView {
     static let barHeight: CGFloat = 56
     static let widePresets: CGFloat = 1024
     static let wideShareLabel: CGFloat = 1280
+    /// Tried in order until the row fits; the last one is used regardless. Only Hide is
+    /// dropped (it is also in the File menu); every other control stays reachable.
+    private static let compactSteps: [(slot: CGFloat, hide: Bool)] = [
+        (44, true), (44, false), (40, false), (38, false), (36, false),
+    ]
 
     var onTool: ((CanvasTool) -> Void)?
     var onSelectMode: ((Bool) -> Void)?
     var selectLasso = false
     var onWidth: ((Double) -> Void)?
     var onColor: ((Rgba) -> Void)?
+    var onStyle: ((LineStyle) -> Void)?
     var onEraserMode: ((EraserMode) -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
@@ -33,6 +39,7 @@ final class EditorToolbar: UIView {
     var onZoomOut: (() -> Void)?
     var onZoomIn: (() -> Void)?
     var onFit: (() -> Void)?
+    var onFitContent: (() -> Void)?
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
@@ -56,6 +63,9 @@ final class EditorToolbar: UIView {
     private let rulerButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
+    /// Whiteboard only (web #30): takes the page-jump field's place.
+    private let fitContentButton = UIButton(type: .system)
+    private var whiteboard = false
     private let hideButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
     private var shareBusy = false
@@ -75,6 +85,7 @@ final class EditorToolbar: UIView {
     private var highlighterPresets = defaultHighlighterPresets
     private var shownColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     private var shownWidth = 0.85
+    private var shownStyle: LineStyle = .solid
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -89,6 +100,8 @@ final class EditorToolbar: UIView {
         icon(rulerButton, ToolbarIcon.ruler, "Ruler", "tool-ruler")
         icon(undoButton, ToolbarIcon.undo, "Undo", "undo")
         icon(redoButton, ToolbarIcon.redo, "Redo", "redo")
+        icon(fitContentButton, ToolbarIcon.fitContent, "Fit to content", "fit-to-content")
+        fitContentButton.isHidden = true
         icon(hideButton, ToolbarIcon.hide, "Hide toolbar", "hide-toolbar")
         icon(shareButton, ToolbarIcon.share, "Share", "toolbar-share")
         shareButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -98,11 +111,12 @@ final class EditorToolbar: UIView {
         rulerButton.addTarget(self, action: #selector(rulerTapped), for: .touchUpInside)
         undoButton.addTarget(self, action: #selector(undoTapped), for: .touchUpInside)
         redoButton.addTarget(self, action: #selector(redoTapped), for: .touchUpInside)
+        fitContentButton.addTarget(self, action: #selector(fitContentTapped), for: .touchUpInside)
         hideButton.addTarget(self, action: #selector(hideTapped), for: .touchUpInside)
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, rulerButton, undoButton, redoButton, pages, zoom, hideButton, shareButton] {
+        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, rulerButton, undoButton, redoButton, pages, fitContentButton, zoom, hideButton, shareButton] {
             addSubview(view)
         }
         addSubview(pill)
@@ -229,6 +243,17 @@ final class EditorToolbar: UIView {
         zoom.setLabel("\(percent)%")
     }
 
+    /// A whiteboard has no pages: no page sidebar button or page jump; Fit to content instead.
+    func setWhiteboard(_ on: Bool) {
+        whiteboard = on
+        pagesButton.isHidden = on
+        pages.isHidden = on
+        fitContentButton.isHidden = !on
+        zoom.setWhiteboard(on)
+        rebuildMenu()
+        setNeedsLayout()
+    }
+
     var shareAnchor: UIView { shareButton }
     var isShareMenuOpen: Bool { !sharePopover.isHidden }
 
@@ -247,49 +272,74 @@ final class EditorToolbar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let wide = bounds.width >= Self.widePresets
-        let compact = bounds.width < 832
-        let narrow = bounds.width < 660
         let showShareWord = bounds.width >= Self.wideShareLabel
-        let slot: CGFloat = wide ? 44 : (compact ? (narrow ? max(28, floor((bounds.width - 130) / 13.5)) : 38) : 44)
         let margin: CGFloat = wide ? 8 : 4
-        let gap: CGFloat = wide ? 4 : (compact ? 1 : 2)
-        // The tool cluster and undo/redo keep their old 2 pt spacing; compact widths tighten it to 1.
-        let clusterGap: CGFloat = compact ? 1 : 2
+        let gap: CGFloat = wide ? 4 : 2
+        let undoGap: CGFloat = wide ? 8 : 2
+        let shareWidthFull: CGFloat = showShareWord ? 92 : 44
+        let presetsWidth: CGFloat = wide ? 196 : 0
+        let toolCount = CGFloat(tools.toolCount)
+        // Narrow widths (iPad mini portrait, Split View): first drop Hide (it is also in the
+        // File menu), then narrow the buttons. The page field keeps its width for "/ 120".
+        let fit = Self.compactSteps.first { step in
+            let s = step.slot
+            let leftCount: CGFloat = whiteboard ? 2 : 3
+            let leftEnd = margin + leftCount * (s + gap)
+            let pageWidth: CGFloat = whiteboard ? s : (wide ? 88 : 74)
+            let zoomWidth: CGFloat = wide ? 64 : 56
+            let shareWidth = showShareWord ? shareWidthFull : s
+            let right = shareWidth + gap + (step.hide ? s + gap : 0) + zoomWidth + gap
+                + pageWidth + undoGap + s + 2 + s + undoGap
+            let cluster = toolCount * (s + 2) - 2 + 2 + s + 2 + s + (wide ? 4 + presetsWidth : 0)
+            return leftEnd + cluster <= bounds.width - margin - right
+        } ?? Self.compactSteps[Self.compactSteps.count - 1]
+        let slot = fit.slot
+        tools.slotSize = slot
+        hideButton.isHidden = !fit.hide
         let y = (bounds.height - 44) / 2
-        tools.slotWidth = slot
-        tools.slotGap = clusterGap
         var x: CGFloat = margin
         func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = gap) {
             view.frame = CGRect(x: x, y: y, width: width, height: 44)
             x += width + gap
         }
         place(documents, slot)
-        place(pagesButton, slot)
+        if !whiteboard {
+            place(pagesButton, slot)
+        }
         place(fileButton, slot)
         let leftEnd = x
 
         shareButton.setTitle(showShareWord ? " Share" : nil, for: .normal)
-        let shareWidth: CGFloat = showShareWord ? 92 : slot
+        let shareWidth: CGFloat = showShareWord ? shareWidthFull : slot
         shareButton.frame = CGRect(x: bounds.width - margin - shareWidth, y: y, width: shareWidth, height: 44)
-        hideButton.frame = CGRect(x: shareButton.frame.minX - gap - slot, y: y, width: slot, height: 44)
-        let zoomWidth: CGFloat = wide ? 64 : (compact ? (narrow ? 44 : 50) : 56)
-        zoom.frame = CGRect(x: hideButton.frame.minX - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
-        let pagesWidth: CGFloat = wide ? 88 : (compact ? (narrow ? 54 : 64) : 74)
-        pages.frame = CGRect(x: zoom.frame.minX - gap - pagesWidth, y: y, width: pagesWidth, height: 44)
-        let undoGap: CGFloat = wide ? 8 : 2
-        redoButton.frame = CGRect(x: pages.frame.minX - undoGap - slot, y: y, width: slot, height: 44)
-        undoButton.frame = CGRect(x: redoButton.frame.minX - clusterGap - slot, y: y, width: slot, height: 44)
+        var edge = shareButton.frame.minX
+        if fit.hide {
+            hideButton.frame = CGRect(x: edge - gap - slot, y: y, width: slot, height: 44)
+            edge = hideButton.frame.minX
+        }
+        let zoomWidth: CGFloat = wide ? 64 : 56
+        zoom.frame = CGRect(x: edge - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
+        edge = zoom.frame.minX
+        let pagesWidth: CGFloat = wide ? 88 : 74
+        let pageSlot = whiteboard ? fitContentButton : pages
+        pageSlot.frame = CGRect(
+            x: edge - gap - (whiteboard ? slot : pagesWidth),
+            y: y,
+            width: whiteboard ? slot : pagesWidth,
+            height: 44
+        )
+        redoButton.frame = CGRect(x: pageSlot.frame.minX - undoGap - slot, y: y, width: slot, height: 44)
+        undoButton.frame = CGRect(x: redoButton.frame.minX - 2 - slot, y: y, width: slot, height: 44)
         let rightStart = undoButton.frame.minX - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
-        let presetsWidth: CGFloat = wide ? 196 : 0
-        let cluster = toolWidth + clusterGap + slot + clusterGap + slot + (wide ? 4 + presetsWidth : 0)
+        let cluster = toolWidth + 2 + slot + 2 + slot + (wide ? 4 + presetsWidth : 0)
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
-        x += toolWidth + clusterGap
+        x += toolWidth + 2
         moreButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
-        x += slot + clusterGap
+        x += slot + 2
         rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
         x += slot + 4
         if popover.isHidden, wide {
@@ -439,6 +489,7 @@ final class EditorToolbar: UIView {
             stabilizer: stabilizer,
             color: presets.activeColor,
             size: presets.activeSize,
+            style: shownStyle,
             shape: shapeKind,
             highlight: highlightShape
         )
@@ -447,6 +498,9 @@ final class EditorToolbar: UIView {
     private func wirePopover() {
         popover.ball.addTarget(self, action: #selector(ballTapped), for: .touchUpInside)
         popover.fountain.addTarget(self, action: #selector(fountainTapped), for: .touchUpInside)
+        for index in 0..<LineStyle.allCases.count {
+            popover.styleButton(index)?.addTarget(self, action: #selector(styleTapped(_:)), for: .touchUpInside)
+        }
         for index in 0..<8 {
             popover.shapeButton(index)?.addTarget(self, action: #selector(shapeTapped(_:)), for: .touchUpInside)
         }
@@ -489,9 +543,10 @@ final class EditorToolbar: UIView {
         }
     }
 
-    func setInk(color: Rgba, width: Double) {
+    func setInk(color: Rgba, width: Double, style: LineStyle) {
         shownColor = color
         shownWidth = width
+        shownStyle = style
         applyPresetView(for: tools.tool)
         refreshPopover()
     }
@@ -609,6 +664,13 @@ final class EditorToolbar: UIView {
         rebuildMenu()
         onPenType?(.fountain)
     }
+    @objc private func styleTapped(_ sender: UIButton) {
+        let styles = LineStyle.allCases
+        guard styles.indices.contains(sender.tag) else { return }
+        shownStyle = styles[sender.tag]
+        refreshPopover()
+        onStyle?(shownStyle)
+    }
     @objc private func shapeTapped(_ sender: UIButton) {
         guard shapes.indices.contains(sender.tag) else { return }
         shapeKind = shapes[sender.tag].id
@@ -622,10 +684,15 @@ final class EditorToolbar: UIView {
         highlightShape = kinds[sender.tag]
         UserDefaults.standard.set(highlightShape.rawValue, forKey: "xournal-highlight-shape")
         refreshPopover()
+        setNeedsLayout() // Box hides the line-style row, so the card changes height.
         onHighlightShape?(highlightShape)
     }
     @objc private func undoTapped() { onUndo?() }
     @objc private func redoTapped() { onRedo?() }
+    @objc private func fitContentTapped() {
+        closeShareMenu()
+        onFitContent?()
+    }
     @objc private func hideTapped() {
         closeShareMenu()
         onHide?()

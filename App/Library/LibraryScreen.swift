@@ -153,6 +153,8 @@ struct LibraryScreen: View {
                     .accessibilityIdentifier("new-from-pdf")
                 Button("Blank notebook") { showBlankSheet = true }
                     .accessibilityIdentifier("new-blank")
+                Button("Whiteboard") { model.newWhiteboard() }
+                    .accessibilityIdentifier("new-whiteboard")
                 Button("Notebook from photos") { showPhotosSheet = true }
                     .accessibilityIdentifier("new-from-photos")
                 Divider()

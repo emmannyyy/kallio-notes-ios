@@ -21,6 +21,46 @@ enum ToolbarIcon {
     static let hide = glyph(hideIcon)
     static let show = glyph(showIcon)
     static let share = glyph(shareIcon)
+    static let fitContent = glyph(fitContentIcon)
+
+    static let styleSolid = strokeStyleGlyph(.solid)
+    static let styleDot = strokeStyleGlyph(.dot)
+    static let styleDash = strokeStyleGlyph(.dash)
+    static let styleDashDot = strokeStyleGlyph(.dashdot)
+
+    static func lineStyle(_ style: LineStyle) -> UIImage {
+        switch style {
+        case .solid: return styleSolid
+        case .dot: return styleDot
+        case .dash: return styleDash
+        case .dashdot: return styleDashDot
+        }
+    }
+
+    /// The line-style picker's preview (32×12 pt template), drawn like the web's `LinePreview`:
+    /// a 3 pt round-capped line, dots that are dots.
+    private static func strokeStyleGlyph(_ style: LineStyle) -> UIImage {
+        let size = CGSize(width: 32, height: 12)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(3)
+            cg.setLineCap(.round)
+            switch style {
+            case .solid: cg.setLineDash(phase: 0, lengths: [])
+            case .dot: cg.setLineDash(phase: 0, lengths: [0, 6])
+            case .dash: cg.setLineDash(phase: 0, lengths: [8, 5])
+            case .dashdot: cg.setLineDash(phase: 0, lengths: [8, 5, 0, 5])
+            }
+            cg.move(to: CGPoint(x: 3, y: 6))
+            cg.addLine(to: CGPoint(x: 29, y: 6))
+            cg.strokePath()
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
 
     private static func glyph(_ ops: [IconOp], dash: [IconOp] = []) -> UIImage {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
@@ -260,6 +300,13 @@ private let shareIcon: [IconOp] = [
     .line(19, 12),
     .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 17.5, y: 10.5, relative: false),
     .line(16, 10.5),
+]
+private let fitContentIcon: [IconOp] = [
+    .move(4.5, 9), .line(4.5, 4.5), .line(9, 4.5),
+    .move(15, 4.5), .line(19.5, 4.5), .line(19.5, 9),
+    .move(19.5, 15), .line(19.5, 19.5), .line(15, 19.5),
+    .move(9, 19.5), .line(4.5, 19.5), .line(4.5, 15),
+    .rounded(9, 9, 6, 6, 1.2),
 ]
 
 enum BarChrome {

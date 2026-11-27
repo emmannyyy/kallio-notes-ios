@@ -768,6 +768,27 @@ Mirrors `emmannyyy/xournal-web` #8, #9, and the native-applicable Save a copy fl
 - **Native adaptation**: on iPad, `UIActivityViewController` has no browser user-gesture timeout, so completed files open the system share sheet directly without a `Share now` fallback bar. Browser-only items (`navigator.storage.persist()`, Add to Home Screen card) are omitted; 14-day backup reminder is left to the owner's decision.
 
 
+## Dotted and dashed pen (#13, 26 Nov 2026)
+
+Parity with `emmannyyy/xournal-web#29` (web PR #32, `src/ink/lineStyle.ts`, same numbers and file format).
+
+- `XoppCore/Ink/LineStyle.swift` ports `lineStyle.ts`: Solid / Dotted / Dashed / Dash-dot, `dashesFor(style, width:)`, `lineStyleOf`, `storedLineStyle`. Up to 1.5 pt the file gets Xournal++'s own `style="dot"` / `"dash"` / `"dashdot"` (`[0.5, 3]`, `[6, 3]`, `[6, 3, 0.5, 3]`, `StrokeStyle.cpp`). Wider strokes scale the pattern with the width and save `cust: …` with two decimals (thick 2.26 pt dotted is `cust: 0.50 4.52`). The 0.5 pt dot stays 0.5, so dots stay round. Solid writes no attribute (byte-identical).
+- Pen options card: a line-style row under colour and size (`line-style-solid|dot|dash|dashdot`). Remembered per tool in `xournal-pen-line-style` / `xournal-highlighter-line-style` (web keys). Shapes, splines, ruler lines and hold-to-snap shapes use the pen's style. The highlighter's straight line and freehand use its own style. The highlight Box stays solid, and its card hides the row (as on the web). iOS has no tape tool.
+- One painter: `StrokePainter` takes `dashPhase`. The wet-ink planner sends each run and tail the arc length before it, so live ink matches the committed stroke. A fountain stroke's dash pattern runs on across zero-pressure gaps (web `lengthTo`). Tiles, thumbnails and PDF export already draw `stroke.dashes`.
+- Card layout is measured by one `arrange(width:apply:)`, and the card narrows to the window (min 280 pt) for compact Split View.
+- Tests: `StrokeStyleTests` (12, ports `lineStyle.test.ts`, plus a cross-app check: `Fixtures/public/line-styles-web/doc.xml`, written by the web's own writer, reads and writes back byte-identically, and the same strokes drawn on iOS give the same bytes). `StrokePainterTests`: dashed wet-ink vs full draw for every style, thick dots stay separate, the dash phase across pressure gaps, PDF export, and `testLineStylesMatchXournalpp`, which compares against `Reference/line-styles.png` exported by desktop Xournal++ 1.2.7 (`scripts/xournalpp-check.sh`) from a file XoppCore wrote. Thick, highlighter and fountain styles match pixel for pixel. On the 0.85 pt dot and dash-dot lines, cairo spreads each sub-pixel dot over two columns at 72 dpi, so that test checks the same number of dots in the same places.
+- `scripts/test.sh`: 440 tests, 0 failures. `scripts/build-app.sh` succeeded. UI tests (`StrokeStyleUITests`: pick Dotted, draw, save, reopen, `style="dot"`; per-tool memory across relaunch with the Box row hidden; and `ToolbarTests` 7/7) on iPad Pro 11-inch (M5). Screenshots in `docs/screenshots/pr-stroke-style/` (iPad mini, Pro 11, Pro 13, portrait and landscape).
+- Seen, not changed here: on iPad mini portrait (744 pt) the toolbar's More and Ruler buttons sit under Undo and Redo. The toolbar layout is unchanged from master.
+
+## Infinite whiteboard (#14, 26 Nov 2026)
+
+Parity with `xournal-web#30` / [PR #34](https://github.com/emmannyyy/xournal-web/pull/34); details in `docs/WHITEBOARD.md`.
+
+- New → Whiteboard (`new-whiteboard`, also on the local landing screen). The file is a one-page plain `.xopp` marked by a layer named `Whiteboard`. The open page grows right and down as you pan or zoom out (`Whiteboard.roomFor`), and that growth is not an edit. It is saved at content + 120 pt, never under 1600 × 1200 (`XoppWriter.prepareWhiteboard`). PDF export is one page at that size. No page chrome, Fit to content button, zoom from 10 %, no page previews. Growing repaints only edge tiles that were cut short.
+- The toolbar now fits iPad mini portrait for every notebook: it drops Hide, then narrows the buttons; the ruler and zoom always stay.
+- `scripts/test.sh`: 454 tests, 0 failures (incl. 19 `WhiteboardTests` ported from the web, 6 render, 4 perf, 2 cross-app with a web-written golden that round-trips byte-identically). `scripts/xournalpp-check.sh .diff/whiteboard-sample.xopp` succeeded.
+- UI tests ran through a locked scratch runner, not `scripts/uitest.sh`: its `sim-guard` `pgrep -f playwright` also matches queued `lockf … npx playwright` waiters, which deadlocks while this job holds the lock. Results: iPad Pro 11 (M5) — `WhiteboardUITests` 1/1, `ToolbarTests` 7/7, `WhiteboardScreenshotTests` 1/1; iPad mini (A17 Pro) — `WhiteboardScreenshotTests` 1/1 and `ToolbarTests.testPortraitControlsDoNotOverlap` 1/1 (this overlapped before the toolbar fix); iPad Pro 13 (M5) — `WhiteboardScreenshotTests` 1/1. Screenshots are in `docs/screenshots/pr-whiteboard/`.
+
 ## Tabs for open notebooks (#15, 25 Nov 2026)
 
 Mirrors `emmannyyy/xournal-web#31` (the web work in progress on `feat/doc-tabs`: `src/tabs/tabStore.ts`, `TabBar.tsx`).
@@ -777,3 +798,11 @@ Mirrors `emmannyyy/xournal-web#31` (the web work in progress on `feat/doc-tabs`:
 - **Memory**: the active tab plus at most 2 recently shown tabs keep their `DocumentSession` (document, undo history) and `CanvasViewController` (scroll, zoom, tiles). Older tabs are evicted to a light record (id, title, page, zoom, offset) and read back from disk (or downloaded) when picked; undo history of an evicted tab is dropped. A memory warning evicts every tab but the active one. Eviction drops the canvas at once but keeps the document until its local save has landed and its cloud link has flushed; if the save fails the tab stays loaded, so nothing unsaved is dropped. The download cache cap never removes a notebook that is open in a tab.
 - **Save and sync**: `CloudSession` keeps one cloud link per loaded tab (each keeps its 25 s / 2 min autosave); the chip shows the active tab. × runs the same steps as leaving a notebook did: save (or the usual Try again / Share a copy / Discard alert), flush the cloud, write and upload the cover. Library saves the shown tab and flushes its upload; tabs stay open. Sign-out and account switches save, flush and unload every tab; the tab list stays stored under the old space.
 - **Keyboard**: `Cmd+1…9`, `Ctrl+Tab`, `Ctrl+Shift+Tab` in `KeyCommands.swift` (no clash with the existing `Cmd+0/=/-/z/c/x/v` shortcuts).
+
+### Merged with the whiteboard (#17), 27 Nov 2026
+
+- Toolbar: #17's narrow-toolbar rules (`EditorToolbar.compactSteps`, `ToolButtons.slotSize`) replace this branch's own slot formula; the tab bar keeps Library, cloud and Settings.
+- New → Whiteboard opens in a new tab, like a new blank notebook (no save prompt).
+- A whiteboard tab restores its own zoom and offset when it comes back; `FileMenu.isWhiteboard` is re-pointed at the active tab.
+- The board no longer grows before its first layout: a tab syncs on activation while the zoom is still fit-width, which made new boards start 1600 × 3200.
+- `WhiteboardUITests`: the library card now returns to the open tab (zoom kept); the test closes the tab before checking a reopen from the file at 100 %.

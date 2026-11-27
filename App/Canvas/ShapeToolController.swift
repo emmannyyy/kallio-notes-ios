@@ -17,6 +17,8 @@ final class ShapeToolController {
     private var lastTap: TimeInterval = 0
     private var color = Rgba(r: 0x33, g: 0x33, b: 0xcc)
     private var width = 1.41
+    /// The tool's line style (shapes use the pen's). The highlight box ignores it and stays solid.
+    private var style: LineStyle = .solid
     private var tool: DrawingTool = .pen
 
     func wantsDrag(tool: CanvasTool) -> Bool {
@@ -29,10 +31,11 @@ final class ShapeToolController {
         tool == .shape && kind == .spline
     }
 
-    func begin(anchor: StrokeAnchor, point: CGPoint, tool: CanvasTool, color: Rgba, width: Double) {
+    func begin(anchor: StrokeAnchor, point: CGPoint, tool: CanvasTool, color: Rgba, width: Double, style: LineStyle = .solid) {
         self.anchor = anchor
         self.color = color
         self.width = width
+        self.style = style
         self.tool = tool == .highlighter ? .highlighter : .pen
         if wantsSpline(tool: tool) {
             tapSpline(page: anchor.pageIndex, point: Pt(x: point.x, y: point.y))
@@ -87,7 +90,7 @@ final class ShapeToolController {
             onClear?()
             return
         }
-        onCommit?(splineStroke(points, color, width), page)
+        onCommit?(splineStroke(points, color, width, dashes: dashesFor(style, width: width)), page)
     }
 
     private func tapSpline(page: Int, point: Pt) {
@@ -117,7 +120,7 @@ final class ShapeToolController {
     private func previewSpline(hover: Pt?) {
         guard let anchor, splinePage != nil else { return }
         let pts = hover.map { splinePoints + [$0] } ?? splinePoints
-        let stroke = splineStroke(pts.count == 1 ? [pts[0], pts[0]] : pts, color, width)
+        let stroke = splineStroke(pts.count == 1 ? [pts[0], pts[0]] : pts, color, width, dashes: dashesFor(style, width: width))
         onPreview?(stroke, anchor)
     }
 
@@ -128,8 +131,8 @@ final class ShapeToolController {
 
     private func stroke(from: Pt, to: Pt) -> Stroke? {
         if tool == .highlighter, highlight != .free {
-            return highlightStroke(highlight, from, to, color, width)
+            return highlightStroke(highlight, from, to, color, width, dashes: dashesFor(style, width: width))
         }
-        return shapeStroke(kind, from, to, color, width)
+        return shapeStroke(kind, from, to, color, width, dashes: dashesFor(style, width: width))
     }
 }

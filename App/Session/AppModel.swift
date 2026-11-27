@@ -64,6 +64,7 @@ final class AppModel {
         /// Only the save itself (the share button, or an account switch): nothing to continue after it.
         case saveOnly
         case newBlank(BlankPaperStyle, PageOrientation)
+        case newWhiteboard
         case newPDF
         case newPhotos
         case importFile
@@ -277,6 +278,12 @@ final class AppModel {
     func newBlank(style: BlankPaperStyle = .lined, orientation: PageOrientation = .portrait) {
         Task { @MainActor in
             await self.makeBlank(style: style, orientation: orientation)
+        }
+    }
+
+    func newWhiteboard() {
+        Task { @MainActor in
+            await self.makeWhiteboard()
         }
     }
 
@@ -596,6 +603,8 @@ final class AppModel {
                 await self.performCloseTab(id)
             case .newBlank(let style, let orientation):
                 await self.makeBlank(style: style, orientation: orientation)
+            case .newWhiteboard:
+                await self.makeWhiteboard()
             case .newPDF:
                 self.newFromPDF()
             case .newPhotos:
@@ -1071,14 +1080,32 @@ final class AppModel {
 
     @MainActor
     private func makeBlank(style: BlankPaperStyle, orientation: PageOrientation) async {
+        prepareNewTab()
+        createAndOpen(blankDocument(style: style, orientation: orientation), title: "Untitled")
+    }
+
+    /// Issue #14 (web #30): one plain page marked by a `Whiteboard` layer that grows as you pan.
+    /// Opens in a new tab, like a new blank notebook.
+    @MainActor
+    private func makeWhiteboard() async {
+        prepareNewTab()
+        createAndOpen(whiteboardDocument(), title: "Whiteboard")
+    }
+
+    /// A new notebook opens beside the others: keep the active tab's viewport and start its save.
+    @MainActor
+    private func prepareNewTab() {
         captureActiveViewport()
         kickLocalSaveOnActive()
         abandonReload()
-        let document = blankDocument(style: style, orientation: orientation)
+    }
+
+    /// Writes a new local notebook for `document` and opens it.
+    @MainActor
+    private func createAndOpen(_ document: XoppDocument, title: String) {
         let xml = document.saver.xml(document)
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
-        let title = "Untitled"
         let token = beginOpening("Opening…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {

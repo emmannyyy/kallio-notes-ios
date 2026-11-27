@@ -29,6 +29,7 @@ extension CanvasViewController {
             guard let self else { return false }
             return self.currentPageIndex < self.document.pages.count - 1
         }
+        FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
         if let button = toolbar.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "toolbar-pages" }),
            button.allTargets.isEmpty {
             button.addTarget(self, action: #selector(togglePageSidebar), for: .touchUpInside)
@@ -55,6 +56,11 @@ extension CanvasViewController {
     }
 
     @objc func togglePageSidebar() {
+        // A whiteboard has no pages to list (web #30).
+        if document.isWhiteboard {
+            pageSidebar.isHidden = true
+            return
+        }
         pageSidebar.isHidden.toggle()
         if !pageSidebar.isHidden { refreshStructureChrome() }
     }
@@ -97,6 +103,7 @@ extension CanvasViewController {
     }
 
     func runPageCommand(_ command: PageCommand, page explicit: Int? = nil) {
+        if document.isWhiteboard, command != .layers { return }
         let page = explicit ?? currentPageIndex
         switch command {
         case .insertBefore:
@@ -274,7 +281,9 @@ extension CanvasViewController {
         coordinator.pushStructure(step, pages: Array(document.pages.indices))
         cachedStrokeCounts = nil
         flushPageIndexCaches()
-        if let focus, document.pages.indices.contains(focus) {
+        if document.isWhiteboard {
+            // One page: a layer change keeps the user's place on the board.
+        } else if let focus, document.pages.indices.contains(focus) {
             scrollView.revealPage(focus)
         } else if !document.pages.isEmpty, scrollView.pageNearestCenter >= document.pages.count {
             scrollView.revealPage(document.pages.count - 1)
