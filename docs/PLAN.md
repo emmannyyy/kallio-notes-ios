@@ -1,4 +1,4 @@
-# xournal-ios — architecture and build plan
+# Kallio Notes for iPad (kallio-notes-ios) — architecture and build plan
 
 Written 20 Nov 2026 from a read of `../xournal-web` (commit `15b1abd` plus its uncommitted working copy). Nothing was built or run for this plan.
 

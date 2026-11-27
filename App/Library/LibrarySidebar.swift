@@ -9,7 +9,7 @@ struct LibrarySidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Xournal")
+                Text("Kallio Notes")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(LibraryPalette.text(scheme))
                 Spacer()
