@@ -5,7 +5,8 @@ import XoppCore
 enum SelectionReplay {
     static func isScript(_ name: String) -> Bool {
         switch name {
-        case "select-drag", "select-ready", "lasso-dense", "select-move-undo", "select-palm":
+        case "select-drag", "select-ready", "lasso-dense", "select-move-undo", "select-palm",
+             "select-tap", "select-pick-existing", "select-lasso", "select-resize-flat", "select-resize-corner", "select-rotate-handle":
             return true
         default:
             return false
@@ -24,6 +25,19 @@ enum SelectionReplay {
             moveUndo(canvas)
         case "select-palm":
             palm(canvas)
+        case "select-tap":
+            tapSelect(canvas)
+        case "select-pick-existing":
+            canvas.setEditorTool(.select)
+            canvas.selection.replayRectangle(page: 0, from: CGPoint(x: 50, y: 170), to: CGPoint(x: 220, y: 250))
+        case "select-lasso":
+            lassoSelect(canvas)
+        case "select-resize-flat":
+            resizeFlat(canvas)
+        case "select-resize-corner":
+            resizeCorner(canvas)
+        case "select-rotate-handle":
+            rotateHandle(canvas)
         default:
             break
         }
@@ -78,6 +92,59 @@ enum SelectionReplay {
         seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 220)
         canvas.setEditorTool(.select)
         canvas.selection.replayRectangle(page: 0, from: CGPoint(x: 50, y: 170), to: CGPoint(x: 220, y: 250))
+    }
+
+    private static func tapSelect(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 200)
+        canvas.setEditorTool(.select)
+        canvas.selection.replayTap(page: 0, at: CGPoint(x: 130, y: 200))
+    }
+
+    private static func lassoSelect(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 220)
+        seedLine(canvas, x0: 360, y0: 420, x1: 440, y1: 440)
+        canvas.setEditorTool(.select)
+        canvas.selection.replayLasso(page: 0, points: [
+            CGPoint(x: 60, y: 170),
+            CGPoint(x: 210, y: 170),
+            CGPoint(x: 210, y: 250),
+            CGPoint(x: 60, y: 250),
+        ])
+    }
+
+    private static func resizeFlat(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 200)
+        canvas.setEditorTool(.select)
+        canvas.selection.replayResize(
+            page: 0,
+            from: CGPoint(x: 50, y: 170),
+            to: CGPoint(x: 210, y: 230),
+            handle: "se",
+            toPoint: CGPoint(x: 280, y: 200)
+        )
+    }
+
+    private static func resizeCorner(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 80, y0: 200, x1: 180, y1: 300)
+        canvas.setEditorTool(.select)
+        canvas.selection.replayResize(
+            page: 0,
+            from: CGPoint(x: 50, y: 170),
+            to: CGPoint(x: 210, y: 330),
+            handle: "se",
+            toPoint: CGPoint(x: 280, y: 400)
+        )
+    }
+
+    private static func rotateHandle(_ canvas: CanvasViewController) {
+        seedLine(canvas, x0: 100, y0: 240, x1: 220, y1: 240)
+        canvas.setEditorTool(.select)
+        canvas.selection.replayRotate(
+            page: 0,
+            from: CGPoint(x: 80, y: 210),
+            to: CGPoint(x: 240, y: 270),
+            angleRadians: Double.pi / 2
+        )
     }
 
     private static func dense(_ canvas: CanvasViewController) {

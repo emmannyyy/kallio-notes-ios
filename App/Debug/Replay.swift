@@ -125,6 +125,8 @@ enum StrokeReplay {
             return [roughCircle(restMs: 300)]
         case "ruler-lock":
             return [rulerWobble(offset: -5), rulerWobble(offset: -40)]
+        case "highlighter-noisy":
+            return [noisyHighlighter()]
         default:
             return []
         }
@@ -292,6 +294,22 @@ enum StrokeReplay {
             page: 0,
             samples: samples,
             edgeOffset: offset
+        )
+    }
+
+    /// Noisy horizontal highlighter stroke used to verify `HLT-05` stabiliser smoothing.
+    private static func noisyHighlighter() -> ReplayStroke {
+        var samples: [InkSample] = []
+        for i in 0...40 {
+            let jitter = (i % 2 == 0 ? 1.0 : -1.0) * (i == 0 || i == 40 ? 0.0 : 6.0)
+            samples.append(InkSample(x: 60 + Double(i) * 8, y: 220 + jitter, time: Double(i) * 8))
+        }
+        return ReplayStroke(
+            tool: .highlighter,
+            color: Rgba(r: 0xff, g: 0xff, b: 0x00, a: 0x7f),
+            width: 8.5,
+            page: 0,
+            samples: samples
         )
     }
 

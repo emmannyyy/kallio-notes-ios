@@ -40,4 +40,23 @@ enum LibraryPalette {
     static func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color {
         Color(red: r / 255, green: g / 255, blue: b / 255)
     }
+
+    #if DEBUG
+    static func debugHexColors(dark: Bool) -> [String: String] {
+        let scheme: ColorScheme = dark ? .dark : .light
+        func hex(_ color: Color) -> String {
+            let ui = UIColor(color)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+        }
+        return [
+            "libBg": hex(background(scheme)),
+            "libSidebar": hex(sidebar(scheme)),
+            "libText": hex(text(scheme)),
+            "libMuted": hex(muted(scheme)),
+            "libAccent": hex(accent(scheme)),
+        ]
+    }
+    #endif
 }

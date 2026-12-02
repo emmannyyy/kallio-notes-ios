@@ -389,6 +389,72 @@ final class SelectionController {
         pointerUp(cancel: false)
     }
 
+    /// Tap a single point on the page in Select mode (`SEL-03`).
+    func replayTap(page: Int, at point: CGPoint) {
+        pointerDown(page: page, x: point.x, y: point.y, screenX: 0, screenY: 0)
+        pointerUp(cancel: false)
+    }
+
+    /// Freeform lasso selection through the real pointer pipeline (`SEL-02`).
+    func replayLasso(page: Int, points: [CGPoint]) {
+        guard let canvas, let first = points.first else { return }
+        let zoom = Double(max(canvas.scrollView.zoomScale, 0.0001))
+        mode = .lasso
+        pointerDown(page: page, x: first.x, y: first.y, screenX: 0, screenY: 0)
+        for point in points.dropFirst() {
+            pointerMove(
+                page: page,
+                x: point.x,
+                y: point.y,
+                screenX: (point.x - first.x) * zoom,
+                screenY: (point.y - first.y) * zoom
+            )
+        }
+        pointerUp(cancel: false)
+    }
+
+    /// Select by rectangle, then drag a named resize handle (`nw`, `n`, `ne`, `e`, `se`, `s`, `sw`, `w`) (`SEL-05`).
+    func replayResize(page: Int, from: CGPoint, to: CGPoint, handle id: String, toPoint: CGPoint, steps: Int = 6) {
+        guard let canvas else { return }
+        replayRectangle(page: page, from: from, to: to)
+        guard let sel = selection, let box = unionBox(boxes(of: sel)) else { return }
+        let zoom = Double(max(canvas.scrollView.zoomScale, 0.0001))
+        guard let handle = selectionHandles(box, zoom: zoom).first(where: { $0.id == id }) else { return }
+        pointerDown(page: page, x: handle.x, y: handle.y, screenX: 0, screenY: 0)
+        let n = max(1, steps)
+        for step in 1...n {
+            let t = Double(step) / Double(n)
+            let x = handle.x + (toPoint.x - handle.x) * t
+            let y = handle.y + (toPoint.y - handle.y) * t
+            pointerMove(page: page, x: x, y: y, screenX: (x - handle.x) * zoom, screenY: (y - handle.y) * zoom)
+        }
+        pointerUp(cancel: false)
+    }
+
+    /// Select by rectangle, then drag the rotation knob around the selection centre (`SEL-06`).
+    func replayRotate(page: Int, from: CGPoint, to: CGPoint, angleRadians: Double, steps: Int = 6) {
+        guard let canvas else { return }
+        replayRectangle(page: page, from: from, to: to)
+        guard let sel = selection, let box = unionBox(boxes(of: sel)) else { return }
+        let zoom = Double(max(canvas.scrollView.zoomScale, 0.0001))
+        let cx = (box.minX + box.maxX) / 2
+        let cy = (box.minY + box.maxY) / 2
+        let radius = (box.maxY - cy) + 34 / zoom
+        let startX = cx
+        let startY = cy + radius
+        let startAngle = atan2(startY - cy, startX - cx)
+        pointerDown(page: page, x: startX, y: startY, screenX: 0, screenY: 0)
+        let n = max(1, steps)
+        for step in 1...n {
+            let t = Double(step) / Double(n)
+            let theta = startAngle + angleRadians * t
+            let x = cx + cos(theta) * radius
+            let y = cy + sin(theta) * radius
+            pointerMove(page: page, x: x, y: y, screenX: (x - startX) * zoom, screenY: (y - startY) * zoom)
+        }
+        pointerUp(cancel: false)
+    }
+
     /// Time a lasso hit test over the active layer. The page is whatever the caller just filled.
     func timeLasso(page: Int, poly: [Pt]) {
         guard let canvas, canvas.document.pages.indices.contains(page) else { return }
