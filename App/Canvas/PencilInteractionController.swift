@@ -150,4 +150,18 @@ final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
         if view === inkPalette { inkPalette = nil }
         if view === toolPalette { toolPalette = nil }
     }
+
+    #if DEBUG
+    /// UI-test hook: invokes the real double-tap dispatch with an explicit action (`GES-08`).
+    func debugTriggerTap(_ action: UIPencilPreferredAction) {
+        perform(action)
+    }
+
+    /// UI-test hook: invokes the real Pencil Pro squeeze path (`GES-09`).
+    func debugTriggerSqueeze(ignore: Bool = false) {
+        guard !ignore else { return }
+        guard allowsActions?() ?? true else { return }
+        toggleToolPalette()
+    }
+    #endif
 }

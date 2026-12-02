@@ -29,6 +29,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var replayError: String?
     var replayStrokes: [ReplayStroke] = []
     var replayScript: String?
+    var replayActionQueue: [String] = []
+    var replayStep = 0
     var wetHold: (page: Int, tiles: Set<TileIndex>)?
     /// The previous stroke, parked on `heldLayer`, because a new stroke started while its tiles were in flight.
     var heldHold: (page: Int, tiles: Set<TileIndex>)?
@@ -990,11 +992,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
     }
 
-    private func textFacts() -> (count: Int, x: Double, y: Double, body: String) {
+    private func textFacts() -> (count: Int, x: Double, y: Double, body: String, font: String, size: Double, color: String) {
         var count = 0
         var x = -1.0
         var y = -1.0
         var body = ""
+        var font = ""
+        var size = 0.0
+        var color = ""
         for page in document.pages {
             for layer in page.layers {
                 for element in layer.elements {
@@ -1003,19 +1008,23 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                         x = box.matrix.x
                         y = box.matrix.y
                         body = box.text
+                        font = box.font
+                        size = box.size
+                        color = colorToHex(box.color)
                     }
                     count += 1
                 }
             }
         }
-        return (count, x, y, body)
+        return (count, x, y, body, font, size, color)
     }
 
-    private func texFacts() -> (count: Int, text: String, left: Double, top: Double) {
+    private func texFacts() -> (count: Int, text: String, left: Double, top: Double, rgb: [Int]) {
         var count = 0
         var text = ""
         var left = -1.0
         var top = -1.0
+        var rgb: [Int] = []
         for page in document.pages {
             for layer in page.layers {
                 for element in layer.elements {
@@ -1024,12 +1033,87 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
                         text = box.latex ?? ""
                         left = box.legacy?.left ?? box.matrix?.x ?? -1
                         top = box.legacy?.top ?? box.matrix?.y ?? -1
+                        rgb = dominantInkRGB(fromPng: box.payload.decodedData())
                     }
                     count += 1
                 }
             }
         }
-        return (count, text, left, top)
+        return (count, text, left, top, rgb)
+    }
+
+    private func dominantInkRGB(fromPng data: Data?) -> [Int] {
+        guard let data, let image = UIImage(data: data), let cg = image.cgImage else { return [] }
+        let width = cg.width
+        let height = cg.height
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = CGContext(
+            data: &bytes,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return [] }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var rSum = 0, gSum = 0, bSum = 0, n = 0
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            let a = Int(bytes[i + 3])
+            guard a > 128 else { continue }
+            let r = min(255, Int(bytes[i]) * 255 / a)
+            let g = min(255, Int(bytes[i + 1]) * 255 / a)
+            let b = min(255, Int(bytes[i + 2]) * 255 / a)
+            if r < 245 || g < 245 || b < 245 {
+                rSum += r
+                gSum += g
+                bSum += b
+                n += 1
+            }
+        }
+        guard n > 0 else { return [] }
+        return [rSum / n, gSum / n, bSum / n]
+    }
+
+    private func debugResolvedColors() -> [String: String] {
+        func hex(_ color: UIColor?) -> String {
+            guard let color else { return "" }
+            let resolved = color.resolvedColor(with: traitCollection)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+        }
+        var out: [String: String] = [
+            "bar": hex(BarChrome.bar),
+            "ink": hex(BarChrome.ink),
+            "muted": hex(BarChrome.muted),
+            "chip": hex(BarChrome.chip),
+            "pop": hex(BarChrome.pop),
+            "line": hex(BarChrome.line),
+            "accent": hex(BarChrome.accent),
+            "onAccent": hex(BarChrome.onAccent),
+            "desk": hex(view.backgroundColor),
+            "globalAccent": hex(UIColor(named: "AccentColor")),
+        ]
+        #if DEBUG
+        let lib = LibraryPalette.debugHexColors(dark: traitCollection.userInterfaceStyle == .dark)
+        for (k, v) in lib { out[k] = v }
+        #endif
+        return out
+    }
+
+    private func debugCloudPreviewFacts() -> (version: Int, conflictCopies: Int) {
+        guard PreviewLibrary.isOn else { return (-1, 0) }
+        let id = session?.notebookId ?? ""
+        let store = MainActor.assumeIsolated { CloudSession.shared.previewStore }
+        return SyncEngine.shared.queue.sync {
+            let version = id.isEmpty ? -1 : (store.notebooks[id]?.version ?? -1)
+            let conflicts = store.notebooks.values.filter {
+                $0.id != id && ($0.title.contains("(copy") || $0.title.localizedCaseInsensitiveContains("conflict"))
+            }.count
+            return (version, conflicts)
+        }
     }
 
     private func imageCount() -> Int {
@@ -1201,17 +1285,32 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "textX": text.x,
             "textY": text.y,
             "textBody": text.body,
+            "textFont": text.font,
+            "textSize": text.size,
+            "textColor": text.color,
             "textEditor": textTool?.editorText ?? "",
             "textEditing": textTool?.isEditing ?? false,
             "texCount": tex.count,
             "texText": tex.text,
             "texLeft": tex.left,
             "texTop": tex.top,
+            "texRGB": tex.rgb,
             "latexOpen": latex?.isOpen ?? false,
             "latexSource": latex?.dialogSource ?? "",
             "strokeX": firstStrokePoint()?.x ?? -1,
             "strokeY": firstStrokePoint()?.y ?? -1,
             "replayScript": replayScript ?? "",
+            "replayStep": replayStep,
+            "allowsIndirectPointer": strokeGesture.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)),
+            "eraserPillVisible": !toolbar.pill.isHidden,
+            "toolPopoverVisible": !toolbar.popover.isHidden,
+            "morePopoverVisible": !toolbar.morePopover.isHidden,
+            "sharePopoverVisible": !toolbar.sharePopover.isHidden,
+            "presetsInlineVisible": !toolbar.presets.isHidden && toolbar.presets.superview === toolbar,
+            "interfaceStyle": traitCollection.userInterfaceStyle == .dark ? "dark" : "light",
+            "uiColors": debugResolvedColors(),
+            "cloudPreviewVersion": debugCloudPreviewFacts().version,
+            "cloudPreviewConflicts": debugCloudPreviewFacts().conflictCopies,
             "imageX": images?.lastImageX ?? -1,
             "imageY": images?.lastImageY ?? -1,
             "viewX": images?.lastViewX ?? -1,

@@ -1,12 +1,21 @@
 import UIKit
 import XoppCore
+import XoppSync
 
-/// UI-test scripts for multi-finger commands and image insert. Samples go through the same classifier as a real touch.
+/// UI-test scripts for multi-finger commands, Pencil hooks, clipboard/cloud fixtures, and image insert.
+/// Samples go through the same classifiers and controllers as real user input.
 enum TouchReplay {
     static func isScript(_ name: String) -> Bool {
         switch name {
-        case "touch-undo", "touch-redo", "touch-swipe", "touch-pinch", "insert-image",
-             "touch-palm-swipe", "touch-hold-zoom", "insert-normalized":
+        case "touch-undo", "touch-redo", "touch-swipe", "touch-swipe-right", "touch-pinch", "insert-image",
+             "touch-palm-swipe", "touch-hold-zoom", "insert-normalized",
+             "pencil-tap-eraser", "pencil-tap-previous", "pencil-tap-color", "pencil-tap-ink", "pencil-tap-ignore",
+             "pencil-squeeze", "pencil-squeeze-ignore",
+             "shape-constrain-rect", "shape-constrain-line",
+             "mouse-stroke", "whiteboard-dense",
+             "seed-external-image", "seed-external-text",
+             "cloud-offline", "cloud-online", "cloud-save-now", "cloud-remote-bump",
+             "end-editing":
             return true
         default:
             return false
@@ -25,6 +34,10 @@ enum TouchReplay {
         case "touch-swipe":
             seed(canvas)
             canvas.performTouch(swipe(dx: -80, dy: 8))
+        case "touch-swipe-right":
+            seed(canvas)
+            canvas.performTouch(swipe(dx: -80, dy: 8))
+            canvas.performTouch(swipe(dx: 80, dy: 6, time: 4000))
         case "touch-pinch":
             seed(canvas)
             canvas.setEditorTool(.select)
@@ -39,8 +52,169 @@ enum TouchReplay {
             holdZoom(canvas)
         case "insert-normalized":
             normalizedImage(canvas)
+        case "pencil-tap-eraser":
+            #if DEBUG
+            canvas.pencil.debugTriggerTap(.switchEraser)
+            #endif
+        case "pencil-tap-previous":
+            #if DEBUG
+            canvas.pencil.debugTriggerTap(.switchPrevious)
+            #endif
+        case "pencil-tap-color":
+            #if DEBUG
+            canvas.pencil.debugTriggerTap(.showColorPalette)
+            #endif
+        case "pencil-tap-ink":
+            #if DEBUG
+            canvas.pencil.debugTriggerTap(.showInkAttributes)
+            #endif
+        case "pencil-tap-ignore":
+            #if DEBUG
+            canvas.pencil.debugTriggerTap(.ignore)
+            #endif
+        case "pencil-squeeze":
+            #if DEBUG
+            canvas.pencil.debugTriggerSqueeze(ignore: false)
+            #endif
+        case "pencil-squeeze-ignore":
+            #if DEBUG
+            canvas.pencil.debugTriggerSqueeze(ignore: true)
+            #endif
+        case "shape-constrain-rect":
+            constrainShape(canvas, kind: .rect, from: CGPoint(x: 100, y: 150), to: CGPoint(x: 260, y: 210))
+        case "shape-constrain-line":
+            constrainShape(canvas, kind: .line, from: CGPoint(x: 100, y: 200), to: CGPoint(x: 260, y: 265))
+        case "mouse-stroke":
+            mouseStroke(canvas)
+        case "whiteboard-dense":
+            denseWhiteboard(canvas)
+        case "seed-external-image":
+            seedExternalImage()
+        case "seed-external-text":
+            seedExternalText()
+        case "cloud-offline":
+            MainActor.assumeIsolated { CloudSession.shared.setOnline(false) }
+        case "cloud-online":
+            MainActor.assumeIsolated { CloudSession.shared.setOnline(true) }
+        case "cloud-save-now":
+            MainActor.assumeIsolated { CloudSession.shared.saveToCloud() }
+        case "cloud-remote-bump":
+            remoteCloudBump(canvas)
+        case "end-editing":
+            canvas.view.endEditing(true)
         default:
             break
+        }
+    }
+
+    private static func constrainShape(_ canvas: CanvasViewController, kind: ShapeKind, from: CGPoint, to: CGPoint) {
+        guard let pageView = canvas.scrollView.pageViews.first else { return }
+        canvas.setEditorTool(.shape)
+        canvas.shapeTool.kind = kind
+        let anchor = canvas.makeAnchor(pageView)
+        canvas.shapeTool.begin(anchor: anchor, point: from, tool: .shape, color: canvas.penColor, width: canvas.penWidth, style: canvas.penStyle)
+        canvas.shapeTool.move(to: to, constrain: true)
+        canvas.shapeTool.end(at: to, constrain: true)
+    }
+
+    /// Exercises `InkInputPipeline` with `pointer: "mouse"` and light smoothing (`PEN-08`).
+    private static func mouseStroke(_ canvas: CanvasViewController) {
+        guard let pageView = canvas.scrollView.pageViews.first else { return }
+        let anchor = canvas.makeAnchor(pageView)
+        let clock = ProcessInfo.processInfo.systemUptime * 1000
+        var samples: [InkSample] = []
+        for i in 0...24 {
+            let jitter = (i == 0 || i == 24) ? 0.0 : (i % 2 == 0 ? 4.0 : -4.0)
+            samples.append(InkSample(x: 60 + Double(i) * 10, y: 220 + jitter, time: clock + Double(i) * 8, pressure: 0.5))
+        }
+        guard let first = samples.first, let last = samples.last else { return }
+        canvas.pipeline.begin(
+            pageIndex: anchor.pageIndex,
+            pageWidth: anchor.pageWidth,
+            pageHeight: anchor.pageHeight,
+            tool: .pen,
+            color: canvas.penColor,
+            width: canvas.penWidth,
+            sample: first,
+            view: InkGeometry.inkView(anchor: anchor),
+            clip: InkGeometry.pageClip(anchor: anchor),
+            penType: .fountain,
+            stabilizer: .light,
+            pointer: "mouse"
+        )
+        for sample in samples.dropFirst() {
+            canvas.pipeline.move(coalesced: [sample], predicted: [])
+        }
+        if let finished = canvas.pipeline.end(sample: last), case .stroke(let stroke) = finished {
+            canvas.commitStroke(stroke, pageIndex: anchor.pageIndex)
+        }
+    }
+
+    /// Seeds 2,000 strokes across a 3600×2400 whiteboard to verify viewport tile culling (`WBD-07`).
+    private static func denseWhiteboard(_ canvas: CanvasViewController) {
+        guard let page = canvas.document.pages.first else { return }
+        page.setSize(width: max(page.width, 3600), height: max(page.height, 2400))
+        let (layer, _) = editingLayer(page)
+        for index in 0..<2000 {
+            let x = Double(index % 50) * 68 + 40
+            let y = Double(index / 50) * 56 + 40
+            let stroke = Stroke(
+                tool: "pen",
+                color: Rgba(r: 0x33, g: 0x33, b: 0xcc),
+                width: 1.5,
+                points: [
+                    StrokePoint(x: x, y: y, z: -1),
+                    StrokePoint(x: x + 24, y: y + 8, z: -1),
+                ]
+            )
+            layer.elements.append(.stroke(stroke))
+        }
+        page.touch()
+        canvas.cachedStrokeCounts = nil
+        canvas.scrollView.relayout(canvas.document)
+        canvas.markFrameDirty()
+        canvas.sync(.settled)
+    }
+
+    private static func seedExternalImage() {
+        ClipboardService.shared.clear()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48), format: format).image { ctx in
+            UIColor(red: 0.1, green: 0.7, blue: 0.2, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
+        }
+        UIPasteboard.general.image = image
+    }
+
+    private static func seedExternalText() {
+        ClipboardService.shared.clear()
+        UIPasteboard.general.string = "External note from another app"
+    }
+
+    /// Simulates a second device saving a newer version into the in-memory preview cloud store (`SAV-06`).
+    private static func remoteCloudBump(_ canvas: CanvasViewController) {
+        guard let id = canvas.session?.notebookId, !id.isEmpty else { return }
+        let store = MainActor.assumeIsolated { CloudSession.shared.previewStore }
+        SyncEngine.shared.queue.sync {
+            guard var row = store.notebooks[id] else { return }
+            let nextVersion = row.version + 1
+            let remoteDoc = blankLinedDocument()
+            let remoteStroke = Stroke(
+                tool: "pen",
+                color: Rgba(r: 0xdc, g: 0x26, b: 0x26),
+                width: 2,
+                points: [StrokePoint(x: 40, y: 60, z: -1), StrokePoint(x: 240, y: 60, z: -1)]
+            )
+            _ = try? insertStroke(remoteDoc, pageIndex: 0, stroke: remoteStroke)
+            if let bytes = try? encodeXopp(remoteDoc.saver.xml(remoteDoc)) {
+                let path = "\(row.ownerId)/\(id)/\(nextVersion).xopp"
+                store.files[path] = bytes
+                row.xoppPath = path
+            }
+            row.version = nextVersion
+            row.updatedAt = SyncClock.iso(Date())
+            store.notebooks[id] = row
         }
     }
 

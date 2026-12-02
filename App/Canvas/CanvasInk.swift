@@ -38,6 +38,7 @@ extension CanvasViewController {
             self.inkColor = color
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
+            self.publishDebug()
         }
         pencil.onTool = { [weak self] tool in self?.setEditorTool(tool) }
         pencil.onSizeSlot = { [weak self] slot in self?.applySizeSlot(slot) }
@@ -215,6 +216,14 @@ extension CanvasViewController {
         }
 
         let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "-xwReplayActions"), args.index(after: index) < args.endIndex {
+            let raw = args[args.index(after: index)]
+            let names = raw.split(separator: ",").map(String.init).filter { !$0.isEmpty }
+            if !names.isEmpty {
+                replayActionQueue = names
+                runReplayButton.isHidden = !debug.uiTest
+            }
+        }
         if let index = args.firstIndex(of: "-xwReplay"), args.index(after: index) < args.endIndex {
             let name = args[args.index(after: index)]
             if !name.hasPrefix("-") {
@@ -276,6 +285,19 @@ extension CanvasViewController {
 
     @objc func runReplay() {
         guard !penDown else { return }
+        if !replayActionQueue.isEmpty {
+            let script = replayActionQueue.removeFirst()
+            replayDone = false
+            if TouchReplay.isScript(script) {
+                TouchReplay.run(script, on: self)
+            } else if SelectionReplay.isScript(script) {
+                SelectionReplay.run(script, on: self)
+            }
+            replayStep += 1
+            replayDone = true
+            publishDebug()
+            return
+        }
         if let script = replayScript {
             replayDone = false
             if TouchReplay.isScript(script) {
@@ -283,6 +305,7 @@ extension CanvasViewController {
             } else {
                 SelectionReplay.run(script, on: self)
             }
+            replayStep += 1
             replayDone = true
             publishDebug()
             return
@@ -437,6 +460,7 @@ extension CanvasViewController {
         }
         publishHashes = true
         replayDone = true
+        replayStep += 1
         publishDebug()
     }
 
@@ -1099,8 +1123,24 @@ extension CanvasViewController {
         var rows: [[String: Any]] = []
         for layer in page.layers {
             for element in layer.elements {
+                guard rows.count < 50 else { return rows }
                 guard let stroke = element.stroke, let first = stroke.points.first, let last = stroke.points.last else { continue }
+                var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+                var sumY = 0.0
+                for pt in stroke.points {
+                    minX = min(minX, pt.x)
+                    maxX = max(maxX, pt.x)
+                    minY = min(minY, pt.y)
+                    maxY = max(maxY, pt.y)
+                    sumY += pt.y
+                }
+                let meanY = sumY / Double(max(stroke.points.count, 1))
+                let interior = stroke.points.count > 4 ? Array(stroke.points.dropFirst(2).dropLast(2)) : stroke.points
+                let ySpread = interior.map { abs($0.y - meanY) }.max() ?? 0
                 rows.append([
+                    "tool": stroke.tool,
+                    "color": colorToHex(stroke.color),
+                    "fill": stroke.fill,
                     "points": stroke.points.count,
                     "width": formatStrokeWidth(stroke),
                     "style": formatLineStyle(stroke.dashes) ?? "solid",
@@ -1109,6 +1149,11 @@ extension CanvasViewController {
                     "y0": first.y,
                     "x1": last.x,
                     "y1": last.y,
+                    "minX": minX,
+                    "minY": minY,
+                    "maxX": maxX,
+                    "maxY": maxY,
+                    "ySpread": ySpread,
                 ])
             }
         }
@@ -1338,6 +1383,7 @@ extension CanvasViewController {
         inkWidth = widths[index]
         saveInk()
         toolbar.setInk(color: inkColor, width: inkWidth, style: inkStyle)
+        publishDebug()
     }
 
     @objc func keyZoomIn() {
