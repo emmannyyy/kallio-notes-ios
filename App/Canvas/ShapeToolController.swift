@@ -8,6 +8,10 @@ final class ShapeToolController {
     var onCommit: ((Stroke, Int) -> Void)?
     var onPreview: ((Stroke, StrokeAnchor) -> Void)?
     var onClear: (() -> Void)?
+    /// Called when a tap-built spline starts or ends (committed or cancelled).
+    var onSplineActive: ((Bool) -> Void)?
+
+    var hasActiveSpline: Bool { splinePage != nil }
 
     private var anchor: StrokeAnchor?
     private var from: Pt?
@@ -86,6 +90,7 @@ final class ShapeToolController {
         let points = splinePoints
         splinePage = nil
         splinePoints = []
+        onSplineActive?(false)
         guard keep, points.count >= 2 else {
             onClear?()
             return
@@ -103,6 +108,7 @@ final class ShapeToolController {
             splinePoints = [point]
             lastTap = now
             previewSpline(hover: nil)
+            onSplineActive?(true)
             return
         }
         let last = splinePoints[splinePoints.count - 1]

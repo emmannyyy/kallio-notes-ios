@@ -4,6 +4,9 @@ import XoppSync
 struct LibrarySidebar: View {
     var store: LibraryStore
     var scheme: ColorScheme
+    /// True when the sidebar is a drawer over a collapsed layout: it shows the Hide sidebar toggle.
+    var collapsible: Bool = false
+    var onSettings: () -> Void = {}
     var onClose: () -> Void
 
     var body: some View {
@@ -13,20 +16,44 @@ struct LibrarySidebar: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(LibraryPalette.text(scheme))
                 Spacer()
-                Button("Close sidebar", action: onClose)
-                    .font(.caption)
-                    .accessibilityLabel("Close sidebar")
+                if collapsible {
+                    Button(action: onClose) {
+                        KallioGlyph(icon: .sidebar, size: 20)
+                            .foregroundStyle(LibraryPalette.text(scheme))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hide sidebar")
+                    .accessibilityIdentifier("sidebar-hide")
+                }
             }
+            .frame(minHeight: 44)
             .padding(.bottom, 8)
-            side("Documents", section: .browse, icon: "doc.on.doc")
-            side("Recents", section: .recents, icon: "clock")
-            side("Favourites", section: .favourites, icon: "star")
+            side("Documents", section: .browse, icon: .docs)
+            side("Recents", section: .recents, icon: .clock)
+            side("Favourites", section: .favourites, icon: .star)
             Divider().overlay(LibraryPalette.line(scheme))
             ForEach(folderTree(store.folders), id: \.folder.id) { node in
                 FolderRow(store: store, scheme: scheme, node: node, depth: 0)
             }
             Spacer(minLength: 8)
-            side("Trash", section: .trash, icon: "trash")
+            side("Trash", section: .trash, icon: .trash)
+            Divider().overlay(LibraryPalette.line(scheme))
+            Button(action: onSettings) {
+                HStack(spacing: 10) {
+                    KallioGlyph(icon: .settings, size: 18)
+                    Text("Settings")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(LibraryPalette.text(scheme))
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("open-settings")
         }
         .padding(12)
         .frame(width: 248, alignment: .topLeading)
@@ -36,11 +63,14 @@ struct LibrarySidebar: View {
         .accessibilityLabel("Library")
     }
 
-    private func side(_ title: String, section: LibrarySection, icon: String) -> some View {
+    private func side(_ title: String, section: LibrarySection, icon: KallioIcon) -> some View {
         Button {
             store.openSection(section)
         } label: {
-            Label(title, systemImage: icon)
+            HStack(spacing: 10) {
+                KallioGlyph(icon: icon, size: 18)
+                Text(title)
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .frame(minHeight: 44)
@@ -69,8 +99,10 @@ private struct FolderRow: View {
                 store.openFolder(node.folder.id)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "folder.fill")
+                    Image(uiImage: KallioIcon.folderFilled.image(size: 18))
+                        .renderingMode(.template)
                         .foregroundStyle(LibraryPalette.folder(scheme))
+                        .accessibilityHidden(true)
                     Text(node.folder.name)
                         .lineLimit(1)
                     Spacer()
