@@ -9,8 +9,9 @@ struct AppSettings: Equatable {
     var latencyHUD: Bool
     var hideToolbar: Bool
 
-    /// Saved here. The File menu still toggles the live overlay; the canvas does not read this key yet.
+    /// Saved here and observed by open canvases in DEBUG builds.
     static let latencyKey = "xournal-latency-hud"
+    static let didChangeNotification = Notification.Name("xournal-settings-changed")
 
     static func load() -> AppSettings {
         let defaults = UserDefaults.standard
@@ -25,24 +26,29 @@ struct AppSettings: Equatable {
 
     func savePenType() {
         UserDefaults.standard.set(penType.rawValue, forKey: PrefKeys.penType)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
     func saveStabilizer() {
         UserDefaults.standard.set(stabilizer.rawValue, forKey: PrefKeys.stabilizer)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
     func saveFingerDraws() {
         let defaults = UserDefaults.standard
         defaults.set(fingerDraws, forKey: PrefKeys.fingerDraws)
         defaults.set(true, forKey: PrefKeys.fingerDrawsChosen)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
     func saveLatency() {
         UserDefaults.standard.set(latencyHUD ? "1" : "0", forKey: Self.latencyKey)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
     func saveToolbar() {
         UserDefaults.standard.set(hideToolbar ? "1" : "0", forKey: prefToolbarHidden)
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
     }
 
     static var versionLabel: String {

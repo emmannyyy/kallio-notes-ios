@@ -368,6 +368,16 @@ final class SyncControllerTests: XCTestCase {
         XCTAssertEqual(saved.title, "Renamed")
     }
 
+    func testUpdateTitlePreservesRenameOnNextCloudSave() throws {
+        let harness = try Harness(serverVersion: 1, linked: true)
+        harness.controller.updateTitle("Kinematics Renamed")
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("v2".utf8), generation: 1)
+        harness.controller.leave()
+        XCTAssertEqual(harness.store.notebooks[notebook]?.title, "Kinematics Renamed")
+        XCTAssertEqual(harness.controller.link?.title, "Kinematics Renamed")
+    }
+
     private struct Harness {
         var clock = ManualSyncClock()
         var store = InMemoryStore()

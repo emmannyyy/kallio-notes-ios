@@ -6,6 +6,9 @@ final class EraserTests: XCTestCase {
         let app = launchErase("erase-split")
         let debug = app.staticTexts["xw-debug"]
         app.buttons["tool-eraser"].tap()
+        if !app.buttons["eraser-standard"].waitForExistence(timeout: 1) {
+            app.buttons["tool-eraser"].tap()
+        }
         app.buttons["eraser-standard"].tap()
         XCTAssertTrue(waitUntil(debug) { report in
             report["tool"] as? String == "eraser" && report["eraserMode"] as? String == "standard"
@@ -25,6 +28,9 @@ final class EraserTests: XCTestCase {
         let app = launchErase("erase-split")
         let debug = app.staticTexts["xw-debug"]
         app.buttons["tool-eraser"].tap()
+        if !app.buttons["eraser-stroke"].waitForExistence(timeout: 1) {
+            app.buttons["tool-eraser"].tap()
+        }
         app.buttons["eraser-stroke"].tap()
         XCTAssertTrue(waitUntil(debug) { report in
             report["eraserMode"] as? String == "stroke"
@@ -60,6 +66,9 @@ final class EraserTests: XCTestCase {
         let repaints = number(before, "fullRepaints")
         let tileCount = number(before, "tileCount")
         app.buttons["tool-eraser"].tap()
+        if !app.buttons["eraser-stroke"].waitForExistence(timeout: 1) {
+            app.buttons["tool-eraser"].tap()
+        }
         app.buttons["eraser-stroke"].tap()
         app.buttons["run-replay"].tap()
         XCTAssertTrue(waitUntil(debug, timeout: 40) { report in

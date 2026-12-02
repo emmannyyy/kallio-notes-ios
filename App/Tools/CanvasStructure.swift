@@ -173,6 +173,7 @@ extension CanvasViewController {
     }
 
     func askDeleteLayer(_ page: Int, _ index: Int) {
+        guard document.pages.indices.contains(page), document.pages[page].layers.count > 1 else { return }
         confirm("Delete this layer?", confirmTitle: "Delete layer") { [weak self] in
             self?.applyDeleteLayer(page, index)
         }

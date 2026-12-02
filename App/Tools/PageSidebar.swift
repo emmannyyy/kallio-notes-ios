@@ -94,6 +94,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
     func reload() {
         deleteButton.isHidden = !selecting || selected.isEmpty
         selectButton.setTitle(selecting ? "Done" : "Select", for: .normal)
+        setNeedsLayout()
         collection.reloadData()
     }
 

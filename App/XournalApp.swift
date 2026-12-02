@@ -13,6 +13,12 @@ struct XournalApp: App {
         _ = XoppSyncInfo.module
         // A whiteboard is saved at its content size, which needs real text metrics.
         XoppWriter.boardTextMeasure = measureTextBox
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") {
+            UserDefaults.standard.set("0", forKey: AppSettings.latencyKey)
+        }
+        #endif
     }
 
     var body: some Scene {

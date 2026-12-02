@@ -3,6 +3,32 @@ import XCTest
 
 /// Shared helpers for Phase 2 Kallio Notes QA XCUITests.
 enum QAHelpers {
+    /// Keys the iPadOS 26 simulator drops before they reach the app when sent with XCUITest `typeKey`.
+    /// The DEBUG build maps Control+Option+Command+E/R/D onto the real Escape/Return/Backspace bindings
+    /// (`EditorKeyCommands.debugSystemKeyCommands`).
+    enum SystemKey: String {
+        case escape = "e"
+        case returnKey = "r"
+        case delete = "d"
+    }
+
+    private static let warmedApps = NSHashTable<XCUIApplication>.weakObjects()
+
+    /// `typeKey` that first wakes the simulated hardware keyboard: on the iPadOS 26 simulator the first
+    /// key sent after a launch with a modifier held never reaches the app. "q" has no binding.
+    static func typeKey(_ app: XCUIApplication, _ key: String, modifierFlags: XCUIElement.KeyModifierFlags = []) {
+        if !warmedApps.contains(app) {
+            app.typeKey("q", modifierFlags: [])
+            usleep(200_000)
+            warmedApps.add(app)
+        }
+        app.typeKey(key, modifierFlags: modifierFlags)
+    }
+
+    static func pressSystemKey(_ app: XCUIApplication, _ key: SystemKey) {
+        typeKey(app, key.rawValue, modifierFlags: [.control, .option, .command])
+    }
+
     static func json(_ raw: String) -> [String: Any] {
         guard let data = raw.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -48,6 +74,7 @@ enum QAHelpers {
         args.append(contentsOf: extra)
         app.launchArguments = args
         app.launch()
+        warmedApps.remove(app)
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 25), "Canvas debug bridge did not appear")
         XCTAssertTrue(waitUntil(debug, timeout: 25) { settledReady($0) }, debug.label)
@@ -62,6 +89,7 @@ enum QAHelpers {
         args.append(contentsOf: extra)
         app.launchArguments = args
         app.launch()
+        warmedApps.remove(app)
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 25), "Library did not appear")
         return app

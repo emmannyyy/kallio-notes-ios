@@ -16,7 +16,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     // MARK: - LIB-05: Rename & move an open notebook
 
     func testLIB05_RenameAndMoveOpenNotebookUpdatesTabAndSavesCleanly() {
-        XCTExpectFailure("Issue #42: Cloud flush of an open tab reverts notebook title after Library rename")
         let app = QAHelpers.launchLibrary(preview: true, reset: true)
         app.buttons["Open Kinematics worksheet"].tap()
         let debug = app.staticTexts["xw-debug"]
@@ -214,7 +213,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     // MARK: - PAG-05: Multi-select pages in sidebar + bulk delete in single Undo
 
     func testPAG05_SidebarMultiSelectBulkDeleteAndSingleUndo() {
-        XCTExpectFailure("Issue #40: PageSidebar multi-select Delete button stays collapsed to 0 pt height and unreachable")
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwMarkedPages", "1"])
         XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["writtenMarks"] as? String) == "1,2,3" }, debug.label)
 
@@ -347,7 +345,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testPAG16_SingleLayerDeleteButtonMustBeDisabled() {
-        XCTExpectFailure("Issue #41: Layer Delete button stays enabled when page has only 1 layer")
         let (app, _) = QAHelpers.launchCanvas()
         QAHelpers.openFileMenuItem(app, "Layers")
         let deleteOnly = app.buttons["Delete layer 1"]
@@ -608,7 +605,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     func testFND01_FindInDocumentShortcutOpensSearchBar() {
         XCTExpectFailure("Issue #56: Find in document (Cmd+F) is not implemented on iOS")
         let (app, _) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
-        app.typeKey("f", modifierFlags: .command)
+        QAHelpers.typeKey(app, "f", modifierFlags: .command)
         let findField = app.searchFields.firstMatch.exists
             ? app.searchFields.firstMatch
             : app.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'Find' OR label CONTAINS[c] 'Find'")).firstMatch

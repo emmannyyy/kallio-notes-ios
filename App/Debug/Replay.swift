@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 import XoppCore
 
@@ -318,3 +319,4 @@ enum StrokeReplay {
         return UInt8(clamping: number)
     }
 }
+#endif

@@ -5,7 +5,7 @@ import XoppRender
 import XoppSync
 
 /// The editor canvas. Builds page snapshots on the main thread and hands only those to the raster queue.
-final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
+final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     var session: DocumentSession?
     var document: XoppDocument
     let scrollView = DocumentScrollView()
@@ -25,12 +25,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var fingerDraws = false
     var publishHashes = false
     var tileEpoch = 0
+    #if DEBUG
     var replayDone = false
     var replayError: String?
     var replayStrokes: [ReplayStroke] = []
     var replayScript: String?
     var replayActionQueue: [String] = []
     var replayStep = 0
+    #endif
     var wetHold: (page: Int, tiles: Set<TileIndex>)?
     /// The previous stroke, parked on `heldLayer`, because a new stroke started while its tiles were in flight.
     var heldHold: (page: Int, tiles: Set<TileIndex>)?
@@ -61,6 +63,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var highlighterColor = Rgba(r: 255, g: 255, b: 0)
     var highlighterWidth = 8.5
     var highlighterStyle: LineStyle = .solid
+    var formulaColor = Rgba(r: 0, g: 0, b: 0)
     var inkColor: Rgba {
         get { editorTool == .highlighter ? highlighterColor : penColor }
         set {
@@ -95,9 +98,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     var focusPage: Int?
     var focusIndicator: Int?
     var lastStructureCenter = -1
+    #if DEBUG
     /// Page points the UI test samples after a move/undo. Empty unless a replay sets them.
     var inkProbes: [(x: Double, y: Double)] = []
     var scriptZoom = -1.0
+    #endif
     var previewRenders = 0
     var onPreviewStored: ((Int, CGImage) -> Void)?
     var holdShape = true
@@ -107,12 +112,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     let palm = PalmGuardController()
     let hover = HoverController()
     let hud = LatencyHUD()
+    #if DEBUG
     var replayPan: Double?
     var replayPanAgeMs = 100.0
-    let fingerButton = UIButton(type: .system)
     let runReplayButton = UIButton(type: .system)
+    #endif
+    let fingerButton = UIButton(type: .system)
     let forceRerenderButton = UIButton(type: .system)
     let ghostButton = UIButton(type: .system)
+    private let dismissToolbarFocusTap = UITapGestureRecognizer()
     private var holdWork: DispatchWorkItem?
     private var previewWork: DispatchWorkItem?
     private let indicator = UILabel()
@@ -217,8 +225,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         scrollView.onEvent = { [weak self] event in
             guard let self else { return }
-            if event == .scroll || event == .zooming, self.wetHold != nil || self.heldHold != nil {
-                self.dropHeldInk()
+            if event == .scroll || event == .zooming {
+                if EditorKeyCommands.typing(self.toolbar) {
+                    self.toolbar.endEditing(true)
+                }
+                if self.wetHold != nil || self.heldHold != nil {
+                    self.dropHeldInk()
+                }
             }
             self.selection?.viewportChanged()
             self.laserController?.viewportChanged()
@@ -261,6 +274,65 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             name: UIApplication.didReceiveMemoryWarningNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(settingsDidChange),
+            name: AppSettings.didChangeNotification,
+            object: nil
+        )
+        dismissToolbarFocusTap.addTarget(self, action: #selector(canvasTappedToDismissToolbarFocus))
+        dismissToolbarFocusTap.cancelsTouchesInView = false
+        dismissToolbarFocusTap.delegate = self
+        view.addGestureRecognizer(dismissToolbarFocusTap)
+    }
+
+    @objc private func canvasTappedToDismissToolbarFocus() {
+        if EditorKeyCommands.typing(toolbar) {
+            toolbar.endEditing(true)
+            becomeFirstResponder()
+        }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === dismissToolbarFocusTap else { return true }
+        guard EditorKeyCommands.typing(toolbar) else { return false }
+        let point = touch.location(in: toolbar)
+        return !toolbar.point(inside: point, with: nil)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === dismissToolbarFocusTap
+    }
+
+    @objc private func settingsDidChange() {
+        let settings = AppSettings.load()
+        setPenType(settings.penType, save: false)
+        setStabilizer(settings.stabilizer, save: false)
+        if settings.fingerDraws != fingerDraws {
+            setFingerDraws(settings.fingerDraws, save: false)
+        }
+        #if DEBUG
+        if settings.latencyHUD != showLatency {
+            showLatency = settings.latencyHUD
+            hud.setShown(showLatency)
+            toolbar.setOptions(
+                penType: penType,
+                stabilizer: stabilizerLevel,
+                fingerDraws: fingerDraws,
+                showLatency: showLatency
+            )
+            publishDebug()
+        }
+        #endif
+        let shouldHide = settings.hideToolbar
+        if toolbar.isHidden != shouldHide {
+            toolbar.isHidden = shouldHide
+            showToolbarButton.isHidden = !shouldHide
+            view.setNeedsLayout()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -388,6 +460,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         let tools = ToolState.load()
         setPenType(tools.penType, save: false)
         setStabilizer(tools.stabilizer, save: false)
+        #if DEBUG
+        let latency = AppSettings.load().latencyHUD
+        if latency != showLatency {
+            showLatency = latency
+            hud.setShown(latency)
+            toolbar.setOptions(penType: penType, stabilizer: stabilizerLevel, fingerDraws: fingerDraws, showLatency: latency)
+        }
+        #endif
         toolbar.setHistory(canUndo: coordinator?.canUndo ?? false, canRedo: coordinator?.canRedo ?? false)
         updateSaveBanner()
         becomeFirstResponder()
@@ -947,7 +1027,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         newPdfButton.frame = CGRect(x: 12, y: chromeY, width: 132, height: 32)
         debugDrawButton.frame = CGRect(x: 152, y: chromeY, width: 64, height: 32)
         fingerButton.frame = CGRect(x: 224, y: chromeY, width: 118, height: 32)
+        #if DEBUG
         runReplayButton.frame = CGRect(x: 350, y: chromeY, width: 88, height: 32)
+        #endif
         forceRerenderButton.frame = CGRect(x: 446, y: chromeY, width: 108, height: 32)
         ghostButton.frame = CGRect(x: 560, y: chromeY, width: 72, height: 32)
         memoryButton.frame = CGRect(x: 640, y: chromeY, width: 88, height: 32)
@@ -1260,7 +1342,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "savedGeneration": session?.savedGeneration ?? -1,
             "notebookId": session?.notebookId ?? "",
             "notebookTitle": session?.title ?? "",
-            "replayDone": replayDone,
             "rasterIdle": rasterizer.isIdle,
             "pinchTrackerApplies": scrollView.pinchTrackerApplies,
             "lastStrokePage": lastStrokePage,
@@ -1313,8 +1394,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "latexSource": latex?.dialogSource ?? "",
             "strokeX": firstStrokePoint()?.x ?? -1,
             "strokeY": firstStrokePoint()?.y ?? -1,
-            "replayScript": replayScript ?? "",
-            "replayStep": replayStep,
             "allowsIndirectPointer": strokeGesture.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)),
             "eraserPillVisible": !toolbar.pill.isHidden,
             "toolPopoverVisible": !toolbar.popover.isHidden,
@@ -1333,8 +1412,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "imagePixelH": images?.lastPixelH ?? 0,
             "imageBytes": images?.lastByteCount ?? 0,
             "selectGate": selection?.selectGate ?? "",
-            "inkBits": inkProbeBits(),
-            "scriptZoom": scriptZoom,
             "layerPage": layerPanel.isHidden ? -1 : layerPanel.pageIndex + 1,
             "laserActive": laserController?.isActive ?? false,
             "laserAnimating": laserController?.isAnimating ?? false,
@@ -1354,9 +1431,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         if document.pages.count <= 5 && elementCount() < 100 {
             payload["documentXMLHash"] = PixelHash.hex(document.saver.xml(document))
         }
+        #if DEBUG
+        payload["replayDone"] = replayDone
+        payload["replayScript"] = replayScript ?? ""
+        payload["replayStep"] = replayStep
+        payload["inkBits"] = inkProbeBits()
+        payload["scriptZoom"] = scriptZoom
         if let replayError {
             payload["replayError"] = replayError
         }
+        #endif
         if publishHashes {
             payload["tileHashes"] = tileHashes()
         }
@@ -1431,14 +1515,18 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         }
         view.addSubview(openingOverlay)
         style(fingerButton, title: "Finger draws", identifier: "finger-draws", action: #selector(toggleFingerDraws))
+        #if DEBUG
         style(runReplayButton, title: "Replay", identifier: "run-replay", action: #selector(runReplay))
+        #endif
         style(forceRerenderButton, title: "Rerender", identifier: "force-rerender", action: #selector(forceRerender))
         style(ghostButton, title: "Ghost", identifier: "ghost-check", action: #selector(runGhostCheck))
         style(memoryButton, title: "Memory", identifier: "debug-memory-warning", action: #selector(debugMemoryWarning))
         memoryButton.isHidden = !debug.uiTest
         let hideDebugChrome = ProcessInfo.processInfo.arguments.contains("-xwHideDebugChrome")
         fingerButton.isHidden = hideDebugChrome || !debug.uiTest
+        #if DEBUG
         runReplayButton.isHidden = true
+        #endif
         forceRerenderButton.isHidden = hideDebugChrome || !debug.uiTest
         ghostButton.isHidden = hideDebugChrome || !debug.uiTest
         memoryButton.isHidden = hideDebugChrome || !debug.uiTest
@@ -1453,7 +1541,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             debugDrawButton.isHidden = true
         }
         view.addSubview(fingerButton)
+        #if DEBUG
         view.addSubview(runReplayButton)
+        #endif
         view.addSubview(forceRerenderButton)
         view.addSubview(ghostButton)
         view.addSubview(memoryButton)
@@ -1591,8 +1681,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
 
     override var canBecomeFirstResponder: Bool { true }
 
+
     override var keyCommands: [UIKeyCommand]? {
-        if editorModal || EditorKeyCommands.typing(view) { return [] }
+        if editorModal { return [] }
+        if EditorKeyCommands.typing(view) {
+            #if DEBUG
+            return [EditorKeyCommands.escapeCommand()] + EditorKeyCommands.debugSystemKeyCommands()
+            #else
+            return [EditorKeyCommands.escapeCommand()]
+            #endif
+        }
         return EditorKeyCommands.commands()
     }
 
@@ -2488,3 +2586,4 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         publishDebug()
     }
 }
+

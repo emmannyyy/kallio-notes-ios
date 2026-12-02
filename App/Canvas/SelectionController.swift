@@ -78,7 +78,13 @@ final class SelectionController {
         canvas.view.addGestureRecognizer(recognizer)
         bar.onCopy = { [weak self] in self?.copy() }
         bar.onCut = { [weak self] in self?.cut() }
-        bar.onPaste = { [weak self] in self?.paste() }
+        bar.onPaste = { [weak self] in
+            if let canvas = self?.canvas {
+                canvas.pasteFromClipboard()
+            } else {
+                self?.paste()
+            }
+        }
         bar.onDuplicate = { [weak self] in self?.duplicate() }
         bar.onRotate = { [weak self] in self?.rotateBy90() }
         bar.onRecolour = { [weak self] in self?.recolour() }
@@ -258,7 +264,7 @@ final class SelectionController {
         board = copySelection(canvas.document, selection)
         boardUses = 0
         onBoardChange?(board)
-        bar.setPasteEnabled(!board.isEmpty)
+        bar.setPasteEnabled(!board.isEmpty || ClipboardService.shared.hasExternalPasteContent)
     }
 
     func cut() {
@@ -341,6 +347,7 @@ final class SelectionController {
         } catch {}
     }
 
+    #if DEBUG
     /// Palm then pencil, through the same decision the recogniser uses. The gate string is
     /// what a resting palm and a palm landing mid-drag do to the select state.
     func debugContacts(_ names: [String]) -> String {
@@ -354,12 +361,14 @@ final class SelectionController {
     func recordGate(_ text: String) {
         selectGate = text
     }
+    #endif
 
     func viewportChanged() {
         guard live == nil, selection != nil else { return }
         refreshChrome()
     }
 
+    #if DEBUG
     /// Rectangle around a known stroke, then a page-point drag. Used by the UI-test replay.
     func replaySelectAndDrag(page: Int, from: CGPoint, to: CGPoint, drag: CGPoint, steps: Int) {
         guard let canvas else { return }
@@ -463,6 +472,7 @@ final class SelectionController {
         _ = indexesInLasso(elements, poly, measure: measureTextBox)
         lassoMilliseconds = (CACurrentMediaTime() - start) * 1000
     }
+    #endif
 
     // MARK: - Live sprite
 
@@ -718,7 +728,7 @@ final class SelectionController {
         chrome.state.zoom = canvas.scrollView.zoomScale
         chrome.state.box = box
         placeBar(page: selection.pageIndex, box: box)
-        bar.setPasteEnabled(!board.isEmpty)
+        bar.setPasteEnabled(!board.isEmpty || ClipboardService.shared.hasExternalPasteContent)
         bar.isHidden = false
     }
 
@@ -853,6 +863,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         allowedTouchTypes = [
             NSNumber(value: UITouch.TouchType.pencil.rawValue),
             NSNumber(value: UITouch.TouchType.direct.rawValue),
+            NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
         ]
         cancelsTouchesInView = false
         delaysTouchesBegan = false
@@ -867,6 +878,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         other is UIPinchGestureRecognizer || other is UIPanGestureRecognizer
     }
 
+    #if DEBUG
     /// The decision `touchesBegan` makes, without a real touch. Used by the palm UI test.
     func debugApply(_ name: String) -> String {
         let contact: Contact
@@ -889,6 +901,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         trackedKind = nil
         armed = false
     }
+    #endif
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         for touch in touches {
@@ -938,7 +951,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         if accepts?(touch) == false { return .rejected }
         let palmSized = touch.type == .direct && Double(touch.majorRadius) * 2 >= palmSize
         if palmSized || (touch.type == .direct && rejects?(touch) == true) { return .palm }
-        return touch.type == .pencil ? .pencil : .finger
+        return (touch.type == .pencil || touch.type == .indirectPointer) ? .pencil : .finger
     }
 
     private func ingest(_ contact: Contact, touch: UITouch?, event: UIEvent?) -> String {
@@ -1001,7 +1014,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
 
     private func track(_ touch: UITouch, armNow: Bool) {
         tracked = touch
-        trackedKind = touch.type == .pencil ? .pencil : .finger
+        trackedKind = (touch.type == .pencil || touch.type == .indirectPointer) ? .pencil : .finger
         beganPoint = touch.location(in: view)
         beganAt = touch.timestamp
         if armNow { arm(touch) }

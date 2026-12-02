@@ -204,6 +204,17 @@ public final class CloudSyncController {
         noticeIsError = false
     }
 
+    /// Keeps the cloud link and any queued save aligned after a Library rename while open.
+    public func updateTitle(_ title: String) {
+        if var current = link {
+            current.title = title
+            link = current
+        }
+        for index in queue.indices {
+            queue[index].title = title
+        }
+    }
+
     private func scheduleRetry() {
         guard let armTimer else { return }
         cancelRetry()

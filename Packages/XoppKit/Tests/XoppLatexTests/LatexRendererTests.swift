@@ -1,3 +1,5 @@
+import CoreGraphics
+import ImageIO
 import XCTest
 import XoppCore
 @testable import XoppLatex
@@ -107,6 +109,39 @@ final class LatexRendererTests: XCTestCase {
                 XCTFail("\(source): \(message)")
             }
         }
+    }
+
+    func testFormulaRendersInRequestedColour() throws {
+        guard case .image(let raster) = LatexRenderer.render("E=mc^{2}", color: Rgba(r: 0xff, g: 0x00, b: 0x00)) else {
+            XCTFail("Expected rendered red formula")
+            return
+        }
+        guard let source = CGImageSourceCreateWithData(raster.png as CFData, nil),
+              let cg = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            XCTFail("Could not decode formula PNG")
+            return
+        }
+        var bytes = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let ctx = try XCTUnwrap(CGContext(
+            data: &bytes,
+            width: cg.width,
+            height: cg.height,
+            bitsPerComponent: 8,
+            bytesPerRow: cg.width * 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        var rSum = 0, bSum = 0, n = 0
+        for i in stride(from: 0, to: bytes.count, by: 4) where bytes[i + 3] > 128 {
+            let a = Int(bytes[i + 3])
+            rSum += min(255, Int(bytes[i]) * 255 / a)
+            bSum += min(255, Int(bytes[i + 2]) * 255 / a)
+            n += 1
+        }
+        XCTAssertGreaterThan(n, 10)
+        XCTAssertGreaterThan(rSum / n, bSum / n + 100)
     }
 
     private func raster(_ source: String) -> LatexRaster? {

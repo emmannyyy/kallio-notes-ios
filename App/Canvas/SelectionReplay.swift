@@ -1,3 +1,4 @@
+#if DEBUG
 import UIKit
 import XoppCore
 
@@ -188,3 +189,4 @@ enum SelectionReplay {
         canvas.commitStroke(stroke, pageIndex: 0)
     }
 }
+#endif

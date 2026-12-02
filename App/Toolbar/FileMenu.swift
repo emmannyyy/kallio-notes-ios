@@ -70,15 +70,19 @@ enum FileMenu {
         let finger = UIAction(title: "Finger draws", state: state.fingerDraws ? .on : .off) { _ in
             onFingerDraws(!state.fingerDraws)
         }
+        var penItems: [UIAction] = [fountain, ball, off, light, strong, finger]
+        #if DEBUG
         let latency = UIAction(title: "Latency HUD", state: state.showLatency ? .on : .off) { _ in
             onLatency(!state.showLatency)
         }
+        penItems.append(latency)
+        #endif
         var children: [UIMenuElement] = [files]
         if !isWhiteboard() {
             children.append(pagesMenu())
         }
         children.append(UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }))
-        children.append(UIMenu(title: "Pen", options: .displayInline, children: [fountain, ball, off, light, strong, finger, latency]))
+        children.append(UIMenu(title: "Pen", options: .displayInline, children: penItems))
         return UIMenu(title: "File", children: children)
     }
 

@@ -91,14 +91,14 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
             ("p", "pen"),
         ]
         for (key, expected) in bindings {
-            app.typeKey(key, modifierFlags: [])
+            QAHelpers.typeKey(app, key, modifierFlags: [])
             XCTAssertTrue(
                 QAHelpers.waitUntil(debug, timeout: 6) { $0["tool"] as? String == expected },
                 "KEY-01 key '\(key)' expected tool '\(expected)', got: \(debug.label)"
             )
         }
         // Holding Command modifier must not fire single-key shortcut.
-        app.typeKey("h", modifierFlags: .command)
+        QAHelpers.typeKey(app, "h", modifierFlags: .command)
         usleep(200_000)
         XCTAssertEqual(QAHelpers.json(debug.label)["tool"] as? String, "pen", "KEY-01 Cmd+H must not switch to highlighter")
     }
@@ -106,42 +106,40 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
     // MARK: - KEY-02 (Cmd+Z / Cmd+Shift+Z)
 
     func testKEY02_CommandZUndoesAndCommandShiftZRedoes() {
-        XCTExpectFailure("Issue #30: Cmd+Z / Cmd+Shift+Z lack wantsPriorityOverSystemBehavior on iPadOS 26")
         let (app, debug) = QAHelpers.launchCanvas()
         QAHelpers.enableFingerDraws(app, debug: debug)
         QAHelpers.dragCanvas(app)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0) == [1] }, debug.label)
 
-        app.typeKey("z", modifierFlags: .command)
+        QAHelpers.typeKey(app, "z", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0) == [0] }, debug.label)
 
-        app.typeKey("z", modifierFlags: [.command, .shift])
+        QAHelpers.typeKey(app, "z", modifierFlags: [.command, .shift])
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0) == [1] }, debug.label)
     }
 
     // MARK: - KEY-04 (Cmd+C, Cmd+V, Cmd+X, Delete)
 
     func testKEY04_CopyPasteCutAndDeleteKeyboardShortcuts() {
-        XCTExpectFailure("Issue #30: Cmd+C/V/X and Delete key commands lack wantsPriorityOverSystemBehavior on iPadOS 26")
         let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "select-ready"])
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "selected") == 1 }, debug.label)
 
         // Cmd+C then Cmd+V duplicates the selected stroke.
-        app.typeKey("c", modifierFlags: .command)
+        QAHelpers.typeKey(app, "c", modifierFlags: .command)
         usleep(150_000)
-        app.typeKey("v", modifierFlags: .command)
+        QAHelpers.typeKey(app, "v", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0) == [2] }, debug.label)
 
         // Delete removes the newly pasted (selected) stroke.
-        app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        QAHelpers.pressSystemKey(app, .delete)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0) == [1] }, debug.label)
 
         // Re-select and Cmd+X cuts it.
         app.buttons["run-replay"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "selected") >= 1 }, debug.label)
         let countBeforeCut = QAHelpers.strokes(QAHelpers.json(debug.label)).first ?? 0
-        app.typeKey("x", modifierFlags: .command)
+        QAHelpers.typeKey(app, "x", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) {
             (QAHelpers.strokes($0).first ?? -1) < countBeforeCut
         }, debug.label)
@@ -150,30 +148,28 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
     // MARK: - KEY-05 (Cmd+=, Cmd+-, Cmd+0 zoom)
 
     func testKEY05_ZoomKeyboardShortcutsInOutAndFit() {
-        XCTExpectFailure("Issue #30: Cmd+=/−/0 zoom key commands lack wantsPriorityOverSystemBehavior on iPadOS 26")
         let (app, debug) = QAHelpers.launchCanvas()
         let fitZoom = QAHelpers.number(QAHelpers.json(debug.label), "zoom")
         XCTAssertGreaterThan(fitZoom, 0.2)
 
-        app.typeKey("=", modifierFlags: .command)
+        QAHelpers.typeKey(app, "=", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.number($0, "zoom") > fitZoom + 0.05 }, debug.label)
         let zoomedIn = QAHelpers.number(QAHelpers.json(debug.label), "zoom")
 
-        app.typeKey("-", modifierFlags: .command)
+        QAHelpers.typeKey(app, "-", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.number($0, "zoom") < zoomedIn - 0.05 }, debug.label)
 
-        app.typeKey("=", modifierFlags: .command)
-        app.typeKey("=", modifierFlags: .command)
+        QAHelpers.typeKey(app, "=", modifierFlags: .command)
+        QAHelpers.typeKey(app, "=", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.number($0, "zoom") > fitZoom + 0.1 }, debug.label)
 
-        app.typeKey("0", modifierFlags: .command)
+        QAHelpers.typeKey(app, "0", modifierFlags: .command)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { abs(QAHelpers.number($0, "zoom") - fitZoom) < 0.04 }, debug.label)
     }
 
     // MARK: - KEY-03 (Missing Cmd+W / Cmd+T / Cmd+S)
 
     func testKEY03_CommandWClosesActiveTab() {
-        XCTExpectFailure("Issue #31: Cmd+W/T/N/Shift+N/S shortcuts are not registered in EditorKeyCommands")
         let app = QAHelpers.launchLibrary(preview: true, reset: true)
         let card = app.buttons["Open Kinematics worksheet"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
@@ -182,7 +178,7 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.settledReady($0) })
 
-        app.typeKey("w", modifierFlags: .command)
+        QAHelpers.typeKey(app, "w", modifierFlags: .command)
         XCTAssertTrue(
             app.buttons["new-notebook"].waitForExistence(timeout: 4),
             "KEY-03: Cmd+W must close the active tab"
@@ -194,7 +190,7 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
     func testKEY06_QuestionMarkOpensKeyboardShortcutsCheatsheet() {
         XCTExpectFailure("Issue #57: Keyboard shortcuts cheatsheet ('?') is not implemented on iOS")
         let (app, _) = QAHelpers.launchCanvas()
-        app.typeKey("?", modifierFlags: .shift)
+        QAHelpers.typeKey(app, "?", modifierFlags: .shift)
         let cheatsheet = app.staticTexts["Keyboard shortcuts"].waitForExistence(timeout: 3)
             || app.navigationBars["Keyboard shortcuts"].exists
             || app.otherElements["shortcuts-sheet"].exists
@@ -254,12 +250,11 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "page") == 4 }, debug.label)
 
         // Focus returned to editor: single-key shortcut works right away.
-        app.typeKey("h", modifierFlags: [])
+        QAHelpers.typeKey(app, "h", modifierFlags: [])
         XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 6) { $0["tool"] as? String == "highlighter" }, debug.label)
     }
 
     func testZOM07_PageJumpViaHardwareReturnKey() {
-        XCTExpectFailure("Issue #39: PageJumpField ignores hardware keyboard Return key")
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPages", "6"])
         let field = app.textFields["Go to page"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
@@ -274,11 +269,10 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
     // MARK: - A11-02 (Escape dismisses popovers and dialogs)
 
     func testA1102_EscapeDismissesSharePopover() {
-        XCTExpectFailure("Issue #30: Escape key command lacks wantsPriorityOverSystemBehavior on iPadOS 26")
         let (app, _) = QAHelpers.launchCanvas()
         app.buttons["toolbar-share"].tap()
         XCTAssertTrue(app.buttons["share-action-pdf"].waitForExistence(timeout: 5))
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        QAHelpers.pressSystemKey(app, .escape)
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons["share-action-pdf"])], timeout: 5),
@@ -287,17 +281,25 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
     }
 
     func testA1102_EscapeDismissesPenOptionsPopoverAndMoreToolsMenu() {
-        XCTExpectFailure("Issue #32: Escape only closes Share menu and ignores ToolPopover/MoreTools/OptionsPill/panels")
         let (app, _) = QAHelpers.launchCanvas()
         // Open Pen options popover, then press Escape.
         app.buttons["tool-pen"].tap()
         XCTAssertTrue(app.buttons["pen-fountain"].waitForExistence(timeout: 5))
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        QAHelpers.pressSystemKey(app, .escape)
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons["pen-fountain"])], timeout: 3),
             .completed,
             "A11-02: Escape must dismiss Pen options popover"
+        )
+        // Open More tools popover, then press Escape.
+        app.buttons["more-tools"].tap()
+        XCTAssertTrue(app.buttons["tool-laser"].waitForExistence(timeout: 5))
+        QAHelpers.pressSystemKey(app, .escape)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons["tool-laser"])], timeout: 3),
+            .completed,
+            "A11-02: Escape must dismiss More tools popover"
         )
     }
 

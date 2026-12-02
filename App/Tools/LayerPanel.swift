@@ -119,7 +119,7 @@ final class LayerPanel: UIView, UITextFieldDelegate {
         row.addSubview(chip("Rename", label: "Rename layer \(number)", index: index, action: #selector(renameTapped(_:)), enabled: true))
         row.addSubview(chip("Up", label: "Move layer \(number) up", index: index, action: #selector(upTapped(_:)), enabled: index < count - 1))
         row.addSubview(chip("Down", label: "Move layer \(number) down", index: index, action: #selector(downTapped(_:)), enabled: index > 0))
-        row.addSubview(chip("Delete", label: "Delete layer \(number)", index: index, action: #selector(deleteTapped(_:)), enabled: true))
+        row.addSubview(chip("Delete", label: "Delete layer \(number)", index: index, action: #selector(deleteTapped(_:)), enabled: count > 1))
         return row
     }
 

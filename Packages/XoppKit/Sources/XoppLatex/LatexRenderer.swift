@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import SwiftMath
 import UniformTypeIdentifiers
+import XoppCore
 
 #if canImport(UIKit)
 import UIKit
@@ -49,12 +50,17 @@ public enum LatexRenderer {
         return text
     }
 
-    public static func render(_ source: String) -> LatexRenderResult {
+    public static func render(_ source: String, color ink: Rgba = Rgba(r: 0, g: 0, b: 0)) -> LatexRenderResult {
         if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .failure("Type a formula")
         }
         let prepared = prepare(source)
-        let color = MTColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let color = MTColor(
+            red: CGFloat(ink.r) / 255,
+            green: CGFloat(ink.g) / 255,
+            blue: CGFloat(ink.b) / 255,
+            alpha: CGFloat(ink.a) / 255
+        )
         let math = MTMathImage(
             latex: prepared,
             fontSize: fontSize,

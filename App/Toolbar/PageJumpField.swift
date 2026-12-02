@@ -16,6 +16,7 @@ final class PageJumpField: UIView, UITextFieldDelegate {
         field.textColor = BarChrome.ink
         field.textAlignment = .center
         field.keyboardType = .numberPad
+        field.returnKeyType = .go
         field.delegate = self
         field.accessibilityLabel = "Go to page"
         field.backgroundColor = BarChrome.pressed
@@ -60,6 +61,23 @@ final class PageJumpField: UIView, UITextFieldDelegate {
 
     func textFieldDidEndEditing(_ textField: UITextField) {
         commit()
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        commit()
+        return false
+    }
+
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        if string.contains("\n") || string.contains("\r") {
+            let clean = string.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            if !clean.isEmpty, let current = textField.text as NSString? {
+                textField.text = current.replacingCharacters(in: range, with: clean)
+            }
+            commit()
+            return false
+        }
+        return true
     }
 
     @objc private func commit() {
