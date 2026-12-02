@@ -8,12 +8,13 @@ final class AccessGateTests: XCTestCase {
             "-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1", "-xwUnconfigured", "1",
         ]
         app.launch()
-        let open = app.buttons["open-a-pdf"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20))
-        XCTAssertEqual(open.label, "Open a PDF")
-        XCTAssertTrue(app.buttons["new-notebook"].exists)
+        // Opening a PDF lives in the + New menu (one clean header row, UI_SPEC §7).
+        let newMenu = app.buttons["new-notebook"]
+        XCTAssertTrue(newMenu.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["sign-in-google"].exists)
         XCTAssertFalse(app.staticTexts["access-checking"].exists)
+        newMenu.tap()
+        XCTAssertTrue(app.buttons["Notebook from a PDF"].waitForExistence(timeout: 5))
     }
 
     func testConfiguredShowsGoogleSignInWithoutStartingIt() {
@@ -25,8 +26,9 @@ final class AccessGateTests: XCTestCase {
         let signIn = app.buttons["sign-in-google"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 20))
         XCTAssertEqual(signIn.label, "Sign in with Google")
-        XCTAssertTrue(app.buttons["open-a-pdf"].exists)
         XCTAssertTrue(app.buttons["new-notebook"].exists)
+        // Sign in sits in the same header row as + New, not on a second row below it.
+        XCTAssertEqual(signIn.frame.midY, app.buttons["new-notebook"].frame.midY, accuracy: 4)
         XCTAssertFalse(app.staticTexts["access-checking"].exists)
     }
 }

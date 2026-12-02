@@ -116,6 +116,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     private var holdWork: DispatchWorkItem?
     private var previewWork: DispatchWorkItem?
     private let indicator = UILabel()
+    let splineBar = SplineFinishBar()
+    /// Double-tap finishes a tap-built spline. Enabled only while one is in progress.
+    let splineDoubleTap = UITapGestureRecognizer()
     private let newPdfButton = UIButton(type: .system)
     private let pickPdfButton = UIButton(type: .system)
     private let dismissMissingButton = UIButton(type: .system)
@@ -396,6 +399,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
     func willDeactivateTab() {
         guard isViewLoaded else { return }
         textTool?.commit()
+        finishSpline(keep: true)
         toolbar.closeShareMenu()
         toolbar.closePresetEditors()
         laserController?.clear()
@@ -916,6 +920,14 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
         toolbar.frame = CGRect(x: 0, y: top, width: width, height: EditorToolbar.barHeight)
         shareScrim.frame = view.bounds
+        let splineSize = splineBar.sizeThatFits(view.bounds.size)
+        let splineTop = top + (toolbar.isHidden ? 12 : EditorToolbar.barHeight + 12) + missingStripHeight
+        splineBar.frame = CGRect(
+            x: (width - splineSize.width) / 2,
+            y: splineTop,
+            width: splineSize.width,
+            height: splineSize.height
+        )
         let stripTop = top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
         let stripHeight = missingStripHeight
         missingStrip.frame = CGRect(x: 0, y: stripTop, width: width, height: stripHeight)
@@ -1171,6 +1183,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
             "canUndo": coordinator?.canUndo ?? false,
             "canRedo": coordinator?.canRedo ?? false,
             "tool": editorTool.rawValue,
+            "splineActive": shapeTool?.hasActiveSpline ?? false,
+            "splineBarVisible": !splineBar.isHidden,
             "eraserMode": eraser?.mode.rawValue ?? EraserMode.stroke.rawValue,
             "eraserWidth": eraser?.width ?? 8.5,
             "penColor": colorToHex(penColor),
@@ -1428,12 +1442,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         forceRerenderButton.isHidden = hideDebugChrome || !debug.uiTest
         ghostButton.isHidden = hideDebugChrome || !debug.uiTest
         memoryButton.isHidden = hideDebugChrome || !debug.uiTest
+        // The old floating New from PDF / Export PDF / Print / Share buttons are test-only seams now:
+        // those actions live in the toolbar File menu and Share popover. Users never see them.
+        let legacyChrome = debug.uiTest && !hideDebugChrome
+        newPdfButton.isHidden = !legacyChrome
+        exportButton.isHidden = !legacyChrome
+        printButton.isHidden = !legacyChrome
+        shareButton.isHidden = !legacyChrome
         if hideDebugChrome {
-            newPdfButton.isHidden = true
             debugDrawButton.isHidden = true
-            exportButton.isHidden = true
-            printButton.isHidden = true
-            shareButton.isHidden = true
         }
         view.addSubview(fingerButton)
         view.addSubview(runReplayButton)
@@ -1445,6 +1462,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate {
         shareScrim.addTarget(self, action: #selector(dismissShareMenu), for: .touchUpInside)
         view.addSubview(shareScrim)
         view.addSubview(shareBanner)
+        view.addSubview(splineBar)
         view.addSubview(toolbar)
         showToolbarButton.setImage(ToolbarIcon.show, for: .normal)
         showToolbarButton.tintColor = BarChrome.ink

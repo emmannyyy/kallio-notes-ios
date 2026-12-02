@@ -132,9 +132,25 @@ extension CanvasViewController {
             )
         }
         shapeTool.onClear = { [weak self] in self?.pipeline.cancel() }
+        shapeTool.onSplineActive = { [weak self] active in self?.setSplineBarVisible(active) }
+        splineBar.onDone = { [weak self] in self?.finishSpline(keep: true) }
+        splineBar.onCancel = { [weak self] in self?.finishSpline(keep: false) }
+        splineDoubleTap.numberOfTapsRequired = 2
+        splineDoubleTap.cancelsTouchesInView = false
+        splineDoubleTap.delaysTouchesBegan = false
+        splineDoubleTap.delaysTouchesEnded = false
+        splineDoubleTap.delegate = SimultaneousGestureDelegate.shared
+        splineDoubleTap.isEnabled = false
+        splineDoubleTap.addTarget(self, action: #selector(splineDoubleTapped))
+        view.addGestureRecognizer(splineDoubleTap)
         rulerController = RulerController()
         toolbar.onRuler = { [weak self] _ in self?.toggleRuler() }
-        toolbar.onShape = { [weak self] kind in self?.shapeTool.kind = kind }
+        toolbar.onShape = { [weak self] kind in
+            guard let self else { return }
+            // Picking another shape keeps the curve built so far.
+            if kind != self.shapeTool.kind { self.finishSpline(keep: true) }
+            self.shapeTool.kind = kind
+        }
         toolbar.onHighlightShape = { [weak self] kind in self?.shapeTool.highlight = kind }
         let tools = ToolState.load()
         squiggleEnabled = storedSquiggle()
@@ -589,7 +605,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is MoreToolsPopover || item is SelectionActionBar || item is LatexDialog { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is MoreToolsPopover || item is SelectionActionBar || item is LatexDialog || item is SplineFinishBar { return true }
             if item === self.view { break }
             current = item.superview
         }
@@ -1328,6 +1344,8 @@ extension CanvasViewController {
 
     func setEditorTool(_ tool: CanvasTool) {
         guard !penDown else { return }
+        // Leaving Shapes keeps an in-progress spline rather than discarding it (#36).
+        if tool != editorTool { finishSpline(keep: true) }
         if tool != editorTool {
             previousEditorTool = editorTool
         }
@@ -1408,9 +1426,34 @@ extension CanvasViewController {
 
     @objc func keyEscape() {
         guard !EditorKeyCommands.typing(view) else { return }
+        if shapeTool?.hasActiveSpline == true {
+            finishSpline(keep: false)
+            return
+        }
         if toolbar.isShareMenuOpen {
             toolbar.closeShareMenu()
         }
+    }
+
+    /// Ends a tap-built spline: `keep` commits it (two points or more), otherwise it is discarded.
+    func finishSpline(keep: Bool) {
+        guard shapeTool?.hasActiveSpline == true else { return }
+        shapeTool.finishSpline(keep: keep)
+        publishDebug()
+    }
+
+    @objc func splineDoubleTapped() {
+        // The first tap of the pair already placed the last point through the ink path.
+        finishSpline(keep: true)
+    }
+
+    func setSplineBarVisible(_ visible: Bool) {
+        splineDoubleTap.isEnabled = visible
+        guard splineBar.isHidden == visible else { return }
+        splineBar.isHidden = !visible
+        if visible { view.bringSubviewToFront(splineBar) }
+        view.setNeedsLayout()
+        publishDebug()
     }
 
     @objc func keyPen() { keyTool(.pen) }
@@ -1608,5 +1651,27 @@ extension CanvasViewController {
             }
         }
         return hashes
+    }
+}
+
+/// Lets a helper recogniser (spline double-tap) run alongside the ink and scroll recognisers.
+final class SimultaneousGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    static let shared = SimultaneousGestureDelegate()
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // Never on toolbar chrome or the spline pill itself.
+        var current: UIView? = touch.view
+        while let item = current {
+            if item is UIControl || item is EditorToolbar || item is SplineFinishBar { return false }
+            current = item.superview
+        }
+        return true
     }
 }

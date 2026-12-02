@@ -28,15 +28,13 @@ struct LibraryScreen: View {
             let collapsed = proxy.size.width < 1100 || (proxy.size.height > proxy.size.width && proxy.size.width < 1400)
             HStack(spacing: 0) {
                 if !collapsed || sidebarOpen {
-                    LibrarySidebar(store: store, scheme: scheme) {
+                    LibrarySidebar(store: store, scheme: scheme, collapsible: collapsed, onSettings: onSettings) {
                         sidebarOpen = false
                     }
                     .overlay(alignment: .trailing) { Rectangle().fill(LibraryPalette.line(scheme)).frame(width: 1) }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    topBar(collapsed: collapsed)
-                    createRow
-                    LandingView(model: model, cloud: cloudChrome)
+                    topBar(collapsed: collapsed, width: proxy.size.width)
                     notices
                     ScrollView {
                         content
@@ -146,94 +144,122 @@ struct LibraryScreen: View {
         )
     }
 
-    private var createRow: some View {
-        HStack(spacing: 12) {
-            Menu {
-                Button("Notebook from a PDF") { model.newFromPDF() }
-                    .accessibilityIdentifier("new-from-pdf")
-                Button("Blank notebook") { showBlankSheet = true }
-                    .accessibilityIdentifier("new-blank")
-                Button("Whiteboard") { model.newWhiteboard() }
-                    .accessibilityIdentifier("new-whiteboard")
-                Button("Notebook from photos") { showPhotosSheet = true }
-                    .accessibilityIdentifier("new-from-photos")
-                Divider()
-                Button("New folder") {
-                    folderName = ""
-                    newFolder = true
-                }
-                .accessibilityIdentifier("new-folder")
-            } label: {
-                Label("New", systemImage: "plus")
+    private var newMenu: some View {
+        Menu {
+            Button("Notebook from a PDF") { model.newFromPDF() }
+                .accessibilityIdentifier("new-from-pdf")
+            Button("Blank notebook") { showBlankSheet = true }
+                .accessibilityIdentifier("new-blank")
+            Button("Whiteboard") { model.newWhiteboard() }
+                .accessibilityIdentifier("new-whiteboard")
+            Button("Notebook from photos") { showPhotosSheet = true }
+                .accessibilityIdentifier("new-from-photos")
+            Divider()
+            Button("New folder") {
+                folderName = ""
+                newFolder = true
             }
-            .buttonStyle(.borderedProminent)
-            .accessibilityIdentifier("new-notebook")
-            Menu {
-                Button("Import from Xournal++") {
-                    showImportXournal = true
-                }
-                .accessibilityIdentifier("import-xournalpp")
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
+            .accessibilityIdentifier("new-folder")
+        } label: {
+            HStack(spacing: 4) {
+                KallioGlyph(icon: .plus, size: 16)
+                Text("New").font(.subheadline.weight(.semibold))
             }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("library-more")
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(Capsule().fill(LibraryPalette.accent(scheme)))
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, 16)
+        .accessibilityLabel("New")
+        .accessibilityIdentifier("new-notebook")
     }
 
-    private func topBar(collapsed: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+    private var moreMenu: some View {
+        Menu {
+            Button("Import from Xournal++") {
+                showImportXournal = true
+            }
+            .accessibilityIdentifier("import-xournalpp")
+        } label: {
+            pill { KallioGlyph(icon: .more, size: 18) }
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("library-more")
+    }
+
+    /// Outlined 36 pt pill (44 pt hit area) used for the header's secondary controls.
+    private func pill<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .foregroundStyle(LibraryPalette.text(scheme))
+            .padding(.horizontal, 10)
+            .frame(minWidth: 36, minHeight: 36)
+            .background(Capsule().fill(LibraryPalette.card(scheme)))
+            .overlay(Capsule().strokeBorder(LibraryPalette.line(scheme), lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    /// One row (UI_SPEC §7): sidebar toggle | title | search | sort | grid/list | Select | + New | More |
+    /// account. Narrow widths (phone, Split View) move the search field to its own row.
+    private func topBar(collapsed: Bool, width: CGFloat) -> some View {
+        let narrow = width < 700
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
                 if collapsed {
-                    Button("Show sidebar") { sidebarOpen = true }
-                        .accessibilityLabel("Show sidebar")
+                    Button { sidebarOpen.toggle() } label: {
+                        KallioGlyph(icon: .sidebar, size: 20)
+                            .foregroundStyle(LibraryPalette.text(scheme))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(sidebarOpen ? "Hide sidebar" : "Show sidebar")
+                    .accessibilityIdentifier("sidebar-toggle")
                 }
                 crumbs
-                Spacer()
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
+                if !narrow { searchField.frame(minWidth: 120, idealWidth: 220, maxWidth: 240) }
+                if store.selecting, !store.selection.isEmpty {
+                    bulkActions
+                } else {
+                    sortMenu
+                    viewToggle
+                }
+                Button { toggleSelecting() } label: {
+                    pill { Text(store.selecting ? "Done" : "Select").font(.subheadline.weight(.medium)) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(store.selecting ? "Done" : "Select")
+                newMenu
+                moreMenu
+                accountControl
                 if !model.tabs.isEmpty {
-                    Button {
-                        model.returnToEditor()
-                    } label: {
-                        Label(
-                            model.tabs.count == 1 ? "Open tab" : "Open tabs (\(model.tabs.count))",
-                            systemImage: "rectangle.stack"
-                        )
+                    Button { model.returnToEditor() } label: {
+                        pill {
+                            HStack(spacing: 4) {
+                                KallioGlyph(icon: .tabs, size: 18)
+                                if model.tabs.count > 1 {
+                                    Text("\(model.tabs.count)").font(.subheadline.weight(.semibold))
+                                }
+                            }
+                        }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.tabs.count == 1 ? "Open tab" : "Open tabs (\(model.tabs.count))")
                     .accessibilityIdentifier("return-to-editor")
                 }
-                Button("Settings") { onSettings() }
+                if collapsed && !sidebarOpen {
+                    Button { onSettings() } label: {
+                        KallioGlyph(icon: .settings, size: 20)
+                            .foregroundStyle(LibraryPalette.text(scheme))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Settings")
                     .accessibilityIdentifier("open-settings")
-                CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable) {
-                    cloud.saveToCloud()
-                }
-            }
-            HStack(spacing: 8) {
-                TextField("Search", text: Binding(get: { store.query }, set: { store.query = $0 }))
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Search")
-                Menu("Sort") {
-                    Button("Modified") { store.sort = .modified }
-                    Button("Name") { store.sort = .name }
-                    Button("Created") { store.sort = .created }
-                }
-                .accessibilityIdentifier("sort-menu")
-                Button(store.viewMode == .grid ? "List view" : "Grid view") {
-                    store.setView(store.viewMode == .grid ? .list : .grid)
-                }
-                .accessibilityLabel(store.viewMode == .grid ? "List view" : "Grid view")
-                Button(store.selecting ? "Done" : "Select") {
-                    store.selecting.toggle()
-                    store.selection.removeAll()
-                }
-                if store.selecting, !store.selection.isEmpty {
-                    Button("Star") { store.setStarred(Array(store.selection), true) }
-                        .accessibilityIdentifier("bulk-star")
-                    Button("Move") { moving = Array(store.selection) }
-                        .accessibilityIdentifier("bulk-move")
-                    Button("Trash") { store.trash(Array(store.selection)) }
-                        .accessibilityIdentifier("bulk-trash")
                 }
                 if ProcessInfo.processInfo.arguments.contains("-xwAccountSwitch") {
                     Button("Switch account") {
@@ -242,9 +268,96 @@ struct LibraryScreen: View {
                     .accessibilityIdentifier("switch-preview-account")
                 }
             }
+            if narrow { searchField }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+        .padding(.horizontal, collapsed ? 8 : 16)
+        .padding(.top, 10)
+    }
+
+    private func toggleSelecting() {
+        store.selecting.toggle()
+        store.selection.removeAll()
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            KallioGlyph(icon: .search, size: 16)
+                .foregroundStyle(LibraryPalette.muted(scheme))
+            TextField("Search", text: Binding(get: { store.query }, set: { store.query = $0 }))
+                .textFieldStyle(.plain)
+                .accessibilityLabel("Search")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(Capsule().fill(LibraryPalette.card(scheme)))
+        .overlay(Capsule().strokeBorder(LibraryPalette.line(scheme), lineWidth: 1))
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Button("Modified") { store.sort = .modified }
+            Button("Name") { store.sort = .name }
+            Button("Created") { store.sort = .created }
+        } label: {
+            pill { KallioGlyph(icon: .sort, size: 18) }
+        }
+        .accessibilityLabel("Sort")
+        .accessibilityIdentifier("sort-menu")
+    }
+
+    private var viewToggle: some View {
+        Button {
+            store.setView(store.viewMode == .grid ? .list : .grid)
+        } label: {
+            pill { KallioGlyph(icon: store.viewMode == .grid ? .list : .grid, size: 18) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(store.viewMode == .grid ? "List view" : "Grid view")
+    }
+
+    private var bulkActions: some View {
+        HStack(spacing: 6) {
+            Button { store.setStarred(Array(store.selection), true) } label: {
+                pill { KallioGlyph(icon: .star, size: 18) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Star")
+            .accessibilityIdentifier("bulk-star")
+            Button { moving = Array(store.selection) } label: {
+                pill { Text("Move").font(.subheadline.weight(.medium)) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Move")
+            .accessibilityIdentifier("bulk-move")
+            Button { store.trash(Array(store.selection)) } label: {
+                pill { KallioGlyph(icon: .trash, size: 18) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Trash")
+            .accessibilityIdentifier("bulk-trash")
+        }
+    }
+
+    /// Signed out: a compact Sign in button. Signed in: the cloud status chip. Sign out lives in Settings.
+    @ViewBuilder
+    private var accountControl: some View {
+        if cloudChrome?.showSignIn == true {
+            Button { cloudChrome?.onSignIn() } label: {
+                pill {
+                    HStack(spacing: 4) {
+                        KallioGlyph(icon: .cloud, size: 18)
+                        Text("Sign in").font(.subheadline.weight(.medium))
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Sign in with Google")
+            .accessibilityIdentifier("sign-in-google")
+        } else {
+            CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable) {
+                cloud.saveToCloud()
+            }
+        }
     }
 
     private var crumbs: some View {
