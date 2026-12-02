@@ -136,9 +136,14 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.buttons["preset-size-0"].waitForExistence(timeout: 8))
         app.buttons["tool-eraser"].tap()
         let before = number(json(debug.label), "eraserWidth")
-        app.buttons["preset-size-2"].tap()
+        let penBefore = number(json(debug.label), "penWidth")
+        // UI_SPEC §5: the pen favourites are not shown (or tappable) for the Eraser, so they
+        // can't change either width; the slot keeps its space.
+        XCTAssertTrue(waitUntil(debug) { $0["tool"] as? String == "eraser" }, debug.label)
+        let size = app.buttons["preset-size-2"]
+        XCTAssertFalse(size.exists && size.isHittable, "Pen size favourites must be hidden for the Eraser")
         XCTAssertEqual(number(json(debug.label), "eraserWidth"), before, accuracy: 0.001)
-        XCTAssertEqual(number(json(debug.label), "penWidth"), 2.26, accuracy: 0.001)
+        XCTAssertEqual(number(json(debug.label), "penWidth"), penBefore, accuracy: 0.001)
     }
 
     func testCaptureToolbarScreenshots() throws {
@@ -217,7 +222,9 @@ final class ToolbarTests: XCTestCase {
         let optional: Set<String> = []
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {
-            let button = app.buttons[identifier]
+            // The cloud chip is a status (static text) when there is nothing to save.
+            let button = identifier == "cloud-status"
+                ? app.descendants(matching: .any)[identifier].firstMatch : app.buttons[identifier]
             if optional.contains(identifier), !button.exists { continue }
             XCTAssertTrue(button.exists && button.isHittable, identifier)
             let frame = button.frame.insetBy(dx: 1, dy: 1)

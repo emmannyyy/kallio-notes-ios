@@ -103,10 +103,13 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
         // Seed stroke with blue first? Note select-ready uses current penColor; switch back to black after seed.
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
         XCTAssertTrue(app.buttons["selection-recolour"].waitForExistence(timeout: 5))
-        // Pick black preset (preset-color-1) while selected, then tap Recolour.
-        app.buttons["preset-color-1"].tap()
+        // Favourites are hidden for Select (UI_SPEC §5): pick Black in the Select options pill
+        // (open while Select is active; a tap on Select reopens it), which recolours the selection.
+        let black = app.buttons["select-color-0"]
+        if !black.waitForExistence(timeout: 2) { app.buttons["tool-select"].tap() }
+        XCTAssertTrue(black.waitForExistence(timeout: 4))
+        black.tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["penColor"] as? String) == "#000000" }, debug.label)
-        app.buttons["selection-recolour"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) {
             QAHelpers.strokeFacts($0).first?["color"] as? String == "#000000"
         }, debug.label)

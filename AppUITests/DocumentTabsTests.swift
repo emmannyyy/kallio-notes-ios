@@ -399,7 +399,8 @@ final class DocumentTabsTests: XCTestCase {
         ]
         var toolbarFrames: [(String, CGRect)] = []
         for id in toolbarIds {
-            let button = app.buttons[id]
+            // The cloud chip is a status (static text) when there is nothing to save.
+            let button = id == "cloud-status" ? app.descendants(matching: .any)[id].firstMatch : app.buttons[id]
             XCTAssertTrue(button.exists && button.isHittable, "Toolbar button missing or not hittable: \(id)")
             let rect = button.frame.insetBy(dx: 1, dy: 1)
             for (other, otherRect) in toolbarFrames where rect.intersects(otherRect) {

@@ -246,6 +246,14 @@ extension CanvasViewController {
         FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
         FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
         FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
+        toolbar.onSelectColor = { [weak self] color in
+            // Picks the pen colour and recolours the selection in one undo step (SEL-08).
+            guard let self, !self.penDown else { return }
+            self.penColor = color
+            self.saveInk()
+            self.selection.recolour()
+            self.publishDebug()
+        }
         toolbar.onSelectMode = { [weak self] lasso in
             self?.selection.mode = lasso ? .lasso : .rect
             self?.toolbar.selectLasso = lasso

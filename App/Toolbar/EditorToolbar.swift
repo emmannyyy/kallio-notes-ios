@@ -44,6 +44,7 @@ final class EditorToolbar: UIView {
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
+    var onSelectColor: ((Rgba) -> Void)?
     var onFormula: (() -> Void)?
     private(set) var textFont = TextFonts.default
     private(set) var textSize = TextFonts.defaultSize
@@ -174,6 +175,7 @@ final class EditorToolbar: UIView {
             self?.textColor = color
             self?.onTextColor?(color)
         }
+        pill.onSelectColor = { [weak self] color in self?.onSelectColor?(color) }
         pill.onFormula = { [weak self] in self?.onFormula?() }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }

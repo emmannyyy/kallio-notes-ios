@@ -8,6 +8,8 @@ final class OptionsPill: UIView {
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
+    /// Select tool: recolour the selection (SEL-08; web keeps this in the Select options too).
+    var onSelectColor: ((Rgba) -> Void)?
     var onFormula: (() -> Void)?
     let whole = UIButton(type: .system)
     let split = UIButton(type: .system)
@@ -133,7 +135,9 @@ final class OptionsPill: UIView {
         lasso.isHidden = false
         mark(rect, on: !on)
         mark(lasso, on: on)
+        showColors(identifierPrefix: "select-color")
         accessibilityLabel = "Select options"
+        setNeedsLayout()
     }
 
     func showNote(_ text: String) {
@@ -161,6 +165,7 @@ final class OptionsPill: UIView {
         lasso.isHidden = true
         note.isHidden = true
         showChoices(text: true)
+        for (index, button) in colorButtons.enumerated() { button.accessibilityIdentifier = "text-color-\(index)" }
         refreshText()
         accessibilityLabel = "Text options"
         setNeedsLayout()
@@ -171,6 +176,7 @@ final class OptionsPill: UIView {
             return CGSize(width: min(640, max(360, maxWidth)), height: 118)
         }
         if mode == .eraser { return CGSize(width: 268, height: 52) }
+        if mode == .select { return CGSize(width: 16 + CGFloat(colorButtons.count) * 28, height: 84) }
         return CGSize(width: 280, height: 52)
     }
 
@@ -187,6 +193,14 @@ final class OptionsPill: UIView {
         rect.frame = CGRect(x: 8, y: 8, width: 110, height: 36)
         lasso.frame = CGRect(x: 126, y: 8, width: 90, height: 36)
         note.frame = bounds.insetBy(dx: 12, dy: 8)
+        if mode == .select {
+            var x: CGFloat = 10
+            for button in colorButtons {
+                button.frame = CGRect(x: x, y: 52, width: 24, height: 24)
+                x += 28
+            }
+            return
+        }
         guard mode == .text else { return }
         var x: CGFloat = 8
         for button in fontButtons {
@@ -243,6 +257,10 @@ final class OptionsPill: UIView {
 
     @objc private func pickColor(_ sender: UIButton) {
         guard paletteColors.indices.contains(sender.tag) else { return }
+        if mode == .select {
+            onSelectColor?(paletteColors[sender.tag].color)
+            return
+        }
         textColor = paletteColors[sender.tag].color
         refreshText()
         onTextColor?(textColor)
@@ -253,6 +271,16 @@ final class OptionsPill: UIView {
         for button in sizeButtons { button.isHidden = !text }
         for button in colorButtons { button.isHidden = !text }
         formula.isHidden = !text
+    }
+
+    /// The colour row alone (no ring: a selection can mix colours).
+    private func showColors(identifierPrefix: String) {
+        for (index, button) in colorButtons.enumerated() {
+            button.isHidden = false
+            button.accessibilityIdentifier = "\(identifierPrefix)-\(index)"
+            button.layer.borderWidth = 1
+            button.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
+        }
     }
 
     private func refreshText() {
