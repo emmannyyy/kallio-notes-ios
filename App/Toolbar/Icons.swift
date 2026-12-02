@@ -22,6 +22,8 @@ enum ToolbarIcon {
     static let show = glyph(showIcon)
     static let share = glyph(shareIcon)
     static let fitContent = glyph(fitContentIcon)
+    static let check = glyph([.move(5, 12.5), .line(10, 17.5), .line(19, 7)])
+    static let close = glyph([.move(7, 7), .line(17, 17), .move(17, 7), .line(7, 17)])
 
     static let styleSolid = strokeStyleGlyph(.solid)
     static let styleDot = strokeStyleGlyph(.dot)

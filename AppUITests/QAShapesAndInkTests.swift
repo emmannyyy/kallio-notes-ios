@@ -101,7 +101,6 @@ final class QAShapesAndInkTests: XCTestCase {
     }
 
     func testSHP06_SplineEscapeCancelsAndToolSwitchCommits() {
-        XCTExpectFailure("Issue #36: Switching tools discards in-progress Spline instead of committing it")
         let (app, debug) = QAHelpers.launchCanvas()
         QAHelpers.enableFingerDraws(app, debug: debug)
         selectShape(app, named: "Spline")
@@ -119,6 +118,97 @@ final class QAShapesAndInkTests: XCTestCase {
             QAHelpers.waitUntil(debug, timeout: 4) { QAHelpers.strokeFacts($0).count == 1 },
             "SHP-06: switching tools must commit an in-progress spline"
         )
+    }
+
+    // MARK: - SHP-06 touch ways out (iPad without a keyboard)
+
+    /// Three control points, each tap more than the 0.3 s double-tap window apart.
+    private func placeThreeSplinePoints(_ app: XCUIApplication, _ debug: XCUIElement) {
+        QAHelpers.tapPage(app, debug, x: 100, y: 120)
+        usleep(450_000)
+        QAHelpers.tapPage(app, debug, x: 220, y: 190)
+        usleep(450_000)
+        QAHelpers.tapPage(app, debug, x: 340, y: 120)
+        usleep(450_000)
+    }
+
+    func testSHP06_SplineDonePillCommitsCurve() {
+        let (app, debug) = QAHelpers.launchCanvas()
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        selectShape(app, named: "Spline")
+        placeThreeSplinePoints(app, debug)
+
+        let done = app.buttons["spline-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 4), "A Done pill must appear while a spline is in progress")
+        XCTAssertTrue(app.buttons["spline-cancel"].exists)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["splineActive"] as? Bool == true }, debug.label)
+        done.tap()
+
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 6) { report in
+            QAHelpers.strokeFacts(report).count == 1
+                && report["splineActive"] as? Bool == false
+                && report["splineBarVisible"] as? Bool == false
+        }, debug.label)
+        let fact = QAHelpers.strokeFacts(QAHelpers.json(debug.label))[0]
+        XCTAssertGreaterThanOrEqual(QAHelpers.intValue(fact, "points"), 30, "Done must commit the subdivided curve: \(fact)")
+        XCTAssertFalse(app.buttons["spline-done"].exists, "The pill goes away once the curve is finished")
+    }
+
+    func testSHP06_SplineCancelPillDiscardsCurve() {
+        let (app, debug) = QAHelpers.launchCanvas()
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        selectShape(app, named: "Spline")
+        placeThreeSplinePoints(app, debug)
+
+        let cancel = app.buttons["spline-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 4))
+        cancel.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 6) { report in
+            report["splineActive"] as? Bool == false && report["splineBarVisible"] as? Bool == false
+        }, debug.label)
+        usleep(400_000)
+        XCTAssertEqual(QAHelpers.strokeFacts(QAHelpers.json(debug.label)).count, 0, "Cancel must discard the curve: \(debug.label)")
+
+        // The tool is still Spline: the next taps start a fresh curve.
+        XCTAssertEqual(QAHelpers.json(debug.label)["tool"] as? String, "shape")
+        QAHelpers.tapPage(app, debug, x: 120, y: 300)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["splineActive"] as? Bool == true }, debug.label)
+    }
+
+    func testSHP06_SplineDoubleTapFinishesCurve() {
+        let (app, debug) = QAHelpers.launchCanvas()
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        selectShape(app, named: "Spline")
+        QAHelpers.tapPage(app, debug, x: 100, y: 120)
+        usleep(450_000)
+        QAHelpers.tapPage(app, debug, x: 220, y: 190)
+        usleep(450_000)
+        // Double-tap at a new place: the first tap adds the point, the second finishes.
+        let report = QAHelpers.json(debug.label)
+        let zoom = QAHelpers.number(report, "zoom")
+        let point = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: QAHelpers.number(report, "pageScreenX") + 340 * zoom,
+            dy: QAHelpers.number(report, "pageScreenY") + 120 * zoom
+        ))
+        point.doubleTap()
+
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 6) { report in
+            QAHelpers.strokeFacts(report).count == 1 && report["splineActive"] as? Bool == false
+        }, debug.label)
+    }
+
+    func testSHP06_SplinePickingAnotherShapeCommitsCurve() {
+        let (app, debug) = QAHelpers.launchCanvas()
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        selectShape(app, named: "Spline")
+        placeThreeSplinePoints(app, debug)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["splineActive"] as? Bool == true }, debug.label)
+
+        selectShape(app, named: "Line")
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 6) { report in
+            QAHelpers.strokeFacts(report).count == 1 && report["splineActive"] as? Bool == false
+        }, debug.label)
+        XCTAssertFalse(app.buttons["spline-done"].exists)
     }
 
     // MARK: - SHP-07 (Shift constrain via DEBUG replay hook)

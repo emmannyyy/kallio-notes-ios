@@ -7,12 +7,10 @@ final class NewNotebookTests: XCTestCase {
         app.launchArguments = ["-xwUITest", "1", "-xwLibrary", "1", "-xwResetLibrary", "1"]
         app.launch()
 
-        let openPdf = app.buttons["open-a-pdf"]
-        XCTAssertTrue(openPdf.waitForExistence(timeout: 20))
-        XCTAssertEqual(openPdf.label, "Open a PDF")
-
         let newNotebook = app.buttons["new-notebook"]
-        XCTAssertTrue(newNotebook.waitForExistence(timeout: 10))
+        XCTAssertTrue(newNotebook.waitForExistence(timeout: 20))
+        // No separate "Open a PDF" row under + New: the PDF path is the menu's first item.
+        XCTAssertFalse(app.buttons["open-a-pdf"].exists)
         newNotebook.tap()
 
         let fromPdf = app.buttons["Notebook from a PDF"]
