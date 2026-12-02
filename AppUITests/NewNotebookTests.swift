@@ -75,7 +75,7 @@ final class NewNotebookTests: XCTestCase {
         }, debug2.label)
 
         // Also switch to Dotted Portrait and confirm it applies.
-        relaunched.buttons["back-to-library"].tap()
+        relaunched.buttons["toolbar-documents"].tap()
         XCTAssertTrue(relaunched.buttons["new-notebook"].waitForExistence(timeout: 20))
         relaunched.buttons["new-notebook"].tap()
         XCTAssertTrue(relaunched.buttons["Blank notebook"].waitForExistence(timeout: 5))

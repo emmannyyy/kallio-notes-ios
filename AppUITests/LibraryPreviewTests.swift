@@ -82,7 +82,7 @@ final class LibraryPreviewTests: XCTestCase {
         app.buttons["Open Kinematics worksheet"].tap()
         XCTAssertTrue(app.buttons["debug-draw"].waitForExistence(timeout: 15))
         app.buttons["debug-draw"].tap()
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         let updated = app.descendants(matching: .any)["cover-\(PreviewIds.kinematics)"]
         XCTAssertTrue(updated.waitForExistence(timeout: 10))

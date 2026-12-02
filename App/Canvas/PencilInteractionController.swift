@@ -114,7 +114,7 @@ final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
         hide(colorPalette)
         hide(inkPalette)
         toolPalette = toggle(toolPalette, identifier: "tool-palette") { palette in
-            let tools: [(String, CanvasTool)] = [("Pen", .pen), ("Marker", .highlighter), ("Eraser", .eraser)]
+            let tools: [(String, CanvasTool)] = [("Pen", .pen), ("Highlighter", .highlighter), ("Eraser", .eraser)]
             for (index, item) in tools.enumerated() {
                 let button = UIButton(type: .system)
                 button.setTitle(item.0, for: .normal)

@@ -15,9 +15,10 @@ struct FolderCard: View {
         VStack(alignment: .leading, spacing: 4) {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: "folder.fill")
-                    .font(.largeTitle)
+                Image(uiImage: KallioIcon.folderFilled.image(size: 40))
+                    .renderingMode(.template)
                     .foregroundStyle(color)
+                    .accessibilityHidden(true)
                 Text(folder.name)
                     .font(.headline)
                     .foregroundStyle(LibraryPalette.text(scheme))
@@ -38,13 +39,20 @@ struct FolderCard: View {
             onDropNotebooks(items)
             return true
         }
-        Menu("Folder actions for \(folder.name)") {
+        Menu {
             Button("Rename", action: onRename)
             Button("Blue") { onRecolor("#4c8dff") }
             Button("Green") { onRecolor("#34c759") }
             Button("Orange") { onRecolor("#ff9f0a") }
             Button("Delete folder", role: .destructive, action: onDelete)
+        } label: {
+            KallioGlyph(icon: .more, size: 20)
+                .foregroundStyle(LibraryPalette.muted(scheme))
+                .frame(width: 44, height: 28)
+                .contentShape(Rectangle())
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityLabel("Folder actions for \(folder.name)")
         .accessibilityIdentifier("folder-actions-\(folder.name)")
         }
     }

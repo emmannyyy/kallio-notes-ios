@@ -2,64 +2,29 @@ import SwiftUI
 import UIKit
 import XoppSync
 
-/// Horizontal strip of open notebook tabs sitting directly above `EditorToolbar`.
-/// Hosts the Library button, scrollable tabs with unsaved indicator + close ×,
-/// a + button to open or create another notebook, and the cloud + settings controls.
+/// Horizontal strip of open notebook tabs sitting directly above `EditorToolbar` (UI_SPEC §6):
+/// open tabs only, each with an unsaved dot and ×, then the + button. The Library lives on the
+/// toolbar's Documents button, Settings in the File menu, and the cloud chip in the toolbar's right zone.
 struct TabBarView: View {
     static let height: CGFloat = 44
 
     var tabs: [TabRecord]
     var activeId: String?
-    var showLibraryButton: Bool
-    var cloudLabel: String
-    var cloudTitle: String
-    var cloudTappable: Bool
-    var onLibrary: () -> Void
     var onSelectTab: (String) -> Void
     var onCloseTab: (String) -> Void
     var onAddFromLibrary: () -> Void
     var onAddBlank: () -> Void
     var onAddPDF: () -> Void
-    var onSaveToCloud: () -> Void
-    var onSettings: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let compact = width < 560
-            let veryCompact = width < 440
 
-            HStack(spacing: compact ? 4 : 6) {
-                if showLibraryButton {
-                    Button(action: onLibrary) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.grid.2x2")
-                                .font(.system(size: 13, weight: .semibold))
-                            if !compact {
-                                Text("Library")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                        }
-                        .foregroundStyle(Color(uiColor: BarChrome.ink))
-                        .padding(.horizontal, compact ? 8 : 10)
-                        .frame(height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color(uiColor: BarChrome.chip))
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("Library")
-                    .accessibilityIdentifier("back-to-library")
-                }
-
+            HStack(spacing: 4) {
                 ScrollViewReader { scrollProxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
+                        HStack(alignment: .bottom, spacing: 2) {
                             ForEach(tabs) { tab in
                                 TabItemView(
                                     tab: tab,
@@ -70,11 +35,13 @@ struct TabBarView: View {
                                 )
                                 .id(tab.id)
                             }
+                            addMenu
+                                .padding(.leading, 4)
+                                .padding(.bottom, 3)
                         }
-                        .padding(.vertical, 5)
+                        .frame(height: Self.height, alignment: .bottom)
                     }
                     .accessibilityIdentifier("tab-scroll")
-                    .frame(maxWidth: .infinity)
                     .onChange(of: activeId) { _, newId in
                         guard let newId else { return }
                         withAnimation(.easeOut(duration: 0.16)) {
@@ -97,65 +64,10 @@ struct TabBarView: View {
                         }
                     }
                 }
-
-                Menu {
-                    Button {
-                        onAddFromLibrary()
-                    } label: {
-                        Label("Open from Library", systemImage: "square.grid.2x2")
-                    }
-                    .accessibilityIdentifier("tab-add-library")
-
-                    Button {
-                        onAddBlank()
-                    } label: {
-                        Label("Blank notebook", systemImage: "doc")
-                    }
-                    .accessibilityIdentifier("tab-add-blank")
-
-                    Button {
-                        onAddPDF()
-                    } label: {
-                        Label("Notebook from a PDF", systemImage: "doc.richtext")
-                    }
-                    .accessibilityIdentifier("tab-add-pdf")
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: BarChrome.ink))
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color(uiColor: BarChrome.chip))
-                        )
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("Open another notebook")
-                .accessibilityIdentifier("tab-add")
-
-                if !veryCompact {
-                    cloudChip(compact: compact)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
-                Button(action: onSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(uiColor: BarChrome.ink))
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color(uiColor: BarChrome.chip))
-                        )
-                }
-                .buttonStyle(.plain)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("open-settings")
             }
             .padding(.horizontal, compact ? 6 : 10)
-            .frame(width: width, height: Self.height, alignment: .center)
-            .background(stripBackground.ignoresSafeArea(.container, edges: .top))
+            .frame(width: width, height: Self.height, alignment: .bottom)
+            .background(Color(uiColor: BarChrome.bar).ignoresSafeArea(.container, edges: .top))
             .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(Color(uiColor: BarChrome.line))
@@ -167,44 +79,53 @@ struct TabBarView: View {
         .accessibilityIdentifier("tab-bar")
     }
 
-    @ViewBuilder
-    private func cloudChip(compact: Bool) -> some View {
-        let content = HStack(spacing: 4) {
-            Image(systemName: cloudTappable ? "icloud.and.arrow.up" : "icloud")
-                .font(.system(size: 12, weight: .semibold))
-            if !compact {
-                Text(cloudLabel)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
+    private var addMenu: some View {
+        Menu {
+            Button(action: onAddFromLibrary) {
+                Label { Text("Open from Library") } icon: { Image(uiImage: KallioIcon.docs.image(size: 18)) }
             }
-        }
-        .foregroundStyle(cloudTappable ? Color(uiColor: BarChrome.accent) : Color(uiColor: BarChrome.muted))
-        .padding(.horizontal, compact ? 7 : 9)
-        .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(uiColor: BarChrome.chip).opacity(cloudTappable ? 1 : 0.7))
-        )
+            .accessibilityIdentifier("tab-add-library")
 
-        if cloudTappable {
-            Button(action: onSaveToCloud) {
-                content
+            Button(action: onAddBlank) {
+                Label { Text("Blank notebook") } icon: { Image(uiImage: KallioIcon.page.image(size: 18)) }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("cloud-status")
-            .accessibilityLabel(cloudTitle)
-        } else {
-            content
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("cloud-status")
-                .accessibilityLabel(cloudTitle)
+            .accessibilityIdentifier("tab-add-blank")
+
+            Button(action: onAddPDF) {
+                Label { Text("Notebook from a PDF") } icon: { Image(uiImage: KallioIcon.pdf.image(size: 18)) }
+            }
+            .accessibilityIdentifier("tab-add-pdf")
+        } label: {
+            KallioGlyph(icon: .plus, size: 18)
+                .foregroundStyle(Color(uiColor: BarChrome.ink))
+                .frame(width: 32, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(uiColor: BarChrome.chip))
+                )
+                .frame(width: 44, height: 38)
+                .contentShape(Rectangle())
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("Open another notebook")
+        .accessibilityIdentifier("tab-add")
     }
+}
 
-    private var stripBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0x16 / 255, green: 0x1a / 255, blue: 0x24 / 255)
-            : Color(red: 0xeb / 255, green: 0xee / 255, blue: 0xf4 / 255)
+/// Top corners rounded 8 pt, bottom square (UI_SPEC §3 tab geometry).
+private struct TopRoundedRect: Shape {
+    var radius: CGFloat = 8
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + radius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + radius), control: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -216,7 +137,7 @@ private struct TabItemView: View {
     var onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Button(action: onSelect) {
                 HStack(spacing: 5) {
                     if tab.hasUnsavedIndicator {
@@ -231,9 +152,8 @@ private struct TabItemView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .padding(.leading, 10)
-                .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -242,28 +162,29 @@ private struct TabItemView: View {
             .accessibilityIdentifier("tab-\(tab.id)")
 
             Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
+                KallioGlyph(icon: .close, size: 14)
                     .foregroundStyle(Color(uiColor: BarChrome.muted))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.trailing, 4)
+            .padding(.trailing, 2)
             .accessibilityLabel("Close \(tab.title)")
             .accessibilityIdentifier("tab-close-\(tab.id)")
         }
-        .frame(minWidth: compact ? 92 : 116, maxWidth: compact ? 152 : 196, minHeight: 34, maxHeight: 34)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isActive ? Color(uiColor: BarChrome.bar) : Color(uiColor: BarChrome.bar).opacity(0.45))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    isActive ? Color(uiColor: BarChrome.line) : Color.clear,
-                    lineWidth: 1
-                )
-        )
+        .frame(minWidth: compact ? 92 : 116, maxWidth: compact ? 152 : 196, minHeight: 38, maxHeight: 38)
+        .background(alignment: .top) {
+            ZStack(alignment: .top) {
+                TopRoundedRect()
+                    .fill(isActive ? Color(uiColor: BarChrome.pop) : Color.clear)
+                if isActive {
+                    // 2 pt accent bar on the active tab's top edge (UI_SPEC §6).
+                    Rectangle()
+                        .fill(Color(uiColor: BarChrome.accent))
+                        .frame(height: 2)
+                }
+            }
+            .clipShape(TopRoundedRect())
+        }
     }
 }

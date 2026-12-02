@@ -7,10 +7,11 @@ final class EditorToolbar: UIView {
     static let barHeight: CGFloat = 56
     static let widePresets: CGFloat = 1024
     static let wideShareLabel: CGFloat = 1280
-    /// Tried in order until the row fits; the last one is used regardless. Only Hide is
-    /// dropped (it is also in the File menu); every other control stays reachable.
+    /// Below this the cloud chip collapses to its icon (UI_SPEC §5).
+    static let wideCloudLabel: CGFloat = 1100
+    /// Tried in order until the row fits; the last one is used regardless.
     private static let compactSteps: [(slot: CGFloat, hide: Bool)] = [
-        (44, true), (44, false), (40, false), (38, false), (36, false),
+        (44, false), (40, false), (38, false), (36, false),
     ]
 
     var onTool: ((CanvasTool) -> Void)?
@@ -43,6 +44,7 @@ final class EditorToolbar: UIView {
     var onTextFont: ((String) -> Void)?
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
+    var onSelectColor: ((Rgba) -> Void)?
     var onFormula: (() -> Void)?
     private(set) var textFont = TextFonts.default
     private(set) var textSize = TextFonts.defaultSize
@@ -60,13 +62,15 @@ final class EditorToolbar: UIView {
     private let pagesButton = UIButton(type: .system)
     private let fileButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
-    private let rulerButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
     private let redoButton = UIButton(type: .system)
     /// Whiteboard only (web #30): takes the page-jump field's place.
     private let fitContentButton = UIButton(type: .system)
     private var whiteboard = false
-    private let hideButton = UIButton(type: .system)
+    private let cloudButton = UIButton(type: .system)
+    private var cloudLabel = "Save to cloud"
+    private var cloudTappable = true
+    var onCloud: (() -> Void)?
     private let shareButton = UIButton(type: .system)
     private var shareBusy = false
     private var penType: PenType = .fountain
@@ -98,26 +102,23 @@ final class EditorToolbar: UIView {
         icon(fileButton, ToolbarIcon.file, "File", "tool-options")
         fileButton.showsMenuAsPrimaryAction = true
         icon(moreButton, ToolbarIcon.more, "More tools", "more-tools")
-        icon(rulerButton, ToolbarIcon.ruler, "Ruler", "tool-ruler")
         icon(undoButton, ToolbarIcon.undo, "Undo", "undo")
         icon(redoButton, ToolbarIcon.redo, "Redo", "redo")
         icon(fitContentButton, ToolbarIcon.fitContent, "Fit to content", "fit-to-content")
         fitContentButton.isHidden = true
-        icon(hideButton, ToolbarIcon.hide, "Hide toolbar", "hide-toolbar")
         icon(shareButton, ToolbarIcon.share, "Share", "toolbar-share")
         shareButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         shareButton.setTitleColor(BarChrome.ink, for: .normal)
         documents.addTarget(self, action: #selector(documentsTapped), for: .touchUpInside)
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
-        rulerButton.addTarget(self, action: #selector(rulerTapped), for: .touchUpInside)
         undoButton.addTarget(self, action: #selector(undoTapped), for: .touchUpInside)
         redoButton.addTarget(self, action: #selector(redoTapped), for: .touchUpInside)
         fitContentButton.addTarget(self, action: #selector(fitContentTapped), for: .touchUpInside)
-        hideButton.addTarget(self, action: #selector(hideTapped), for: .touchUpInside)
+        configureCloudButton()
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, rulerButton, undoButton, redoButton, pages, fitContentButton, zoom, hideButton, shareButton] {
+        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, undoButton, redoButton, pages, fitContentButton, zoom, cloudButton, shareButton] {
             addSubview(view)
         }
         addSubview(pill)
@@ -131,6 +132,11 @@ final class EditorToolbar: UIView {
         wirePopover()
         loadShapePrefs()
         tools.onTool = { [weak self] tool in self?.select(tool) }
+        morePopover.onRuler = { [weak self] in self?.rulerTapped() }
+        morePopover.onLatex = { [weak self] in
+            self?.morePopover.isHidden = true
+            self?.onFormula?()
+        }
         morePopover.onTool = { [weak self] tool in
             guard let self else { return }
             self.morePopover.isHidden = true
@@ -169,6 +175,7 @@ final class EditorToolbar: UIView {
             self?.textColor = color
             self?.onTextColor?(color)
         }
+        pill.onSelectColor = { [weak self] color in self?.onSelectColor?(color) }
         pill.onFormula = { [weak self] in self?.onFormula?() }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
@@ -200,12 +207,9 @@ final class EditorToolbar: UIView {
     func reflect(tool: CanvasTool, mode: EraserMode) {
         eraserMode = mode
         tools.reflect(tool)
-        let laserActive = tool == .laser
-        moreButton.setImage(laserActive ? ToolbarIcon.laser : ToolbarIcon.more, for: .normal)
-        BarChrome.chip(moreButton, on: laserActive)
-        moreButton.accessibilityValue = laserActive ? "selected" : nil
         morePopover.reflect(tool: tool)
         morePopover.isHidden = true
+        reflectMoreButton(tool)
         applyPresetView(for: tool)
         if tool == .eraser {
             popover.isHidden = true
@@ -273,18 +277,27 @@ final class EditorToolbar: UIView {
         onShareMenuChanged?(false)
     }
 
+    /// Inline favourites show for Pen and Highlighter only (UI_SPEC §5). Other tools keep the
+    /// space empty so the row never shifts.
+    private var inkToolActive: Bool { tools.tool == .pen || tools.tool == .highlighter }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let wide = bounds.width >= Self.widePresets
         let showShareWord = bounds.width >= Self.wideShareLabel
+        let cloudWord = bounds.width >= Self.wideCloudLabel
         let margin: CGFloat = wide ? 8 : 4
         let gap: CGFloat = wide ? 4 : 2
         let undoGap: CGFloat = wide ? 8 : 2
         let shareWidthFull: CGFloat = showShareWord ? 92 : 44
         let presetsWidth: CGFloat = wide ? 196 : 0
         let toolCount = CGFloat(tools.toolCount)
-        // Narrow widths (iPad mini portrait, Split View): first drop Hide (it is also in the
-        // File menu), then narrow the buttons. The page field keeps its width for "/ 120".
+        let cloudFull = cloudWord ? min(150, cloudButton.intrinsicContentSize.width + 8) : 0
+        // UI_SPEC §5, one row in three zones:
+        //   left   Documents, Pages, File
+        //   centre six tools, More, favourites (Pen/Highlighter), Undo, Redo
+        //   right  Cloud, page jump (or Fit to content), Zoom %, Share
+        // Narrow widths narrow the buttons; every control stays reachable.
         let fit = Self.compactSteps.first { step in
             let s = step.slot
             let leftCount: CGFloat = whiteboard ? 2 : 3
@@ -292,14 +305,13 @@ final class EditorToolbar: UIView {
             let pageWidth: CGFloat = whiteboard ? s : (wide ? 88 : 74)
             let zoomWidth: CGFloat = wide ? 64 : 56
             let shareWidth = showShareWord ? shareWidthFull : s
-            let right = shareWidth + gap + (step.hide ? s + gap : 0) + zoomWidth + gap
-                + pageWidth + undoGap + s + 2 + s + undoGap
-            let cluster = toolCount * (s + 2) - 2 + 2 + s + 2 + s + (wide ? 4 + presetsWidth : 0)
+            let cloudWidth = cloudWord ? cloudFull : s
+            let right = shareWidth + gap + zoomWidth + gap + pageWidth + gap + cloudWidth + undoGap
+            let cluster = toolCount * (s + 2) - 2 + 2 + s + (wide ? 4 + presetsWidth : 0) + undoGap + s + 2 + s
             return leftEnd + cluster <= bounds.width - margin - right
         } ?? Self.compactSteps[Self.compactSteps.count - 1]
         let slot = fit.slot
         tools.slotSize = slot
-        hideButton.isHidden = !fit.hide
         let y = (bounds.height - 44) / 2
         var x: CGFloat = margin
         func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = gap) {
@@ -317,10 +329,6 @@ final class EditorToolbar: UIView {
         let shareWidth: CGFloat = showShareWord ? shareWidthFull : slot
         shareButton.frame = CGRect(x: bounds.width - margin - shareWidth, y: y, width: shareWidth, height: 44)
         var edge = shareButton.frame.minX
-        if fit.hide {
-            hideButton.frame = CGRect(x: edge - gap - slot, y: y, width: slot, height: 44)
-            edge = hideButton.frame.minX
-        }
         let zoomWidth: CGFloat = wide ? 64 : 56
         zoom.frame = CGRect(x: edge - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
         edge = zoom.frame.minX
@@ -332,33 +340,36 @@ final class EditorToolbar: UIView {
             width: whiteboard ? slot : pagesWidth,
             height: 44
         )
-        redoButton.frame = CGRect(x: pageSlot.frame.minX - undoGap - slot, y: y, width: slot, height: 44)
-        undoButton.frame = CGRect(x: redoButton.frame.minX - 2 - slot, y: y, width: slot, height: 44)
-        let rightStart = undoButton.frame.minX - undoGap
+        edge = pageSlot.frame.minX
+        setCloudWord(cloudWord)
+        let cloudWidth = cloudWord ? cloudFull : slot
+        cloudButton.frame = CGRect(x: edge - gap - cloudWidth, y: y, width: cloudWidth, height: 44)
+        let rightStart = cloudButton.frame.minX - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
-        let cluster = toolWidth + 2 + slot + 2 + slot + (wide ? 4 + presetsWidth : 0)
+        let cluster = toolWidth + 2 + slot + (wide ? 4 + presetsWidth : 0) + undoGap + slot + 2 + slot
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
         x += toolWidth + 2
         moreButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
-        x += slot + 2
-        rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
-        x += slot + 4
+        x += slot + (wide ? 4 : 0)
         if popover.isHidden, wide {
             popover.detachPresets()
             if presets.superview !== self {
                 presets.removeFromSuperview()
                 insertSubview(presets, belowSubview: pill)
             }
-            presets.isHidden = tools.tool == .laser
+            presets.isHidden = !inkToolActive
             presets.setInline(true)
             presets.frame = CGRect(x: x, y: y, width: presetsWidth, height: 44)
         } else if popover.isHidden {
             popover.detachPresets()
             presets.isHidden = true
         }
+        x += presetsWidth + undoGap
+        undoButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
+        redoButton.frame = CGRect(x: undoButton.frame.maxX + 2, y: y, width: slot, height: 44)
 
         let anchorButton = tools.button(for: tools.tool)
         let anchor = anchorButton.map { $0.convert($0.bounds, to: self) } ?? tools.frame
@@ -514,7 +525,7 @@ final class EditorToolbar: UIView {
         }
         let wide = bounds.width >= Self.widePresets
         presets.setInline(wide)
-        presets.isHidden = !wide || tools.tool == .laser
+        presets.isHidden = !wide || !inkToolActive
         presets.closeEditors()
         setNeedsLayout()
     }
@@ -642,16 +653,13 @@ final class EditorToolbar: UIView {
         }
     }
 
-    private func rebuildMenu() {
+    func rebuildMenu() {
         fileButton.menu = FileMenu.menu(
             FileMenu.State(penType: penType, stabilizer: stabilizer, fingerDraws: fingerDraws, showLatency: showLatency),
             onPenType: { [weak self] in self?.onPenType?($0) },
             onStabilizer: { [weak self] in self?.onStabilizer?($0) },
             onFingerDraws: { [weak self] in self?.onFingerDrawsMenu?($0) },
             onLatency: { [weak self] in self?.onLatency?($0) },
-            onExport: { [weak self] in self?.onExport?() },
-            onShare: { [weak self] in self?.onShare?() },
-            onPrint: { [weak self] in self?.onPrint?() },
             onLibrary: { [weak self] in self?.onLibrary?() },
             onHide: { [weak self] in self?.onHide?() }
         )
@@ -682,12 +690,73 @@ final class EditorToolbar: UIView {
         setNeedsLayout()
         onChromeChanged?()
     }
-    @objc private func rulerTapped() {
+    private func rulerTapped() {
         closeShareMenu()
+        morePopover.isHidden = true
         rulerOn.toggle()
-        BarChrome.chip(rulerButton, on: rulerOn)
-        rulerButton.accessibilityValue = rulerOn ? "on" : "off"
+        morePopover.reflect(ruler: rulerOn)
+        reflectMoreButton()
         onRuler?(rulerOn)
+        setNeedsLayout()
+        onChromeChanged?()
+    }
+
+    /// The More button shows the active tool from inside it (Laser, LaTeX) with the blue chip (UI_SPEC §5).
+    private func reflectMoreButton(_ current: CanvasTool? = nil) {
+        let tool = current ?? tools.tool
+        let inside: CanvasTool? = (tool == .laser || tool == .latex) ? tool : nil
+        let image = inside == .laser ? ToolbarIcon.laser : inside == .latex ? ToolbarIcon.latex : ToolbarIcon.more
+        moreButton.setImage(image, for: .normal)
+        BarChrome.chip(moreButton, on: inside != nil)
+        moreButton.accessibilityValue = inside == nil ? nil : "selected"
+    }
+
+    private func configureCloudButton() {
+        var config = UIButton.Configuration.plain()
+        config.image = KallioIcon.cloudUp.image(size: 20)
+        config.imagePadding = 6
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        config.titleLineBreakMode = .byTruncatingTail
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .semibold)
+            return out
+        }
+        cloudButton.configuration = config
+        cloudButton.accessibilityIdentifier = "cloud-status"
+        cloudButton.addTarget(self, action: #selector(cloudTapped), for: .touchUpInside)
+        applyCloud()
+    }
+
+    /// Cloud status chip (moved here from the tab bar, UI_SPEC §5/§6).
+    func setCloud(label: String, title: String, tappable: Bool) {
+        cloudLabel = label
+        cloudTappable = tappable
+        cloudButton.accessibilityLabel = title
+        applyCloud()
+        setNeedsLayout()
+    }
+
+    private func setCloudWord(_ on: Bool) {
+        if (cloudButton.configuration?.title != nil) != on {
+            cloudButton.configuration?.title = on ? cloudLabel : nil
+        }
+    }
+
+    private func applyCloud() {
+        cloudButton.configuration?.image = (cloudTappable ? KallioIcon.cloudUp : KallioIcon.cloud).image(size: 20)
+        if cloudButton.configuration?.title != nil {
+            cloudButton.configuration?.title = cloudLabel
+        }
+        cloudButton.configuration?.baseForegroundColor = cloudTappable ? BarChrome.accent : BarChrome.muted
+        cloudButton.isUserInteractionEnabled = cloudTappable
+        cloudButton.accessibilityTraits = cloudTappable ? .button : .staticText
+        BarChrome.chip(cloudButton, on: false)
+    }
+
+    @objc private func cloudTapped() {
+        closeShareMenu()
+        onCloud?()
     }
     @objc private func ballTapped() {
         penType = .ball
@@ -729,10 +798,6 @@ final class EditorToolbar: UIView {
     @objc private func fitContentTapped() {
         closeShareMenu()
         onFitContent?()
-    }
-    @objc private func hideTapped() {
-        closeShareMenu()
-        onHide?()
     }
     @objc private func shareTapped() {
         if !sharePopover.isHidden {

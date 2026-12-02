@@ -228,15 +228,8 @@ final class InkTests: XCTestCase {
         app.launch()
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
-        app.buttons["tool-options"].tap()
-        let strong = app.buttons["Stabiliser strong"]
-        let menu = app.menuItems["Stabiliser strong"]
-        if strong.waitForExistence(timeout: 3) {
-            strong.tap()
-        } else {
-            XCTAssertTrue(menu.waitForExistence(timeout: 3))
-            menu.tap()
-        }
+        // The File menu scrolls when the simulator is in landscape (earlier tests leave it there).
+        QAHelpers.openFileMenuItem(app, "Stabiliser strong")
         XCTAssertTrue(waitUntil(debug) { $0["stabilizer"] as? String == "strong" }, debug.label)
         app.terminate()
         app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwKeepPrefs", "1"]

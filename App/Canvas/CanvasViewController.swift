@@ -206,7 +206,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if ProcessInfo.processInfo.arguments.contains("-xwDark") {
             overrideUserInterfaceStyle = .dark
         }
-        view.backgroundColor = UIColor(white: 0.93, alpha: 1)
+        view.backgroundColor = BarChrome.desk
         scrollView.frame = view.bounds
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
@@ -309,6 +309,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     @objc private func settingsDidChange() {
         let settings = AppSettings.load()
+        squiggleEnabled = storedSquiggle()
+        holdShape = storedHoldShape()
+        toolbar.rebuildMenu()
         setPenType(settings.penType, save: false)
         setStabilizer(settings.stabilizer, save: false)
         if settings.fingerDraws != fingerDraws {
@@ -1576,7 +1579,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
         indicator.isHidden = on
         toolbar.setWhiteboard(on)
-        view.backgroundColor = on ? .white : UIColor(white: 0.93, alpha: 1)
+        view.backgroundColor = on ? .white : BarChrome.desk
         if on {
             pageSidebar.isHidden = true
         }
@@ -1680,6 +1683,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     override var canBecomeFirstResponder: Bool { true }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
+        // In-app Appearance or system switch: CGColor-backed chrome and the debug bridge follow.
+        publishDebug()
+    }
 
 
     override var keyCommands: [UIKeyCommand]? {

@@ -110,7 +110,7 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
         let firstId = json(debug.label)["notebookId"] as? String ?? ""
         XCTAssertFalse(firstId.isEmpty, debug.label)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
 
         // Open the same PDF again -> prompt offers Continue your notes / Start a fresh copy.
         app.newNotebookFromPdf()
@@ -126,7 +126,7 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
         }, reopened.label)
 
         // Back again -> pick Start a fresh copy -> new notebook with 0 strokes.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         app.newNotebookFromPdf()
         let freshBtn = app.buttons["same-pdf-fresh"]
         XCTAssertTrue(freshBtn.waitForExistence(timeout: 15))

@@ -22,6 +22,8 @@ enum ToolbarIcon {
     static let show = glyph(showIcon)
     static let share = glyph(shareIcon)
     static let fitContent = glyph(fitContentIcon)
+    /// Sigma, for LaTeX formulas.
+    static let latex = glyph([.move(17, 5.5), .line(7, 5.5), .line(12.5, 12), .line(7, 18.5), .line(17, 18.5)])
     static let check = glyph([.move(5, 12.5), .line(10, 17.5), .line(19, 7)])
     static let close = glyph([.move(7, 7), .line(17, 17), .move(17, 7), .line(7, 17)])
 
@@ -344,10 +346,16 @@ enum BarChrome {
     }
     static let accent = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x3d / 255, green: 0x6d / 255, blue: 0xf2 / 255, alpha: 1)
+            ? UIColor(red: 0x3b / 255, green: 0x6b / 255, blue: 0xf0 / 255, alpha: 1)
             : UIColor(red: 0x2f / 255, green: 0x62 / 255, blue: 0xe6 / 255, alpha: 1)
     }
     static let onAccent = UIColor.white
+    /// Desk behind the pages (the paper itself stays white), UI_SPEC §3 `canvas-desk`.
+    static let desk = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0x14 / 255, green: 0x18 / 255, blue: 0x21 / 255, alpha: 1)
+            : UIColor(red: 0xd5 / 255, green: 0xd8 / 255, blue: 0xe0 / 255, alpha: 1)
+    }
     static let ring = UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? .white

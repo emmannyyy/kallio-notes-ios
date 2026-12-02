@@ -77,10 +77,12 @@ final class ToolbarTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
         app.launch()
-        // Landscape: iPad mini portrait leaves Hide to the File menu.
-        XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(app.buttons["hide-toolbar"].waitForExistence(timeout: 20))
-        app.buttons["hide-toolbar"].tap()
+        // Hide toolbar lives in the File menu (UI_SPEC §5).
+        XCTAssertTrue(app.buttons["tool-options"].waitForExistence(timeout: 20))
+        app.buttons["tool-options"].tap()
+        let hide = app.buttons["Hide toolbar"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        hide.tap()
         XCTAssertTrue(app.buttons["show-toolbar"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["tool-pen"].isHittable)
         app.terminate()
@@ -134,9 +136,14 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.buttons["preset-size-0"].waitForExistence(timeout: 8))
         app.buttons["tool-eraser"].tap()
         let before = number(json(debug.label), "eraserWidth")
-        app.buttons["preset-size-2"].tap()
+        let penBefore = number(json(debug.label), "penWidth")
+        // UI_SPEC §5: the pen favourites are not shown (or tappable) for the Eraser, so they
+        // can't change either width; the slot keeps its space.
+        XCTAssertTrue(waitUntil(debug) { $0["tool"] as? String == "eraser" }, debug.label)
+        let size = app.buttons["preset-size-2"]
+        XCTAssertFalse(size.exists && size.isHittable, "Pen size favourites must be hidden for the Eraser")
         XCTAssertEqual(number(json(debug.label), "eraserWidth"), before, accuracy: 0.001)
-        XCTAssertEqual(number(json(debug.label), "penWidth"), 2.26, accuracy: 0.001)
+        XCTAssertEqual(number(json(debug.label), "penWidth"), penBefore, accuracy: 0.001)
     }
 
     func testCaptureToolbarScreenshots() throws {
@@ -208,16 +215,16 @@ final class ToolbarTests: XCTestCase {
     private func assertControlsDoNotOverlap(_ app: XCUIApplication) {
         let identifiers = [
             "toolbar-documents", "tool-options", "tool-pen", "tool-highlighter", "tool-eraser",
-            "tool-shapes", "tool-text", "tool-select", "more-tools", "tool-ruler", "undo", "redo",
-            "zoom", "hide-toolbar", "toolbar-share",
+            "tool-shapes", "tool-text", "tool-select", "more-tools", "undo", "redo",
+            "cloud-status", "zoom", "toolbar-share",
         ]
-        // Under 800 pt (iPad mini portrait, Split View) the toolbar drops Hide (it is in the
-        // File menu); every other control must be there and must not overlap.
-        let narrow = app.windows.firstMatch.frame.width < 800
-        let optional: Set<String> = narrow ? ["hide-toolbar"] : []
+        // Every control must be there and must not overlap (Ruler is behind More, Hide in File).
+        let optional: Set<String> = []
         var frames: [(String, CGRect)] = []
         for identifier in identifiers {
-            let button = app.buttons[identifier]
+            // The cloud chip is a status (static text) when there is nothing to save.
+            let button = identifier == "cloud-status"
+                ? app.descendants(matching: .any)[identifier].firstMatch : app.buttons[identifier]
             if optional.contains(identifier), !button.exists { continue }
             XCTAssertTrue(button.exists && button.isHittable, identifier)
             let frame = button.frame.insetBy(dx: 1, dy: 1)

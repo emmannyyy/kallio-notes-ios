@@ -77,6 +77,9 @@ final class RulerTests: XCTestCase {
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
         XCTAssertTrue(waitUntil(debug) { $0["settled"] as? Bool == true && number($0, "tilesReady") > 0 })
+        // The Ruler lives behind More tools (UI_SPEC §5).
+        app.buttons["more-tools"].tap()
+        XCTAssertTrue(app.buttons["tool-ruler"].waitForExistence(timeout: 4))
         app.buttons["tool-ruler"].tap()
         XCTAssertTrue(waitUntil(debug) { $0["rulerOn"] as? Bool == true })
         app.buttons["run-replay"].tap()

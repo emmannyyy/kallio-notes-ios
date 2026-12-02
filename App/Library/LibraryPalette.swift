@@ -2,7 +2,7 @@ import SwiftUI
 
 enum LibraryPalette {
     static func background(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? rgb(0x1c, 0x1c, 0x1e) : rgb(0xf6, 0xf7, 0xf9)
+        scheme == .dark ? rgb(0x18, 0x1c, 0x26) : rgb(0xf6, 0xf7, 0xf9)
     }
 
     static func sidebar(_ scheme: ColorScheme) -> Color {
@@ -26,7 +26,7 @@ enum LibraryPalette {
     }
 
     static func accent(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? rgb(0x5b, 0x8d, 0xef) : rgb(0x2f, 0x6f, 0xed)
+        scheme == .dark ? rgb(0x3b, 0x6b, 0xf0) : rgb(0x2f, 0x62, 0xe6)
     }
 
     static func folder(_ scheme: ColorScheme) -> Color {
@@ -34,7 +34,7 @@ enum LibraryPalette {
     }
 
     static func pressed(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 90 / 255, green: 156 / 255, blue: 1).opacity(0.22) : Color(red: 47 / 255, green: 111 / 255, blue: 237 / 255).opacity(0.12)
+        scheme == .dark ? rgb(0x3b, 0x6b, 0xf0).opacity(0.24) : rgb(0x2f, 0x62, 0xe6).opacity(0.12)
     }
 
     static func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color {

@@ -54,7 +54,7 @@ final class StrokeStyleUITests: XCTestCase {
         XCTAssertEqual(firstStrokeDashes(beforeSave), [0.5, 3], debug.label)
 
         // Leave to library (saves .xopp) and reopen the notebook.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notebook-'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))

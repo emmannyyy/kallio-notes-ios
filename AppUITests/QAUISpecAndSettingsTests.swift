@@ -30,7 +30,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     }
 
     func testERS01_UISpec_EraserModeLabelsMatchCanonicalWording() {
-        XCTExpectFailure("Issue #61: Eraser mode buttons say 'Whole' / 'Split' instead of 'Whole stroke' / 'Split stroke'")
         let (app, _) = QAHelpers.launchCanvas()
         app.buttons["tool-eraser"].tap()
         let whole = app.buttons["eraser-stroke"]
@@ -63,7 +62,8 @@ final class QAUISpecAndSettingsTests: XCTestCase {
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.settledReady($0) }, debug.label)
 
         XCTAssertFalse(app.staticTexts["latency-hud"].exists)
-        app.buttons["open-settings"].tap()
+        // Settings opens from the editor's File menu (UI_SPEC §8; the tab-bar gear is gone).
+        QAHelpers.openFileMenuItem(app, "Settings")
         XCTAssertTrue(app.descendants(matching: .any)["settings-sheet"].waitForExistence(timeout: 6))
         let toggle = app.switches["settings-latency-hud"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
@@ -100,7 +100,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - SET-03: Squiggle to erase & Hold to snap shapes toggles in Settings
 
     func testSET03_SettingsExposesSquiggleAndHoldToSnapToggles() {
-        XCTExpectFailure("Issue #27: Settings lacks Squiggle to erase and Hold to snap shapes toggles")
         let app = QAHelpers.launchLibrary(preview: false, reset: true)
         app.buttons["open-settings"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["settings-sheet"].waitForExistence(timeout: 6))
@@ -115,7 +114,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - DRK-02: Appearance (System / Light / Dark) picker
 
     func testDRK02_SettingsExposesAppearancePicker() {
-        XCTExpectFailure("Issue #28: No in-app Appearance (System / Light / Dark) picker on iOS")
         let app = QAHelpers.launchLibrary(preview: false, reset: true)
         app.buttons["open-settings"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["settings-sheet"].waitForExistence(timeout: 6))
@@ -126,6 +124,32 @@ final class QAUISpecAndSettingsTests: XCTestCase {
             appearance.exists,
             "DRK-02 / UI_SPEC §8: Settings must expose an Appearance (System / Light / Dark) picker"
         )
+    }
+
+    func testDRK02_FileMenuAppearanceDarkAppliesAndPersists() {
+        let (app, debug) = QAHelpers.launchCanvas()
+        XCTAssertEqual(QAHelpers.json(debug.label)["interfaceStyle"] as? String, "light", debug.label)
+        QAHelpers.openFileMenuItem(app, "Appearance")
+        let dark = app.buttons["Dark"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 4))
+        dark.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 5) { $0["interfaceStyle"] as? String == "dark" }, debug.label)
+        let colors = QAHelpers.json(debug.label)["uiColors"] as? [String: String] ?? [:]
+        XCTAssertEqual(colors["bar"], "#1f2430", "Chrome must follow the in-app Appearance: \(colors)")
+
+        // Survives a relaunch.
+        app.terminate()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwKeepPrefs", "1"]
+        app.launch()
+        let again = app.staticTexts["xw-debug"]
+        XCTAssertTrue(again.waitForExistence(timeout: 25))
+        XCTAssertTrue(QAHelpers.waitUntil(again, timeout: 10) { $0["interfaceStyle"] as? String == "dark" }, again.label)
+
+        // Back to System.
+        QAHelpers.openFileMenuItem(app, "Appearance")
+        XCTAssertTrue(app.buttons["System"].waitForExistence(timeout: 4))
+        app.buttons["System"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(again, timeout: 5) { $0["interfaceStyle"] as? String == "light" }, again.label)
     }
 
     // MARK: - DRK-03 & DRK-04: Dark Mode Editor Chrome Palette & Canvas Desk Backdrop
@@ -141,12 +165,11 @@ final class QAUISpecAndSettingsTests: XCTestCase {
         XCTAssertEqual(colors["chip"], "#2e3648", "Dark chip colour mismatch: \(colors)")
         XCTAssertEqual(colors["pop"], "#2a3142", "Dark popover colour mismatch: \(colors)")
         XCTAssertEqual(colors["line"], "#343b4c", "Dark line colour mismatch: \(colors)")
-        XCTAssertEqual(colors["accent"], "#3d6df2", "Dark accent colour mismatch: \(colors)")
+        XCTAssertEqual(colors["accent"], "#3b6bf0", "Dark accent colour mismatch: \(colors)")
         XCTAssertEqual(colors["onAccent"], "#ffffff", "Dark on-accent colour mismatch: \(colors)")
     }
 
     func testDRK03_CanvasDeskBackdropUsesSpecColoursInDarkMode() {
-        XCTExpectFailure("Issue #29: Canvas desk backdrop stays light grey (#ededed) in Dark Mode instead of #141821")
         let (_, debug) = QAHelpers.launchCanvas(extra: ["-xwDark", "1"])
         let colors = QAHelpers.json(debug.label)["uiColors"] as? [String: String] ?? [:]
         XCTAssertEqual(
@@ -159,7 +182,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - UI_SPEC §3: Unified brand accent colour
 
     func testUISpec_PaletteAccentUnifiedAcrossGlobalLibraryAndEditor() {
-        XCTExpectFailure("Issue #60: Brand accent colour drifts across Global (#3333cc), Library (#2f6fed/#5b8def), and Editor (#2f62e6/#3d6df2)")
         let (_, debug) = QAHelpers.launchCanvas()
         let colors = QAHelpers.json(debug.label)["uiColors"] as? [String: String] ?? [:]
         XCTAssertEqual(
@@ -172,12 +194,13 @@ final class QAUISpecAndSettingsTests: XCTestCase {
             "#2f62e6",
             "UI_SPEC §3: Library light accent must be #2f62e6, not \(colors["libAccent"] ?? "nil")"
         )
+        XCTAssertEqual(colors["accent"], "#2f62e6", "UI_SPEC §3: editor light accent")
+        XCTAssertEqual(colors["desk"], "#d5d8e0", "UI_SPEC §3: light canvas desk")
     }
 
     // MARK: - UI_SPEC §5 & §6: Clean TabBar (no duplicate Library, Cloud, or Settings; 2px top accent bar)
 
     func testUISpec_TabBarCleanNoDuplicateLibraryCloudOrSettingsAndHasTopAccentBar() {
-        XCTExpectFailure("Issue #58: Editor TabBar has duplicate Library button, Cloud/Settings chrome, and lacks 2px blue top accent bar")
         let app = QAHelpers.launchLibrary(preview: true, reset: true)
         app.buttons["Open Kinematics worksheet"].tap()
         let debug = app.staticTexts["xw-debug"]
@@ -216,7 +239,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - UI_SPEC §5: Toolbar zone order, More Tools contents, no top-level Ruler or Hide
 
     func testUISpec_ToolbarZoneOrderAndMoreToolsContents() {
-        XCTExpectFailure("Issue #59: EditorToolbar zone order, More Tools contents, and top-level Ruler/Hide diverge from UI_SPEC §5")
         let (app, _) = QAHelpers.launchCanvas()
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: true))
@@ -257,7 +279,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - UI_SPEC §5: Inline presets hidden for non-ink tools
 
     func testUISpec_InlinePresetsHiddenForEraserSelectAndText() {
-        XCTExpectFailure("Issue #59: Inline colour/size presets stay visible for Eraser, Select, and Text")
         let (app, debug) = QAHelpers.launchCanvas()
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: true))
@@ -286,7 +307,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - UI_SPEC §8 & §10: Canonical Library wording & no duplicate Export/Print in File menu
 
     func testUISpec_LibraryNewAndSortWordingMatchesCanonicalSpec() {
-        XCTExpectFailure("Issue #61: Library New/Sort wording says 'Notebook from photos' / 'Modified' / 'Created'")
         let app = QAHelpers.launchLibrary(preview: true, reset: true)
         app.buttons["new-notebook"].tap()
         let fromPhotos = app.buttons["new-from-photos"]
@@ -304,8 +324,8 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     }
 
     func testUISpec_FileMenuDoesNotDuplicateShareExportAndPrint() {
-        XCTExpectFailure("Issue #61: File menu duplicates Export PDF / Print alongside toolbar Share button")
-        let (app, _) = QAHelpers.launchCanvas()
+        // Hide the test-only floating Export PDF / Print buttons so only the File menu is checked.
+        let (app, _) = QAHelpers.launchCanvas(extra: ["-xwHideDebugChrome", "1"])
         XCTAssertTrue(app.buttons["toolbar-share"].waitForExistence(timeout: 8))
         app.buttons["tool-options"].tap()
         let dupExport = app.buttons["Export PDF"].waitForExistence(timeout: 2)
@@ -317,7 +337,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     }
 
     func testUISpec_PencilSqueezePaletteSaysHighlighterNotMarker() {
-        XCTExpectFailure("Issue #61: Pencil Pro squeeze palette labels Highlighter as 'Marker'")
         let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "pencil-squeeze"])
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
         let hlBtn = app.buttons["Highlighter"]

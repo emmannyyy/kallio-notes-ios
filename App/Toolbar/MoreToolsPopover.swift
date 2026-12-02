@@ -3,8 +3,13 @@ import UIKit
 /// Popover behind the toolbar's More tools button (matches `MoreTools` in `xournal-web/src/ui/Toolbar.tsx`).
 final class MoreToolsPopover: UIView {
     var onTool: ((CanvasTool) -> Void)?
+    var onRuler: (() -> Void)?
+    var onLatex: (() -> Void)?
 
     private let laserButton = UIButton(type: .system)
+    private let latexButton = UIButton(type: .system)
+    private let rulerButton = UIButton(type: .system)
+    private var rulerOn = false
     private var activeTool: CanvasTool = .pen
 
     override init(frame: CGRect) {
@@ -19,22 +24,11 @@ final class MoreToolsPopover: UIView {
         isHidden = true
         accessibilityLabel = "More tools menu"
 
-        var config = UIButton.Configuration.plain()
-        config.image = ToolbarIcon.laser
-        config.title = "Laser pointer"
-        config.imagePadding = 10
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var out = incoming
-            out.font = .systemFont(ofSize: 15, weight: .semibold)
-            return out
-        }
-        laserButton.configuration = config
-        laserButton.contentHorizontalAlignment = .leading
-        laserButton.accessibilityLabel = "Laser pointer"
-        laserButton.accessibilityIdentifier = "tool-laser"
-        laserButton.addTarget(self, action: #selector(laserTapped), for: .touchUpInside)
-        addSubview(laserButton)
+        // UI_SPEC §5: LaTeX, Laser pointer and Ruler live behind More tools.
+        row(latexButton, image: ToolbarIcon.latex, title: "LaTeX formula", identifier: "more-latex", action: #selector(latexTapped))
+        row(laserButton, image: ToolbarIcon.laser, title: "Laser pointer", identifier: "tool-laser", action: #selector(laserTapped))
+        row(rulerButton, image: ToolbarIcon.ruler, title: "Ruler", identifier: "tool-ruler", action: #selector(rulerTapped))
+        rulerButton.accessibilityValue = "off"
         reflect(tool: .pen)
     }
 
@@ -43,22 +37,60 @@ final class MoreToolsPopover: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func row(_ button: UIButton, image: UIImage, title: String, identifier: String, action: Selector) {
+        var config = UIButton.Configuration.plain()
+        config.image = image
+        config.title = title
+        config.imagePadding = 10
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 15, weight: .semibold)
+            return out
+        }
+        button.configuration = config
+        button.contentHorizontalAlignment = .leading
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = identifier
+        button.addTarget(self, action: action, for: .touchUpInside)
+        addSubview(button)
+    }
+
+    func reflect(ruler on: Bool) {
+        rulerOn = on
+        BarChrome.chip(rulerButton, on: on)
+        rulerButton.configuration?.baseForegroundColor = on ? BarChrome.onAccent : BarChrome.ink
+        rulerButton.accessibilityValue = on ? "on" : "off"
+    }
+
     func reflect(tool: CanvasTool) {
         activeTool = tool
         let on = tool == .laser
         BarChrome.chip(laserButton, on: on)
         laserButton.configuration?.baseForegroundColor = on ? BarChrome.onAccent : BarChrome.ink
         laserButton.accessibilityValue = on ? "selected" : nil
+        let latexOn = tool == .latex
+        BarChrome.chip(latexButton, on: latexOn)
+        latexButton.configuration?.baseForegroundColor = latexOn ? BarChrome.onAccent : BarChrome.ink
+        reflect(ruler: rulerOn)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: 196, height: 60)
+        let rows: CGFloat = 3
+        return CGSize(width: 212, height: 16 + rows * 44 + (rows - 1) * 4)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        laserButton.frame = bounds.insetBy(dx: 8, dy: 8)
+        var y: CGFloat = 8
+        for button in [latexButton, laserButton, rulerButton] {
+            button.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: 44)
+            y += 48
+        }
     }
+
+    @objc private func latexTapped() { onLatex?() }
+    @objc private func rulerTapped() { onRuler?() }
 
     @objc private func laserTapped() {
         onTool?(.laser)

@@ -35,7 +35,7 @@ final class FromPhotosTests: XCTestCase {
         let id = json(debug.label)["notebookId"] as? String ?? ""
         XCTAssertFalse(id.isEmpty, debug.label)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         let card = app.buttons["notebook-\(id)"]
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         card.tap()
@@ -48,11 +48,11 @@ final class FromPhotosTests: XCTestCase {
                 && strokes(report) == [0, 1, 0]
         }, reopened.label)
 
-        // Export to PDF from the File menu presents the share sheet.
-        let fileMenu = app.buttons["tool-options"]
-        XCTAssertTrue(fileMenu.waitForExistence(timeout: 10))
-        fileMenu.tap()
-        let export = app.collectionViews.buttons["Export PDF"].firstMatch
+        // Share as PDF from the toolbar Share button presents the share sheet.
+        let share = app.buttons["toolbar-share"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+        let export = app.buttons["share-action-pdf"]
         XCTAssertTrue(export.waitForExistence(timeout: 5))
         export.tap()
         let sheet = NSPredicate { _, _ in

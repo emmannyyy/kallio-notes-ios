@@ -1,7 +1,7 @@
 import SwiftUI
 import XoppCore
 
-/// Pen, drawing, account, gesture tips, and the version. Does not restyle the toolbar.
+/// Pen, appearance, drawing, account, gesture tips, and the version (UI_SPEC §8: every core pref in one place).
 struct SettingsSheet: View {
     var email: String
     var canSignIn: Bool
@@ -31,9 +31,22 @@ struct SettingsSheet: View {
                     }
                     .accessibilityIdentifier("settings-stabiliser")
                 }
+                Section("Appearance") {
+                    Picker("Appearance", selection: $prefs.appearance) {
+                        ForEach(AppAppearance.allCases) { choice in
+                            Text(choice.label).tag(choice)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings-appearance")
+                }
                 Section("Drawing") {
                     Toggle("Finger draws", isOn: $prefs.fingerDraws)
                         .accessibilityIdentifier("settings-finger-draws")
+                    Toggle("Squiggle to erase", isOn: $prefs.squiggle)
+                        .accessibilityIdentifier("settings-squiggle")
+                    Toggle("Hold to snap shapes", isOn: $prefs.holdToSnap)
+                        .accessibilityIdentifier("settings-hold-snap")
                     #if DEBUG
                     Toggle("Latency HUD", isOn: $prefs.latencyHUD)
                         .accessibilityIdentifier("settings-latency-hud")
@@ -87,5 +100,11 @@ struct SettingsSheet: View {
         .onChange(of: prefs.fingerDraws) { _, _ in prefs.saveFingerDraws() }
         .onChange(of: prefs.latencyHUD) { _, _ in prefs.saveLatency() }
         .onChange(of: prefs.hideToolbar) { _, _ in prefs.saveToolbar() }
+        .onChange(of: prefs.squiggle) { _, _ in prefs.saveSquiggle() }
+        .onChange(of: prefs.holdToSnap) { _, _ in prefs.saveHoldToSnap() }
+        .onChange(of: prefs.appearance) { _, _ in
+            prefs.saveAppearance()
+            AppAppearance.applyToWindows()
+        }
     }
 }

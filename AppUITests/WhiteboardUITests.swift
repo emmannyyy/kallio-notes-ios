@@ -108,7 +108,7 @@ final class WhiteboardUITests: XCTestCase {
         }, debug.label)
 
         // Back to the library saves; the cover shows the content.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         let card = app.buttons["notebook-\(notebookId)"]
         XCTAssertTrue(card.waitForExistence(timeout: 20))
         XCTAssertTrue(app.images["cover-\(notebookId)"].waitForExistence(timeout: 20))

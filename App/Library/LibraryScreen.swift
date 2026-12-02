@@ -152,7 +152,7 @@ struct LibraryScreen: View {
                 .accessibilityIdentifier("new-blank")
             Button("Whiteboard") { model.newWhiteboard() }
                 .accessibilityIdentifier("new-whiteboard")
-            Button("Notebook from photos") { showPhotosSheet = true }
+            Button("From photos") { showPhotosSheet = true }
                 .accessibilityIdentifier("new-from-photos")
             Divider()
             Button("New folder") {
@@ -295,9 +295,9 @@ struct LibraryScreen: View {
 
     private var sortMenu: some View {
         Menu {
-            Button("Modified") { store.sort = .modified }
+            Button("Date modified") { store.sort = .modified }
             Button("Name") { store.sort = .name }
-            Button("Created") { store.sort = .created }
+            Button("Date created") { store.sort = .created }
         } label: {
             pill { KallioGlyph(icon: .sort, size: 18) }
         }
