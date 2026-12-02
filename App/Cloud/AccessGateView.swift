@@ -8,6 +8,11 @@ struct AccessGateView: View {
 
     var body: some View {
         VStack(spacing: 16) {
+            Image("BrandMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 56, height: 56)
+                .accessibilityHidden(true)
             Text("Kallio Notes")
                 .font(.largeTitle.bold())
             if checking {

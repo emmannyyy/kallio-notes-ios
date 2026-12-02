@@ -56,6 +56,15 @@ struct SettingsSheet: View {
                         .accessibilityIdentifier("settings-gesture-tips")
                 }
                 Section("About") {
+                    HStack(spacing: 12) {
+                        Image("BrandMark")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 32, height: 32)
+                            .accessibilityHidden(true)
+                        Text("Kallio Notes")
+                            .font(.headline)
+                    }
                     LabeledContent("Version", value: AppSettings.versionLabel)
                         .accessibilityIdentifier("settings-version")
                     Text("Kallio Notes for iPad. The same notebooks open on xournal.studyszn.com.")

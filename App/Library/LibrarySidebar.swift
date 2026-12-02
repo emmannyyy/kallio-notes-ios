@@ -11,11 +11,18 @@ struct LibrarySidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 8) {
+                Image("BrandMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
                 Text("Kallio Notes")
-                    .font(.title3.weight(.semibold))
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(LibraryPalette.text(scheme))
-                Spacer()
+                Spacer(minLength: 4)
                 if collapsible {
                     Button(action: onClose) {
                         KallioGlyph(icon: .sidebar, size: 20)
