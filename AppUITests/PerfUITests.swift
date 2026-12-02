@@ -25,7 +25,15 @@ final class PerfUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("200")
-        app.buttons["Go to page"].tap()
+        XCTAssertEqual(field.value as? String, "200")
+        // Earlier `typeKey` tests leave the simulator in hardware-keyboard mode, where the field's
+        // input accessory bar (and its Go button) is collapsed (#68). Return commits the same way.
+        let go = app.buttons["Go to page"]
+        if go.exists, go.isHittable, go.frame.minY < app.windows.firstMatch.frame.maxY, go.frame.height > 1 {
+            go.tap()
+        } else {
+            field.typeText("\r")
+        }
 
         XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
             number(report, "page") == 200 && report["settled"] as? Bool == true

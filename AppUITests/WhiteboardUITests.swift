@@ -111,7 +111,15 @@ final class WhiteboardUITests: XCTestCase {
         app.buttons["toolbar-documents"].tap()
         let card = app.buttons["notebook-\(notebookId)"]
         XCTAssertTrue(card.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.images["cover-\(notebookId)"].waitForExistence(timeout: 20))
+        // The cover sits inside the card's button, so it is not always reported as an image: look it
+        // up by identifier and wait for the drawn cover ("Cover", not the "No cover" initial).
+        let cover = app.descendants(matching: .any)["cover-\(notebookId)"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 20))
+        let coverDeadline = Date().addingTimeInterval(20)
+        while cover.label != "Cover" && Date() < coverDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
+        XCTAssertEqual(cover.label, "Cover", "whiteboard cover after Back to Library")
 
         // The board is still open as a tab (#15): its card goes back to that tab, zoom kept.
         card.tap()

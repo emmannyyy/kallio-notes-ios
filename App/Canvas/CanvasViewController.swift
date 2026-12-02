@@ -340,7 +340,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        applyToolbarInset()
+        let insetChanged = applyToolbarInset()
         let previousBounds = scrollView.bounds
         let previousOffset = scrollView.contentOffset
         scrollView.frame = view.bounds
@@ -411,6 +411,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         layoutStructureChrome()
         placeChrome()
+        if insetChanged, !adjustingLayout {
+            // The strip or toolbar moved the page (#67). When every page is already mounted
+            // (landscape, short pages) the frame key is unchanged and `sync` returns early, so the
+            // debug bridge is published here as well.
+            sync(.settled)
+            publishDebug()
+        }
     }
 
     private var boundsAreReady: Bool {
@@ -1001,6 +1008,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         let top = view.safeAreaInsets.top
         let bottom = view.safeAreaInsets.bottom
         indicator.frame = CGRect(x: (width - 88) / 2, y: view.bounds.height - bottom - 48, width: 88, height: 32)
+        // One page number (#70): the toolbar's page chip. The floating pill stands in only while
+        // the toolbar is hidden; a whiteboard has neither.
+        indicator.isHidden = document.isWhiteboard || !toolbar.isHidden
         toolbar.frame = CGRect(x: 0, y: top, width: width, height: EditorToolbar.barHeight)
         shareScrim.frame = view.bounds
         let splineSize = splineBar.sizeThatFits(view.bounds.size)
@@ -1577,7 +1587,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         let on = document.isWhiteboard
         // Before the toolbar rebuilds its File menu: no Pages section on a whiteboard.
         FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
-        indicator.isHidden = on
+        indicator.isHidden = on || !toolbar.isHidden
         toolbar.setWhiteboard(on)
         view.backgroundColor = on ? .white : BarChrome.desk
         if on {
@@ -1658,13 +1668,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         showToolbarButton.isHidden = !hidden
     }
 
-    private func applyToolbarInset() {
+    /// Returns true when the inset changed (toolbar shown/hidden, reminder strip in/out).
+    @discardableResult
+    private func applyToolbarInset() -> Bool {
         let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight) + missingStripHeight
-        guard abs(scrollView.contentInset.top - top) > 0.5 else { return }
+        guard abs(scrollView.contentInset.top - top) > 0.5 else { return false }
         let previous = scrollView.contentInset.top
         scrollView.contentInset.top = top
         scrollView.verticalScrollIndicatorInsets.top = top
         scrollView.contentOffset.y -= top - previous
+        return true
     }
 
     @objc private func hideToolbar() {

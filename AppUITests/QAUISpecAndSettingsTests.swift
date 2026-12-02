@@ -346,4 +346,41 @@ final class QAUISpecAndSettingsTests: XCTestCase {
             "UI_SPEC §10: Pencil Pro squeeze palette must label Highlighter as 'Highlighter', not 'Marker'"
         )
     }
+
+    // MARK: - #70 (batch-2 review polish)
+
+    /// UI_SPEC §5: the toolbar chip is the editor's one page number. The floating pill only stands
+    /// in while the toolbar is hidden.
+    func testUISpec_EditorShowsOnePageNumberInTheToolbar() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPages", "3"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: true))
+        let numbers = app.staticTexts.matching(identifier: "page-indicator")
+        XCTAssertTrue(numbers.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(numbers.count, 1, app.debugDescription)
+        let report = QAHelpers.json(debug.label)
+        let barBottom = QAHelpers.number(report, "editorWindowY") + QAHelpers.number(report, "toolbarBottom")
+        XCTAssertLessThanOrEqual(numbers.firstMatch.frame.maxY, barBottom + 0.5, "\(numbers.firstMatch.frame) bar \(barBottom)")
+        XCTAssertEqual(numbers.firstMatch.label, "1 / 3")
+
+        QAHelpers.openFileMenuItem(app, "Hide toolbar")
+        XCTAssertTrue(app.buttons["show-toolbar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { _ in numbers.count == 1 }, app.debugDescription)
+        XCTAssertEqual(numbers.firstMatch.label, "1 / 3")
+        XCTAssertGreaterThan(numbers.firstMatch.frame.minY, app.windows.firstMatch.frame.midY)
+    }
+
+    /// The folder card's `…` menu sits inside the card's bottom-right corner, like a notebook card's.
+    func testUISpec_FolderCardActionsSitInsideTheCard() {
+        let app = QAHelpers.launchLibrary(preview: true, reset: true)
+        let card = app.descendants(matching: .any)["folder-card-Physics"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10), app.debugDescription)
+        let actions = app.buttons["folder-actions-Physics"]
+        XCTAssertTrue(actions.exists)
+        let c = card.frame
+        let a = actions.frame
+        XCTAssertTrue(c.contains(a), "actions \(a) outside card \(c)")
+        XCTAssertLessThan(c.maxX - a.maxX, 24, "actions \(a) not at the right of \(c)")
+        XCTAssertLessThan(c.maxY - a.maxY, 24, "actions \(a) not at the bottom of \(c)")
+    }
 }

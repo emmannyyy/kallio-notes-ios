@@ -27,6 +27,12 @@ final class LibraryStore {
     private var savingCopy = false
 
     private init() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-xwUITest"), args.contains("-xwResetLibrary") {
+            // A reset UI-test library starts in the default grid, whatever layout an earlier test
+            // left behind (#66: a list layout has no covers).
+            UserDefaults.standard.removeObject(forKey: viewKey)
+        }
         let stored = UserDefaults.standard.string(forKey: viewKey)
         viewMode = stored == "list" ? .list : .grid
     }
