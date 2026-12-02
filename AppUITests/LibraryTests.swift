@@ -8,7 +8,7 @@ final class LibraryTests: XCTestCase {
         let debug = debugLabel(app)
         drawOneStroke(app, debug: debug)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'notebook-'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -75,7 +75,7 @@ final class LibraryTests: XCTestCase {
         }, debug.label)
         XCTAssertTrue(app.staticTexts["save-failed"].waitForExistence(timeout: 5))
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         let alert = app.alerts["Couldn’t save this notebook"]
         XCTAssertTrue(alert.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["page-indicator"].exists)
@@ -106,7 +106,7 @@ final class LibraryTests: XCTestCase {
                 && report["pageNotWhite"] as? Bool == true
         }, debug.label)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         let card = app.buttons["notebook-\(oldId)"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         card.tap()

@@ -30,22 +30,30 @@ enum FileMenu {
         var showLatency: Bool
     }
 
+    /// Quick Appearance switch, mirrored from Settings (UI_SPEC §8).
+    private static func appearanceMenu() -> UIMenu {
+        let current = AppSettings.load().appearance
+        let items = AppAppearance.allCases.map { choice in
+            UIAction(title: choice.label, state: choice == current ? .on : .off) { _ in
+                var settings = AppSettings.load()
+                settings.appearance = choice
+                settings.saveAppearance()
+            }
+        }
+        return UIMenu(title: "Appearance", children: items)
+    }
+
     static func menu(
         _ state: State,
         onPenType: @escaping (PenType) -> Void,
         onStabilizer: @escaping (StabilizerLevel) -> Void,
         onFingerDraws: @escaping (Bool) -> Void,
         onLatency: @escaping (Bool) -> Void,
-        onExport: @escaping () -> Void,
-        onShare: @escaping () -> Void,
-        onPrint: @escaping () -> Void,
         onLibrary: @escaping () -> Void,
         onHide: @escaping () -> Void
     ) -> UIMenu {
+        // Share as PDF / Print / Save a copy live on the toolbar Share button only (UI_SPEC §8).
         let files = UIMenu(title: "", options: .displayInline, children: [
-            UIAction(title: "Export PDF", handler: { _ in onExport() }),
-            UIAction(title: "Share", handler: { _ in onShare() }),
-            UIAction(title: "Print", handler: { _ in onPrint() }),
             UIAction(title: "Documents", handler: { _ in onLibrary() }),
             UIAction(title: "Hide toolbar", handler: { _ in onHide() }),
             UIAction(title: "Photos", handler: { _ in onInsertPhotos?() }),
@@ -83,6 +91,10 @@ enum FileMenu {
         }
         children.append(UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }))
         children.append(UIMenu(title: "Pen", options: .displayInline, children: penItems))
+        children.append(appearanceMenu())
+        children.append(UIAction(title: "Settings", handler: { _ in
+            NotificationCenter.default.post(name: AppSettings.openNotification, object: nil)
+        }))
         return UIMenu(title: "File", children: children)
     }
 

@@ -25,7 +25,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         }, debug.label)
 
         // Return to Library keeping tab open, then rename & move the open notebook.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(app.buttons["Actions for Kinematics worksheet"].waitForExistence(timeout: 15))
         app.buttons["Actions for Kinematics worksheet"].tap()
         let rename = app.buttons["Rename"]
@@ -69,7 +69,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         }, debug.label)
 
         // Verify the moved notebook lives inside Physics with the stroke saved.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         let physicsCard = app.buttons["Open Physics"]
         XCTAssertTrue(physicsCard.waitForExistence(timeout: 15))
         physicsCard.tap()
@@ -99,7 +99,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         }
 
         // Modified (newest first): Marking notes -> Weekly quiz -> Kinematics worksheet -> Graph paper
-        pickSort("Modified")
+        pickSort("Date modified")
         let modMarking = app.buttons["Open Marking notes"].frame.minY
         let modQuiz = app.buttons["Open Weekly quiz"].frame.minY
         let modKin = app.buttons["Open Kinematics worksheet"].frame.minY
@@ -119,7 +119,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         XCTAssertLessThan(nameMarking, nameQuiz, "Name sort should place Marking notes before Weekly quiz")
 
         // Created (newest first): Weekly quiz (-1d) -> Marking notes (-3d) -> Graph paper (-10d) -> Kinematics (-20d)
-        pickSort("Created")
+        pickSort("Date created")
         let crQuiz = app.buttons["Open Weekly quiz"].frame.minY
         let crMarking = app.buttons["Open Marking notes"].frame.minY
         let crGraph = app.buttons["Open Graph paper"].frame.minY
@@ -333,7 +333,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         }, debug.label)
 
         // Close to library and reopen: renamed layer must persist across save/reopen (PAG-13).
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         let card = app.buttons["notebook-\(id)"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         card.tap()
@@ -538,7 +538,7 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.settledReady($0) }, debug.label)
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         app.buttons["Open Marking notes"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) {
             QAHelpers.intValue($0, "tabCount") == 2 && QAHelpers.settledReady($0)

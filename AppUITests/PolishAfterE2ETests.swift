@@ -174,7 +174,7 @@ final class PolishAfterE2ETests: XCTestCase {
         }, debug.label)
 
         // Once it has opened, From photos works again.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(newMenu.waitForExistence(timeout: 20))
         newMenu.tap()
         XCTAssertTrue(app.buttons["new-from-photos"].waitForExistence(timeout: 5))

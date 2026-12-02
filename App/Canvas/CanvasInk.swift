@@ -2,6 +2,7 @@ import UIKit
 import XoppCore
 import XoppRender
 import XoppSync
+import Observation
 
 enum CanvasInkGesture {
     case draw
@@ -156,6 +157,8 @@ extension CanvasViewController {
         view.addGestureRecognizer(splineDoubleTap)
         rulerController = RulerController()
         toolbar.onRuler = { [weak self] _ in self?.toggleRuler() }
+        toolbar.onCloud = { MainActor.assumeIsolated { CloudSession.shared.saveToCloud() } }
+        observeCloudStatus()
         toolbar.onShape = { [weak self] kind in
             guard let self else { return }
             // Picking another shape keeps the curve built so far.
@@ -1154,7 +1157,7 @@ extension CanvasViewController {
         writePref(prefs, prefHighlighterLineStyle, highlighterStyle.rawValue)
     }
 
-    private func storedHoldShape(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    func storedHoldShape(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         if arguments.contains("-xwUITest"), !arguments.contains("-xwKeepPrefs") { return true }
         return UserDefaults.standard.string(forKey: "xournal-hold-shape") != "0"
     }
@@ -1731,7 +1734,7 @@ extension CanvasViewController {
         return scrollView.pageViews.contains { $0.frame.contains(content) }
     }
 
-    private func storedSquiggle(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    func storedSquiggle(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         let keep = arguments.contains("-xwKeepPrefs")
         let uiTest = arguments.contains("-xwUITest")
         var on = true
@@ -1816,5 +1819,19 @@ final class SimultaneousGestureDelegate: NSObject, UIGestureRecognizerDelegate {
             current = item.superview
         }
         return true
+    }
+}
+
+extension CanvasViewController {
+    /// Keeps the toolbar's cloud chip in step with the active tab's cloud state.
+    func observeCloudStatus() {
+        MainActor.assumeIsolated {
+            withObservationTracking {
+                let cloud = CloudSession.shared
+                toolbar.setCloud(label: cloud.label, title: cloud.title, tappable: cloud.tappable)
+            } onChange: { [weak self] in
+                DispatchQueue.main.async { self?.observeCloudStatus() }
+            }
+        }
     }
 }

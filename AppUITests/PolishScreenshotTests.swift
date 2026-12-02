@@ -47,7 +47,7 @@ final class PolishScreenshotTests: XCTestCase {
         let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.2))
         start.press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.26)))
         sleep(1)
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(newMenu.waitForExistence(timeout: 20))
         sleep(3)
         try shot("3-library-covers")

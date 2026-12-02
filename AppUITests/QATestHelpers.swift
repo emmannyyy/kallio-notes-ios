@@ -229,9 +229,16 @@ enum QAHelpers {
 
     /// Samples an RGB pixel from a screenshot in window points (`x`, `y` in pt).
     static func screenshotRGB(atPoint point: CGPoint) -> (r: Int, g: Int, b: Int)? {
-        let image = XCUIScreen.main.screenshot().image
-        guard let cg = image.cgImage else { return nil }
-        let scale = image.scale
+        // Redraw through UIImage so its orientation applies: in landscape the raw CGImage
+        // is still in portrait pixel order, which sampled the wrong place.
+        let shot = XCUIScreen.main.screenshot().image
+        let upright = UIGraphicsImageRenderer(size: shot.size, format: {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = shot.scale
+            return format
+        }()).image { _ in shot.draw(at: .zero) }
+        guard let cg = upright.cgImage else { return nil }
+        let scale = upright.scale
         let px = Int((point.x * scale).rounded())
         let py = Int((point.y * scale).rounded())
         guard px >= 0, py >= 0, px < cg.width, py < cg.height,

@@ -319,14 +319,13 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(QAHelpers.contrastRatio(ink, bar), 4.5, "A11-03 \(mode) ink/bar (\(ink) on \(bar))")
             XCTAssertGreaterThanOrEqual(QAHelpers.contrastRatio(muted, bar), 4.5, "A11-03 \(mode) muted/bar (\(muted) on \(bar))")
             XCTAssertGreaterThanOrEqual(QAHelpers.contrastRatio(ink, pop), 4.5, "A11-03 \(mode) ink/pop (\(ink) on \(pop))")
-            // #ffffff on #3d6df2 (UI_SPEC canonical dark accent) is 4.4987:1 (4.50:1 rounded; >= 3.0:1 UI graphics).
-            XCTAssertGreaterThanOrEqual(QAHelpers.contrastRatio(onAccent, accent), 4.49, "A11-03 \(mode) onAccent/accent (\(onAccent) on \(accent))")
+            // #ffffff on #3b6bf0 (UI_SPEC dark accent since 2 Dec) is 4.62:1, WCAG AA.
+            XCTAssertGreaterThanOrEqual(QAHelpers.contrastRatio(onAccent, accent), 4.5, "A11-03 \(mode) onAccent/accent (\(onAccent) on \(accent))")
             app.terminate()
         }
     }
 
     func testA1103_LibraryDarkAccentMeetsWCAGAAWithWhiteForeground() {
-        XCTExpectFailure("Issue #33: Library dark accent #5b8def with white text has 3.23:1 contrast (< 4.5:1 AA)")
         let (_, debug) = QAHelpers.launchCanvas(extra: ["-xwDark", "1"])
         let colors = QAHelpers.json(debug.label)["uiColors"] as? [String: String] ?? [:]
         let libAccent = colors["libAccent"] ?? ""

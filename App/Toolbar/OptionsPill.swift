@@ -33,8 +33,8 @@ final class OptionsPill: UIView {
         layer.shadowOpacity = 0.18
         layer.shadowRadius = 16
         layer.shadowOffset = CGSize(width: 0, height: 8)
-        style(whole, title: "Whole", identifier: "eraser-stroke")
-        style(split, title: "Split", identifier: "eraser-standard")
+        style(whole, title: "Whole stroke", identifier: "eraser-stroke")
+        style(split, title: "Split stroke", identifier: "eraser-standard")
         whole.addTarget(self, action: #selector(pickWhole), for: .touchUpInside)
         split.addTarget(self, action: #selector(pickSplit), for: .touchUpInside)
         style(rect, title: "Rectangle", identifier: "select-rect")
@@ -170,6 +170,7 @@ final class OptionsPill: UIView {
         if mode == .text {
             return CGSize(width: min(640, max(360, maxWidth)), height: 118)
         }
+        if mode == .eraser { return CGSize(width: 268, height: 52) }
         return CGSize(width: 280, height: 52)
     }
 
@@ -181,8 +182,8 @@ final class OptionsPill: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        whole.frame = CGRect(x: 8, y: 8, width: 84, height: 36)
-        split.frame = CGRect(x: 98, y: 8, width: 84, height: 36)
+        whole.frame = CGRect(x: 8, y: 8, width: 122, height: 36)
+        split.frame = CGRect(x: 138, y: 8, width: 122, height: 36)
         rect.frame = CGRect(x: 8, y: 8, width: 110, height: 36)
         lasso.frame = CGRect(x: 126, y: 8, width: 90, height: 36)
         note.frame = bounds.insetBy(dx: 12, dy: 8)

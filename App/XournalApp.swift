@@ -17,6 +17,7 @@ struct XournalApp: App {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") {
             UserDefaults.standard.set("0", forKey: AppSettings.latencyKey)
+            UserDefaults.standard.removeObject(forKey: AppSettings.appearanceKey)
         }
         #endif
     }

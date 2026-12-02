@@ -45,14 +45,14 @@ struct NotebookCard: View {
                 .accessibilityIdentifier("notebook-\(notebook.id)")
                 .accessibilityLabel("Open \(notebook.title)")
                 Button(action: onStar) {
-                    Image(systemName: notebook.starred ? "star.fill" : "star")
+                    KallioGlyph(icon: notebook.starred ? .starFilled : .star, size: 20)
                         .foregroundStyle(notebook.starred ? Color.orange : LibraryPalette.muted(scheme))
                 }
                 .buttonStyle(.plain)
                 .frame(width: 44, height: 44)
                 .accessibilityLabel(notebook.starred ? "Remove \(notebook.title) from Favourites" : "Add \(notebook.title) to Favourites")
             }
-            Menu("Actions for \(notebook.title)") {
+            Menu {
                 if notebook.trashedAt == nil {
                     Button("Rename", action: onRename)
                     Button("Duplicate", action: onDuplicate)
@@ -64,7 +64,14 @@ struct NotebookCard: View {
                     Button("Restore", action: onRestore)
                     Button("Delete forever", role: .destructive, action: onTrash)
                 }
+            } label: {
+                KallioGlyph(icon: .more, size: 20)
+                    .foregroundStyle(LibraryPalette.muted(scheme))
+                    .frame(width: 44, height: 28)
+                    .contentShape(Rectangle())
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityLabel("Actions for \(notebook.title)")
         }
         .draggable(notebook.id)
         .padding(10)

@@ -53,7 +53,13 @@ struct RootView: View {
             model.linkSettled = accessSurface(state) != .checking
             model.openPendingLink()
         }
-        .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-xwDark") ? .dark : nil)
+        .onAppear { AppAppearance.applyToWindows() }
+        .onReceive(NotificationCenter.default.publisher(for: AppSettings.didChangeNotification)) { _ in
+            AppAppearance.applyToWindows()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AppSettings.openNotification)) { _ in
+            showSettings = true
+        }
         .sheet(isPresented: $showSettings, onDismiss: {
             if tipsAfterSettings {
                 tipsAfterSettings = false
@@ -105,18 +111,11 @@ struct RootView: View {
                     TabBarView(
                         tabs: model.tabs,
                         activeId: model.activeTabId,
-                        showLibraryButton: fromLibrary,
-                        cloudLabel: cloud.label,
-                        cloudTitle: cloud.title,
-                        cloudTappable: cloud.tappable,
-                        onLibrary: { model.closeEditor() },
                         onSelectTab: { id in model.selectTab(id, fromLibrary: fromLibrary) },
                         onCloseTab: { id in model.closeTab(id) },
                         onAddFromLibrary: { model.closeEditor() },
                         onAddBlank: { showBlankSheet = true },
-                        onAddPDF: { model.newFromPDF() },
-                        onSaveToCloud: { cloud.saveToCloud() },
-                        onSettings: { showSettings = true }
+                        onAddPDF: { model.newFromPDF() }
                     )
                     if model.session != nil, let activeId = model.activeTabId {
                         CanvasTabsHost(
@@ -126,7 +125,7 @@ struct RootView: View {
                         )
                         .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
                     } else {
-                        Color(white: 0.93)
+                        Color(uiColor: BarChrome.desk)
                             .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
                     }
                 }

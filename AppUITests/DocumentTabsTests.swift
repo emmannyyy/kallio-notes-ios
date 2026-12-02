@@ -42,7 +42,7 @@ final class DocumentTabsTests: XCTestCase {
         XCTAssertTrue(waitUntil(debug) { strokes($0) == [0, 0, 2] && ($0["canUndo"] as? Bool) == true }, debug.label)
 
         // 3. Open third notebook via Library button, draw 1 stroke on page 1.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         openLibraryCard(app, title: "Weekly quiz")
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.quiz && settledReady($0) }, debug.label)
         enableFingerDraws(app, debug: debug)
@@ -156,15 +156,15 @@ final class DocumentTabsTests: XCTestCase {
         app.buttons["debug-draw"].tap()
         XCTAssertTrue(waitUntil(debug) { strokes($0) == [1] }, debug.label)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         openLibraryCard(app, title: "Marking notes")
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.marking && settledReady($0) }, debug.label)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         openLibraryCard(app, title: "Weekly quiz")
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.quiz && settledReady($0) }, debug.label)
 
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         openLibraryCard(app, title: "Graph paper")
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.graph && settledReady($0) }, debug.label)
 
@@ -178,7 +178,7 @@ final class DocumentTabsTests: XCTestCase {
         XCTAssertTrue(evicted.contains(PreviewIds.kinematics), debug.label)
 
         // Deduplication: opening Weekly quiz again from Library focuses its existing tab without adding a 6th.
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         openLibraryCard(app, title: "Weekly quiz")
         XCTAssertTrue(waitUntil(debug) {
             ($0["notebookId"] as? String) == PreviewIds.quiz && number($0, "tabCount") == 5
@@ -269,7 +269,7 @@ final class DocumentTabsTests: XCTestCase {
             openLibraryCard(app, title: title)
             let debug = debugLabel(app)
             XCTAssertTrue(waitUntil(debug) { settledReady($0) }, debug.label)
-            app.buttons["back-to-library"].tap()
+            app.buttons["toolbar-documents"].tap()
             XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 15))
         }
         // Open 5th tab via Library -> Physics folder -> Forces and motion.
@@ -380,7 +380,7 @@ final class DocumentTabsTests: XCTestCase {
     }
 
     private func assertTabBarAndToolbarDoNotOverlap(_ app: XCUIApplication) {
-        let topIds = ["back-to-library", "tab-add", "cloud-status", "open-settings"]
+        let topIds = ["tab-add"]
         var topFrames: [(String, CGRect)] = []
         for id in topIds {
             let el = app.descendants(matching: .any)[id].firstMatch
@@ -395,7 +395,7 @@ final class DocumentTabsTests: XCTestCase {
         let toolbarIds = [
             "toolbar-documents", "toolbar-pages", "tool-options",
             "tool-pen", "tool-highlighter", "tool-eraser", "tool-shapes", "tool-text", "tool-select",
-            "more-tools", "tool-ruler", "undo", "redo", "zoom", "hide-toolbar", "toolbar-share",
+            "more-tools", "undo", "redo", "cloud-status", "zoom", "toolbar-share",
         ]
         var toolbarFrames: [(String, CGRect)] = []
         for id in toolbarIds {

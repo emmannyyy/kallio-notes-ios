@@ -46,7 +46,7 @@ final class LayerPageTests: XCTestCase {
         let first = app.staticTexts["xw-debug"]
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(waitUntil(first) { number($0, "pageCount") >= 1 })
-        app.buttons["back-to-library"].tap()
+        app.buttons["toolbar-documents"].tap()
         XCTAssertTrue(app.buttons["new-notebook"].waitForExistence(timeout: 20))
         app.buttons["new-notebook"].tap()
         XCTAssertTrue(app.buttons["Blank notebook"].waitForExistence(timeout: 5))
