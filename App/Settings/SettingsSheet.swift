@@ -23,8 +23,7 @@ struct SettingsSheet: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("settings-pen-type")
-                    Text(prefs.penType == .ball ? "Ball" : "Fountain")
-                        .accessibilityIdentifier("settings-pen-value")
+                    .accessibilityValue(prefs.penType == .ball ? "Ball" : "Fountain")
                     Picker("Stabiliser", selection: $prefs.stabilizer) {
                         ForEach(stabilizerLevels, id: \.id) { choice in
                             Text(choice.label).tag(choice.id)
@@ -35,8 +34,10 @@ struct SettingsSheet: View {
                 Section("Drawing") {
                     Toggle("Finger draws", isOn: $prefs.fingerDraws)
                         .accessibilityIdentifier("settings-finger-draws")
+                    #if DEBUG
                     Toggle("Latency HUD", isOn: $prefs.latencyHUD)
                         .accessibilityIdentifier("settings-latency-hud")
+                    #endif
                     Toggle("Hide toolbar", isOn: $prefs.hideToolbar)
                         .accessibilityIdentifier("settings-hide-toolbar")
                 }

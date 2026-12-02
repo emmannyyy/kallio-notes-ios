@@ -24,7 +24,8 @@ final class ChromeTests: XCTestCase {
         let fingerAgain = again.switches["settings-finger-draws"]
         XCTAssertTrue(fingerAgain.waitForExistence(timeout: 10))
         XCTAssertEqual(fingerAgain.value as? String, "1")
-        XCTAssertEqual(again.staticTexts["settings-pen-value"].label, "Ball")
+        let ballAgain = again.buttons["Ball"]
+        XCTAssertTrue(ballAgain.waitForExistence(timeout: 5) && ballAgain.isSelected, "Pen type Ball should persist")
         let version = again.descendants(matching: .any).matching(identifier: "settings-version").firstMatch
         XCTAssertTrue(reveal(version, in: again))
     }

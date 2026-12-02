@@ -175,10 +175,9 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
     // MARK: - CLP-04 (Empty internal clipboard + external OS text paste & enabled Paste button)
 
     func testCLP04_ExternalPlainTextPasteInsertsTextElement() {
-        XCTExpectFailure("Issue #38: External plain-text paste is ignored on iOS (also Issue #30 Cmd+V)")
         let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "seed-external-text"])
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
-        app.typeKey("v", modifierFlags: .command)
+        QAHelpers.typeKey(app, "v", modifierFlags: .command)
         XCTAssertTrue(
             QAHelpers.waitUntil(debug, timeout: 5) {
                 QAHelpers.intValue($0, "textCount") == 1
@@ -299,7 +298,6 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
     }
 
     func testTEX04_FormulaColourFollowsActiveToolColour() {
-        XCTExpectFailure("Issue #37: LaTeX formulas always render black instead of active tool colour")
         let (app, debug) = QAHelpers.launchCanvas()
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: true))

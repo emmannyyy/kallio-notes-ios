@@ -81,6 +81,7 @@ final class EditorToolbar: UIView {
     var onShape: ((ShapeKind) -> Void)?
     var onHighlightShape: ((HighlightShape) -> Void)?
     var onEndEditing: (() -> Void)?
+    var onChromeChanged: (() -> Void)?
     private var penPresets = defaultPenPresets
     private var highlighterPresets = defaultHighlighterPresets
     private var shownColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
@@ -207,10 +208,13 @@ final class EditorToolbar: UIView {
         morePopover.isHidden = true
         applyPresetView(for: tool)
         if tool == .eraser {
-            optionsOpen = true
             popover.isHidden = true
             parkPresets()
-            pill.showEraser(mode: mode)
+            if optionsOpen {
+                pill.showEraser(mode: mode)
+            } else {
+                pill.hide()
+            }
         } else if tool == .select {
             optionsOpen = true
             popover.isHidden = true
@@ -343,14 +347,16 @@ final class EditorToolbar: UIView {
         rulerButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
         x += slot + 4
         if popover.isHidden, wide {
+            popover.detachPresets()
             if presets.superview !== self {
                 presets.removeFromSuperview()
-                addSubview(presets)
+                insertSubview(presets, belowSubview: pill)
             }
             presets.isHidden = tools.tool == .laser
             presets.setInline(true)
             presets.frame = CGRect(x: x, y: y, width: presetsWidth, height: 44)
         } else if popover.isHidden {
+            popover.detachPresets()
             presets.isHidden = true
         }
 
@@ -432,19 +438,13 @@ final class EditorToolbar: UIView {
     }
 
     private func toggleOptions(_ tool: CanvasTool) {
-        if tool == .eraser {
-            popover.isHidden = true
-            parkPresets()
-            pill.showEraser(mode: eraserMode)
-            optionsOpen = true
-            return
-        }
         if optionsOpen {
             optionsOpen = false
             popover.isHidden = true
             pill.hide()
             parkPresets()
             setNeedsLayout()
+            onChromeChanged?()
             return
         }
         optionsOpen = true
@@ -456,31 +456,67 @@ final class EditorToolbar: UIView {
             popover.showHighlighter()
         case .shape:
             popover.showShapes()
+        case .eraser:
+            popover.isHidden = true
+            parkPresets()
+            pill.showEraser(mode: eraserMode)
+            setNeedsLayout()
+            onChromeChanged?()
+            return
         case .select:
             popover.isHidden = true
+            parkPresets()
             pill.showSelect(lasso: selectLasso)
+            setNeedsLayout()
+            onChromeChanged?()
             return
         case .text:
             popover.isHidden = true
+            parkPresets()
             pill.showText(font: textFont, size: textSize, color: textColor)
+            setNeedsLayout()
+            onChromeChanged?()
             return
         default:
+            optionsOpen = false
             popover.isHidden = true
+            onChromeChanged?()
             return
         }
         refreshPopover()
         setNeedsLayout()
+        onChromeChanged?()
+    }
+
+    /// Closes any open popover, options pill, inline preset editor, More menu, Share menu, or Zoom popover.
+    @discardableResult
+    func dismissOverlays() -> Bool {
+        let hadOpen = !sharePopover.isHidden || !morePopover.isHidden || !popover.isHidden || !pill.isHidden || zoom.isOpen || optionsOpen
+        closeShareMenu()
+        morePopover.isHidden = true
+        optionsOpen = false
+        popover.isHidden = true
+        pill.hide()
+        zoom.close()
+        parkPresets()
+        if hadOpen {
+            setNeedsLayout()
+            onChromeChanged?()
+        }
+        return hadOpen
     }
 
     private func parkPresets() {
+        popover.detachPresets()
         if presets.superview !== self {
             presets.removeFromSuperview()
-            addSubview(presets)
+            insertSubview(presets, belowSubview: pill)
         }
         let wide = bounds.width >= Self.widePresets
         presets.setInline(wide)
         presets.isHidden = !wide || tools.tool == .laser
         presets.closeEditors()
+        setNeedsLayout()
     }
 
     private func refreshPopover() {
@@ -644,6 +680,7 @@ final class EditorToolbar: UIView {
         }
         morePopover.isHidden = !opening
         setNeedsLayout()
+        onChromeChanged?()
     }
     @objc private func rulerTapped() {
         closeShareMenu()

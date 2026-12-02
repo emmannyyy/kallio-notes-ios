@@ -23,7 +23,10 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
-        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        allowedTouchTypes = [
+            NSNumber(value: UITouch.TouchType.pencil.rawValue),
+            NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
+        ]
         delaysTouchesBegan = false
         delaysTouchesEnded = false
         cancelsTouchesInView = false
@@ -31,7 +34,10 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
 
     func setFingerDraws(_ on: Bool) {
         fingerDraws = on
-        var types = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        var types = [
+            NSNumber(value: UITouch.TouchType.pencil.rawValue),
+            NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
+        ]
         if on {
             types.append(NSNumber(value: UITouch.TouchType.direct.rawValue))
         }
@@ -67,14 +73,16 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
             state = .failed
             return
         }
-        guard let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { return }
-        let pencil = touch.type == .pencil
+        guard let touch = touches.first(where: { $0.type == .pencil })
+            ?? touches.first(where: { $0.type == .indirectPointer })
+            ?? touches.first else { return }
+        let immediate = touch.type == .pencil || touch.type == .indirectPointer
         if accepts?(touch, event) == false {
             state = .failed
             return
         }
         // A finger stays `.possible` until it has clearly drawn, so pan and pinch are still waiting.
-        beginTracking(touch, event: event, arm: pencil)
+        beginTracking(touch, event: event, arm: immediate)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {

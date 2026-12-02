@@ -49,6 +49,23 @@ final class ClipboardService {
         return nil
     }
 
+    /// Plain text from the system pasteboard. Nil while the in-app copy is still the latest item.
+    func externalText() -> String? {
+        let board = UIPasteboard.general
+        if !elements.isEmpty && board.changeCount == storedChangeCount { return nil }
+        guard let text = board.string else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    /// True when the system pasteboard has elements, an image, or plain text from outside the app.
+    /// Uses non-reading checks so iOS does not prompt for paste permission until the user pastes.
+    var hasExternalPasteContent: Bool {
+        let board = UIPasteboard.general
+        if !elements.isEmpty && board.changeCount == storedChangeCount { return false }
+        if board.hasImages || board.hasStrings { return true }
+        return board.contains(pasteboardTypes: [Self.elementType, UTType.png.identifier, UTType.jpeg.identifier])
+    }
+
     /// Element XML left on the pasteboard when this notebook has no in-app copy.
     /// Prefer this over the low-quality PNG written next to it.
     func pasteboardElements() -> [Element]? {

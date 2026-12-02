@@ -48,6 +48,14 @@ final class ZoomControls: UIView {
         fitButton.accessibilityLabel = on ? "Fit to content" : "Fit width"
     }
 
+    var isOpen: Bool { open }
+
+    func close() {
+        guard open else { return }
+        open = false
+        pop.isHidden = true
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         button.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)

@@ -19,6 +19,7 @@ final class LatexDialog: UIView, UITextViewDelegate {
     private let cancelButton = UIButton(type: .system)
     private let deleteButton = UIButton(type: .system)
     private var updating = false
+    private var inkColor = Rgba(r: 0, g: 0, b: 0)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -62,8 +63,9 @@ final class LatexDialog: UIView, UITextViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func present(source text: String, updating: Bool) {
+    func present(source text: String, updating: Bool, color: Rgba = Rgba(r: 0, g: 0, b: 0)) {
         self.updating = updating
+        self.inkColor = color
         titleLabel.text = updating ? "Edit formula" : "New formula"
         insertButton.setTitle(updating ? "Update formula" : "Insert formula", for: .normal)
         deleteButton.isHidden = !updating
@@ -102,7 +104,7 @@ final class LatexDialog: UIView, UITextViewDelegate {
 
     private func refresh() {
         let text = source.text ?? ""
-        switch LatexRenderer.render(text) {
+        switch LatexRenderer.render(text, color: inkColor) {
         case .failure(let message):
             preview.image = nil
             errorLabel.text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : message
@@ -121,7 +123,7 @@ final class LatexDialog: UIView, UITextViewDelegate {
 
     @objc private func insertTapped() {
         let text = source.text ?? ""
-        guard case .image = LatexRenderer.render(text) else { return }
+        guard case .image = LatexRenderer.render(text, color: inkColor) else { return }
         onInsert?(text)
     }
 
@@ -205,18 +207,18 @@ final class LatexController: NSObject, UIGestureRecognizerDelegate {
         guard let canvas else { return }
         isOpen = true
         canvas.view.bringSubviewToFront(dialog)
-        dialog.present(source: source, updating: updating)
+        dialog.present(source: source, updating: updating, color: canvas.formulaColor)
         canvas.publishDebug()
     }
 
-    private func dismiss() {
+    func dismiss() {
         isOpen = false
         dialog.close()
         canvas?.publishDebug()
     }
 
     private func commit(_ source: String) {
-        guard let canvas, case .image(let raster) = LatexRenderer.render(source) else { return }
+        guard let canvas, case .image(let raster) = LatexRenderer.render(source, color: canvas.formulaColor) else { return }
         let element = createTexImage(
             latex: source,
             left: x,

@@ -106,6 +106,10 @@ final class ToolPopover: UIView {
         bringSubviewToFront(presets)
     }
 
+    func detachPresets() {
+        presets = nil
+    }
+
     func showPen() { show(.pen) }
     func showHighlighter() { show(.highlighter) }
     func showShapes() { show(.shape) }
@@ -207,7 +211,9 @@ final class ToolPopover: UIView {
             }
             y += 36 + 8
         } else {
-            place(presets, CGRect(x: 12, y: y, width: width - 24, height: 44))
+            if let presets, presets.superview === self {
+                place(presets, CGRect(x: 12, y: y, width: width - 24, height: 44))
+            }
             y = 64
             place(colorButton, CGRect(x: 12, y: y, width: 64, height: 44))
             place(colorDot, CGRect(x: 8, y: 9, width: 26, height: 26))
@@ -250,12 +256,12 @@ final class ToolPopover: UIView {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if bounds.contains(point) { return true }
-        if let presets, presets.point(inside: presets.convert(point, from: self), with: event) { return true }
+        if let presets, presets.superview === self, presets.point(inside: presets.convert(point, from: self), with: event) { return true }
         return false
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if let presets {
+        if let presets, presets.superview === self {
             let local = presets.convert(point, from: self)
             if let hit = presets.hitTest(local, with: event), hit !== presets { return hit }
         }
@@ -273,7 +279,9 @@ final class ToolPopover: UIView {
         ball.isHidden = !pen
         fountain.isHidden = !pen
         stabilizer.isHidden = !pen
-        presets?.isHidden = tool == .shape
+        if let presets, presets.superview === self {
+            presets.isHidden = tool == .shape
+        }
         for button in shapeButtons { button.isHidden = tool != .shape }
         for button in highlightButtons { button.isHidden = !highlight }
         accessibilityLabel = pen ? "Pen options" : highlight ? "Highlighter options" : "Shapes options"

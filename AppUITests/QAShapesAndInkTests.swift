@@ -81,7 +81,6 @@ final class QAShapesAndInkTests: XCTestCase {
     }
 
     func testSHP06_SplineReturnKeyCommitsCurve() {
-        XCTExpectFailure("Issue #30: Hardware Return key command lacks wantsPriorityOverSystemBehavior on iPadOS 26")
         let (app, debug) = QAHelpers.launchCanvas()
         QAHelpers.enableFingerDraws(app, debug: debug)
         selectShape(app, named: "Spline")
@@ -92,7 +91,7 @@ final class QAShapesAndInkTests: XCTestCase {
         usleep(450_000)
         QAHelpers.tapPage(app, debug, x: 340, y: 120)
         usleep(450_000)
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        QAHelpers.pressSystemKey(app, .returnKey)
 
         XCTAssertTrue(
             QAHelpers.waitUntil(debug, timeout: 6) { QAHelpers.strokeFacts($0).count == 1 },
@@ -105,12 +104,23 @@ final class QAShapesAndInkTests: XCTestCase {
         QAHelpers.enableFingerDraws(app, debug: debug)
         selectShape(app, named: "Spline")
 
-        // Place 3 points, then switch tool to Pen -> SHP-06 says switching tools commits the spline.
+        // Place 3 points, then press Escape -> SHP-06 says Escape cancels and discards the in-progress spline.
         QAHelpers.tapPage(app, debug, x: 100, y: 120)
         usleep(450_000)
         QAHelpers.tapPage(app, debug, x: 220, y: 190)
         usleep(450_000)
         QAHelpers.tapPage(app, debug, x: 340, y: 120)
+        usleep(250_000)
+        QAHelpers.pressSystemKey(app, .escape)
+        usleep(250_000)
+        XCTAssertEqual(QAHelpers.strokeFacts(QAHelpers.json(debug.label)).count, 0, "SHP-06: Escape must cancel an in-progress spline")
+
+        // Place 3 points, then switch tool to Pen -> SHP-06 says switching tools commits the spline.
+        QAHelpers.tapPage(app, debug, x: 100, y: 240)
+        usleep(450_000)
+        QAHelpers.tapPage(app, debug, x: 220, y: 310)
+        usleep(450_000)
+        QAHelpers.tapPage(app, debug, x: 340, y: 240)
         usleep(250_000)
         app.buttons["tool-pen"].tap()
 
@@ -282,7 +292,6 @@ final class QAShapesAndInkTests: XCTestCase {
     }
 
     func testHLT03_LandscapeReopenHighlighterPopoverAfterBoxMode() {
-        XCTExpectFailure("Issue #34: Closing Highlighter popover after Box mode in Landscape teleports PenPresetsBar over tool buttons")
         let (app, _) = QAHelpers.launchCanvas()
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: true))
@@ -348,7 +357,6 @@ final class QAShapesAndInkTests: XCTestCase {
     }
 
     func testPEN08_StrokeRecognizerAcceptsIndirectPointerMouseTrackpad() {
-        XCTExpectFailure("Issue #35: StrokeGestureRecognizer does not include .indirectPointer for iPad mouse/trackpad")
         let (_, debug) = QAHelpers.launchCanvas()
         let acceptsMouse = QAHelpers.json(debug.label)["allowsIndirectPointer"] as? Bool ?? false
         XCTAssertTrue(acceptsMouse, "PEN-08: StrokeGestureRecognizer must accept UITouch.TouchType.indirectPointer for iPad mouse/trackpad drawing")

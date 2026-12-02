@@ -571,6 +571,9 @@ final class AppModel {
             live.title = title
             replaceDocumentTitle(live.document, title: title)
         }
+        Task { @MainActor in
+            CloudSession.shared.noteRenamed(notebookId: id, title: title)
+        }
         persistTabs()
     }
 

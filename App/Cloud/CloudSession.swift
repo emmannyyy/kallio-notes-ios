@@ -187,6 +187,11 @@ final class CloudSession {
         mutate(folderId: entry.folderId) { $0.saveToCloud() }
     }
 
+    func noteRenamed(notebookId: String, title: String) {
+        guard entries[notebookId] != nil else { return }
+        mutate(folderId: notebookId) { $0.updateTitle(title) }
+    }
+
     /// Flushes one open tab without detaching it (used when visiting Library while keeping tabs open).
     func flush(notebookId: String) async {
         guard let entry = entries[notebookId], let controller = entry.controller else { return }

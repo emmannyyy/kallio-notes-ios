@@ -36,6 +36,7 @@ extension CanvasViewController {
         pencil.onColor = { [weak self] color in
             guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color
+            self.formulaColor = color
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
             self.publishDebug()
@@ -77,6 +78,7 @@ extension CanvasViewController {
         toolbar.onColor = { [weak self] color in
             guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color
+            self.formulaColor = color
             self.saveInk()
             self.toolbar.setInk(color: self.inkColor, width: self.inkWidth, style: self.inkStyle)
             self.publishDebug()
@@ -104,16 +106,25 @@ extension CanvasViewController {
         toolbar.onFingerDrawsMenu = { [weak self] on in
             self?.setFingerDraws(on, save: true)
         }
+        toolbar.onChromeChanged = { [weak self] in
+            self?.publishDebug()
+        }
         toolbar.onLatency = { [weak self] on in
+            #if DEBUG
             guard let self else { return }
             self.showLatency = on
             self.hud.setShown(on)
+            var settings = AppSettings.load()
+            settings.latencyHUD = on
+            settings.saveLatency()
             self.toolbar.setOptions(
                 penType: self.penType,
                 stabilizer: self.stabilizerLevel,
                 fingerDraws: self.fingerDraws,
                 showLatency: on
             )
+            self.publishDebug()
+            #endif
         }
         holdSnap = HoldToSnapController()
         holdSnap.pipeline = pipeline
@@ -154,6 +165,10 @@ extension CanvasViewController {
         toolbar.onHighlightShape = { [weak self] kind in self?.shapeTool.highlight = kind }
         let tools = ToolState.load()
         squiggleEnabled = storedSquiggle()
+        #if DEBUG
+        showLatency = AppSettings.load().latencyHUD
+        hud.setShown(showLatency)
+        #endif
         toolbar.reflect(tool: editorTool, mode: eraser.mode)
         setPenType(tools.penType, save: false)
         setStabilizer(tools.stabilizer, save: false)
@@ -215,7 +230,10 @@ extension CanvasViewController {
         textTool.attach(self)
         toolbar.onTextFont = { [weak self] font in self?.textTool.setFont(font) }
         toolbar.onTextSize = { [weak self] size in self?.textTool.setSize(size) }
-        toolbar.onTextColor = { [weak self] color in self?.textTool.setColor(color) }
+        toolbar.onTextColor = { [weak self] color in
+            self?.textTool.setColor(color)
+            self?.formulaColor = color
+        }
         latex = LatexController()
         latex.attach(self)
         toolbar.onFormula = { [weak self] in
@@ -231,6 +249,7 @@ extension CanvasViewController {
             self?.toolbar.reflect(tool: .select, mode: self?.eraser.mode ?? .stroke)
         }
 
+        #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if let index = args.firstIndex(of: "-xwReplayActions"), args.index(after: index) < args.endIndex {
             let raw = args[args.index(after: index)]
@@ -257,6 +276,7 @@ extension CanvasViewController {
                 runReplayButton.isHidden = !debug.uiTest
             }
         }
+        #endif
     }
 
     func setPenType(_ type: PenType, save: Bool) {
@@ -299,6 +319,7 @@ extension CanvasViewController {
         publishDebug()
     }
 
+    #if DEBUG
     @objc func runReplay() {
         guard !penDown else { return }
         if !replayActionQueue.isEmpty {
@@ -479,6 +500,7 @@ extension CanvasViewController {
         replayStep += 1
         publishDebug()
     }
+    #endif
 
     @objc func forceRerender() {
         publishHashes = true
@@ -553,6 +575,7 @@ extension CanvasViewController {
         publishDebug()
     }
 
+    #if DEBUG
     private func placedSample(_ sample: InkSample, anchor: StrokeAnchor, clock: Double) -> InkSample {
         InkSample(
             x: min(max(0, sample.x), anchor.pageWidth),
@@ -577,9 +600,11 @@ extension CanvasViewController {
             pipeline.updateEstimatedForce(index: update.index, pressure: update.pressure, final: true)
         }
     }
+    #endif
 
     private func inkAccepts(_ touch: UITouch, _ event: UIEvent) -> Bool {
         let pencil = touch.type == .pencil
+        let mouse = touch.type == .indirectPointer
         let screen = touch.preciseLocation(in: wetView)
         if let pageView = pageView(at: screen) {
             let point = pagePoint(screen, on: pageView)
@@ -595,8 +620,8 @@ extension CanvasViewController {
         case .select, .text, .latex:
             return false
         }
-        if !pencil && !fingerDraws { return false }
-        if !pencil && palm.shouldReject(touch) { return false }
+        if !pencil && !mouse && !fingerDraws { return false }
+        if !pencil && !mouse && palm.shouldReject(touch) { return false }
         let point = touch.location(in: view)
         guard let hit = view.hitTest(point, with: event) else { return true }
         return !isChrome(hit)
@@ -722,7 +747,7 @@ extension CanvasViewController {
             clip: InkGeometry.pageClip(anchor: anchor),
             penType: penType,
             stabilizer: stabilizerLevel,
-            pointer: touch.type == .pencil ? "pen" : "touch"
+            pointer: touch.type == .pencil ? "pen" : (touch.type == .indirectPointer ? "mouse" : "touch")
         )
         hud.drawing = true
         holdSnap.reset()
@@ -1355,7 +1380,15 @@ extension CanvasViewController {
             drawingTool = .pen
         case .highlighter:
             drawingTool = .highlighter
-        case .eraser, .select, .text, .shape, .latex, .laser:
+        case .latex:
+            if previousEditorTool == .text {
+                formulaColor = textTool?.color ?? penColor
+            } else if previousEditorTool == .highlighter {
+                formulaColor = highlighterColor
+            } else {
+                formulaColor = penColor
+            }
+        case .eraser, .select, .text, .shape, .laser:
             break
         }
         if tool != .text { textTool?.commit() }
@@ -1425,13 +1458,74 @@ extension CanvasViewController {
     }
 
     @objc func keyEscape() {
-        guard !EditorKeyCommands.typing(view) else { return }
+        if latex?.isOpen == true {
+            latex.dismiss()
+            becomeFirstResponder()
+            return
+        }
+        if textTool?.isEditing == true {
+            textTool.commit()
+            becomeFirstResponder()
+            return
+        }
+        if EditorKeyCommands.typing(view) {
+            view.endEditing(true)
+            becomeFirstResponder()
+            return
+        }
         if shapeTool?.hasActiveSpline == true {
             finishSpline(keep: false)
             return
         }
-        if toolbar.isShareMenuOpen {
-            toolbar.closeShareMenu()
+        if toolbar.dismissOverlays() {
+            publishDebug()
+            return
+        }
+        if !layerPanel.isHidden {
+            layerPanel.isHidden = true
+            publishDebug()
+            return
+        }
+        if !pageSidebar.isHidden {
+            pageSidebar.isHidden = true
+            publishDebug()
+            return
+        }
+        if selection?.selection != nil {
+            selection.clear()
+        }
+    }
+
+    @objc func keyCloseTab() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        guard let id = AppModel.shared.activeTabId else { return }
+        AppModel.shared.closeTab(id)
+    }
+
+    @objc func keyNewTab() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.newBlank()
+    }
+
+    @objc func keyNewNotebook() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.newBlank()
+    }
+
+    @objc func keyNewWhiteboard() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        AppModel.shared.newWhiteboard()
+    }
+
+    @objc func keySave() {
+        guard !penDown, !EditorKeyCommands.typing(view) else { return }
+        if let session {
+            session.save()
+        }
+        MainActor.assumeIsolated {
+            if CloudSession.shared.linked {
+                CloudSession.shared.saveToCloud()
+            }
         }
     }
 
@@ -1477,7 +1571,7 @@ extension CanvasViewController {
     }
 
     /// In-app elements win until another app copies. An empty board with element XML
-    /// pastes that, otherwise a system image. Paste lands in the select tool.
+    /// pastes that, otherwise a system image or plain text. Paste lands in the select tool.
     func pasteFromClipboard() {
         setEditorTool(.select)
         let service = ClipboardService.shared
@@ -1487,9 +1581,56 @@ extension CanvasViewController {
             selection?.paste(elements: parsed)
         } else if let image = service.externalImage() {
             images?.placeImage(image)
+        } else if let text = service.externalText() {
+            placeExternalText(text)
         } else {
             selection?.paste()
         }
+    }
+
+    private func placeExternalText(_ text: String) {
+        let page = min(max(0, scrollView.pageNearestCenter), max(0, document.pages.count - 1))
+        guard document.pages.indices.contains(page) else { return }
+        let pageModel = document.pages[page]
+        let layer = editingLayer(pageModel).index
+        let x: Double
+        let y: Double
+        if scrollView.pageViews.indices.contains(page) {
+            let pageView = scrollView.pageViews[page]
+            let visible = scrollView.visibleContentRect().intersection(pageView.frame)
+            if !visible.isNull, visible.width > 40, visible.height > 40 {
+                x = min(max(24, Double(visible.minX - pageView.frame.minX) + 40), max(24, pageModel.width - 120))
+                y = min(max(36, Double(visible.minY - pageView.frame.minY) + 48), max(36, pageModel.height - 48))
+            } else {
+                x = 72
+                y = 96
+            }
+        } else {
+            x = 72
+            y = 96
+        }
+        guard let element = placedText(
+            x: x,
+            y: y,
+            text: text,
+            font: textTool?.font ?? TextFonts.default,
+            size: textTool?.size ?? TextFonts.defaultSize,
+            color: textTool?.color ?? black
+        ) else { return }
+        do {
+            let edit = try insertElements(document, pageIndex: page, elements: [element], preferredLayer: layer)
+            coordinator.push([edit])
+            cachedStrokeCounts = nil
+            invalidatePageTiles(page)
+            if scrollView.pageViews.indices.contains(page) {
+                let indexes = Array(scrollView.pageViews[page].tiles.records.keys)
+                _ = renderTilesNow(pageIndex: page, indexes: indexes)
+            }
+            selection?.show(Selection(pageIndex: page, layerIndex: edit.layerIndex, indexes: [edit.index]))
+            markFrameDirty()
+            sync(.settled)
+            publishDebug()
+        } catch {}
     }
 
     func performTouch(_ samples: [MultiTouchCommandRecognizer.Sample]) {
@@ -1601,6 +1742,7 @@ extension CanvasViewController {
         return on
     }
 
+    #if DEBUG
     func inkProbeBits() -> [Int] {
         inkProbes.map { probe in inkNear(x: probe.x, y: probe.y) ? 1 : 0 }
     }
@@ -1640,6 +1782,7 @@ extension CanvasViewController {
         }
         return false
     }
+    #endif
 
     func tileHashes() -> [String: String] {
         var hashes: [String: String] = [:]

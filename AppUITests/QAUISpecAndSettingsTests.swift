@@ -7,7 +7,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - ERS-01 & UI-SPEC §5: Eraser options pill interaction
 
     func testERS01_EraserOptionsPillDoesNotAutoOpenAndTogglesClosedOnRepeatTap() {
-        XCTExpectFailure("Issue #24: Eraser options pill auto-opens on first tap and cannot be toggled closed")
         let (app, debug) = QAHelpers.launchCanvas()
         let eraser = app.buttons["tool-eraser"]
         XCTAssertTrue(eraser.waitForExistence(timeout: 8))
@@ -55,7 +54,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     }
 
     func testSET06_SettingsLatencyHudToggleActivatesCanvasHud() {
-        XCTExpectFailure("Issue #26: Latency HUD Settings toggle is disconnected from canvas HUD and exposed in Release")
         let app = QAHelpers.launchLibrary(preview: false, reset: true)
         app.buttons["new-notebook"].tap()
         app.buttons["Blank notebook"].tap()
@@ -89,7 +87,6 @@ final class QAUISpecAndSettingsTests: XCTestCase {
     // MARK: - SET-01: Duplicate test-only pen value row in Settings
 
     func testSET01_SettingsDoesNotShowDuplicatePenValueRow() {
-        XCTExpectFailure("Issue #25: Settings renders a redundant visible test-only 'settings-pen-value' text row")
         let app = QAHelpers.launchLibrary(preview: false, reset: true)
         app.buttons["open-settings"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["settings-sheet"].waitForExistence(timeout: 6))

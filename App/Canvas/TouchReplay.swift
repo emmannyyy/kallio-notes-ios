@@ -1,3 +1,4 @@
+#if DEBUG
 import UIKit
 import XoppCore
 import XoppSync
@@ -336,3 +337,4 @@ enum TouchReplay {
         MultiTouchCommandRecognizer.Sample(id: id, phase: phase, x: point.x, y: point.y, time: time, major: 12)
     }
 }
+#endif
