@@ -2,6 +2,13 @@ import XCTest
 
 /// M4g: tap, type, return, tap away, edit again, clear, undo.
 final class TextToolTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // The page coordinates below assume portrait. Earlier suite tests leave the simulator in
+        // landscape, where these taps land under the software keyboard.
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testTypeHelloThereThenClearAndUndo() {
         let app = XCUIApplication()
         app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
