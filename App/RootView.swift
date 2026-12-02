@@ -113,6 +113,7 @@ struct RootView: View {
                         activeId: model.activeTabId,
                         onSelectTab: { id in model.selectTab(id, fromLibrary: fromLibrary) },
                         onCloseTab: { id in model.closeTab(id) },
+                        onMoveTab: { id, index in model.moveTab(id, to: index) },
                         onAddFromLibrary: { model.closeEditor() },
                         onAddBlank: { showBlankSheet = true },
                         onAddPDF: { model.newFromPDF() }

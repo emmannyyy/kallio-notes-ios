@@ -12,9 +12,23 @@ struct TabBarView: View {
     var activeId: String?
     var onSelectTab: (String) -> Void
     var onCloseTab: (String) -> Void
+    /// TAB-11: hold a tab, then drag it along the strip.
+    var onMoveTab: (String, Int) -> Void = { _, _ in }
     var onAddFromLibrary: () -> Void
     var onAddBlank: () -> Void
     var onAddPDF: () -> Void
+    @State private var tabFrames: [String: CGRect] = [:]
+    @State private var dragging: String?
+    @State private var dragOffset: CGFloat = 0
+
+    /// Where a dragged tab lands: past every other tab whose centre its leading edge (dragging
+    /// left) or trailing edge (dragging right) has crossed.
+    private func dropIndex(for id: String, offset: CGFloat) -> Int? {
+        guard let frame = tabFrames[id] else { return nil }
+        let centre = offset < 0 ? frame.minX + offset : frame.maxX + offset
+        let others = tabs.filter { $0.id != id }
+        return others.filter { (tabFrames[$0.id]?.midX ?? .infinity) < centre }.count
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -33,6 +47,35 @@ struct TabBarView: View {
                                     onSelect: { onSelectTab(tab.id) },
                                     onClose: { onCloseTab(tab.id) }
                                 )
+                                .background(GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: TabFramesKey.self,
+                                        value: [tab.id: geometry.frame(in: .named("tab-strip"))]
+                                    )
+                                })
+                                .offset(x: dragging == tab.id ? dragOffset : 0)
+                                .zIndex(dragging == tab.id ? 1 : 0)
+                                .opacity(dragging == tab.id ? 0.85 : 1)
+                                // Simultaneous, so a plain tap still reaches the tab's buttons.
+                                .simultaneousGesture(
+                                    LongPressGesture(minimumDuration: 0.35)
+                                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("tab-strip")))
+                                        .onChanged { value in
+                                            guard case .second(true, let drag) = value else { return }
+                                            dragging = tab.id
+                                            dragOffset = drag?.translation.width ?? 0
+                                        }
+                                        .onEnded { value in
+                                            defer {
+                                                dragging = nil
+                                                dragOffset = 0
+                                            }
+                                            guard case .second(true, let drag) = value, let drag,
+                                                  abs(drag.translation.width) > 8,
+                                                  let index = dropIndex(for: tab.id, offset: drag.translation.width) else { return }
+                                            onMoveTab(tab.id, index)
+                                        }
+                                )
                                 .id(tab.id)
                             }
                             addMenu
@@ -40,6 +83,8 @@ struct TabBarView: View {
                                 .padding(.bottom, 3)
                         }
                         .frame(height: Self.height, alignment: .bottom)
+                        .coordinateSpace(name: "tab-strip")
+                        .onPreferenceChange(TabFramesKey.self) { tabFrames = $0 }
                     }
                     .accessibilityIdentifier("tab-scroll")
                     .onChange(of: activeId) { _, newId in
@@ -109,6 +154,13 @@ struct TabBarView: View {
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("Open another notebook")
         .accessibilityIdentifier("tab-add")
+    }
+}
+
+private struct TabFramesKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
     }
 }
 

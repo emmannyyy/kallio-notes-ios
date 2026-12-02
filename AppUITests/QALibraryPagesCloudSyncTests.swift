@@ -255,14 +255,45 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     // MARK: - PAG-08: Change existing page background / style / colour / dimensions (missing feature)
 
     func testPAG08_ChangeExistingPageBackgroundOptionExists() {
-        XCTExpectFailure("Issue #45: Cannot change an existing page's background style, colour, or dimensions on iOS")
-        let (app, _) = QAHelpers.launchCanvas()
+        let (app, debug) = QAHelpers.launchCanvas()
+        // The File menu is shortest in portrait (an earlier test may leave landscape).
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: false))
+        let before = QAHelpers.json(debug.label)["pageBackgrounds"] as? String ?? ""
+        XCTAssertTrue(before.hasPrefix("solid:"), debug.label)
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        QAHelpers.dragCanvas(app)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0).first == 1 }, debug.label)
+        let depth = QAHelpers.intValue(QAHelpers.json(debug.label), "undoDepth")
+
+        QAHelpers.openFileMenuItem(app, "Page paper…")
+        XCTAssertTrue(app.otherElements["page-paper-picker"].waitForExistence(timeout: 5)
+            || app.buttons["paper-apply"].waitForExistence(timeout: 2), "PAG-08: File/Pages menu should offer Page paper…")
+        app.buttons["paper-style-graph"].tap()
+        app.buttons["paper-color-yellow"].tap()
+        app.buttons["paper-size-letter"].tap()
+        app.buttons["paper-apply"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            let backgrounds = report["pageBackgrounds"] as? String ?? ""
+            return backgrounds.hasPrefix("solid:graph:#ffff80ff:612.0x792.0")
+        }, debug.label)
+        let after = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.strokes(after).first, 1, "the ink stays: \(debug.label)")
+        XCTAssertEqual(QAHelpers.intValue(after, "undoDepth"), depth + 1, debug.label)
+
+        app.buttons["undo"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pageBackgrounds"] as? String) == before }, debug.label)
+        XCTAssertEqual(QAHelpers.strokes(QAHelpers.json(debug.label)).first, 1, debug.label)
+    }
+
+    func testPAG08_PdfPagesKeepTheirBackground() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
         app.buttons["tool-options"].tap()
-        let changeBg = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Page background' OR label CONTAINS[c] 'Change background' OR label CONTAINS[c] 'Paper style'")).firstMatch
-        XCTAssertTrue(
-            changeBg.waitForExistence(timeout: 3),
-            "PAG-08: File/Pages menu should provide an action to change an existing page's background style, colour, or dimensions"
-        )
+        let item = app.buttons["Page paper…"]
+        if item.waitForExistence(timeout: 3) {
+            XCTAssertFalse(item.isEnabled, "a PDF page has no paper to change")
+        }
     }
 
     // MARK: - PAG-13, PAG-15, PAG-16: Layer rename persistence, move up/down + undo, delete + undo, and 1-layer delete disabled
@@ -532,7 +563,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     // MARK: - Parity gap tests (TAB-11, PDF-08..12, ERS-04, TLS-02, FND-01..03, CLD-06)
 
     func testTAB11_TabDragToReorderChangesTabOrder() {
-        XCTExpectFailure("Issue #44: Tab drag-to-reorder is not implemented on iOS")
         let app = QAHelpers.launchLibrary(preview: true, reset: true)
         app.buttons["Open Kinematics worksheet"].tap()
         let debug = app.staticTexts["xw-debug"]
@@ -554,6 +584,17 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
             let ids = $0["tabIds"] as? [String] ?? []
             return ids.first == PreviewIds.marking
         }, "TAB-11: Dragging tab 2 before tab 1 should reorder tabs: \(debug.label)")
+        // Document state kept: same tabs, the active tab is still Marking notes, nothing reloaded.
+        let report = QAHelpers.json(debug.label)
+        XCTAssertEqual(report["tabIds"] as? [String], [PreviewIds.marking, PreviewIds.kinematics], debug.label)
+        XCTAssertEqual(report["activeTabId"] as? String, PreviewIds.marking, debug.label)
+        XCTAssertEqual(report["notebookId"] as? String, PreviewIds.marking, debug.label)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { _ in tab2.frame.maxX <= tab1.frame.minX + 1 }, "\(tab2.frame) \(tab1.frame)")
+        // A tap after the drag still switches tabs.
+        tab1.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) {
+            ($0["activeTabId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady($0)
+        }, debug.label)
     }
 
     func testPDF08_AppendPdfPagesActionExists() {
@@ -587,11 +628,35 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testERS04_HighlighterOnlyEraserModeExists() {
-        XCTExpectFailure("Issue #49: Highlighter-only eraser mode is not implemented on iOS")
-        let (app, _) = QAHelpers.launchCanvas()
+        let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "erase-highlighter-only", "-xwStabilizer", "off"])
         app.buttons["tool-eraser"].tap()
         let hlOnly = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Highlighter only' OR label CONTAINS[c] 'Highlight only'")).firstMatch
+        if !hlOnly.waitForExistence(timeout: 2) {
+            app.buttons["tool-eraser"].tap()
+        }
         XCTAssertTrue(hlOnly.waitForExistence(timeout: 3), "ERS-04: Eraser options should include Highlighter-only mode")
+        app.buttons["eraser-stroke"].tap()
+        hlOnly.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            report["eraserHighlighterOnly"] as? Bool == true && report["eraserMode"] as? String == "stroke"
+        }, debug.label)
+        XCTAssertEqual(hlOnly.value as? String, "on")
+
+        // A pen line and a highlighter line, one eraser pass through both: only the highlighter goes.
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) { report in
+            report["replayDone"] as? Bool == true && QAHelpers.strokes(report) == [1]
+        }, debug.label)
+        let facts = QAHelpers.strokeFacts(QAHelpers.json(debug.label))
+        XCTAssertEqual(facts.first?["tool"] as? String, "pen", debug.label)
+
+        // One undo brings the highlighter back.
+        app.buttons["undo"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0) == [2] }, debug.label)
+
+        // Toggle off again: the next pass would take any stroke.
+        hlOnly.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["eraserHighlighterOnly"] as? Bool == false }, debug.label)
     }
 
     func testTLS02_StudyTapeToolExists() {

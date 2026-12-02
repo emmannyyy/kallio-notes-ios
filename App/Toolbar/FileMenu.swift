@@ -11,6 +11,7 @@ enum PageCommand {
     case layers
     case sidebar
     case addPage
+    case paper
 }
 
 /// File actions plus the pen menu the existing tests open from `tool-options`.
@@ -20,9 +21,11 @@ enum FileMenu {
     static var canMoveUp: () -> Bool = { false }
     static var canMoveDown: () -> Bool = { false }
     static var isWhiteboard: () -> Bool = { false }
+    static var canChangePaper: () -> Bool = { false }
     static var onInsertPhotos: (() -> Void)?
     static var onInsertFiles: (() -> Void)?
     static var onPasteImage: (() -> Void)?
+    static var onShortcuts: (() -> Void)?
     struct State {
         var penType: PenType
         var stabilizer: StabilizerLevel
@@ -92,6 +95,7 @@ enum FileMenu {
         children.append(UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }))
         children.append(UIMenu(title: "Pen", options: .displayInline, children: penItems))
         children.append(appearanceMenu())
+        children.append(UIAction(title: "Keyboard shortcuts", handler: { _ in onShortcuts?() }))
         children.append(UIAction(title: "Settings", handler: { _ in
             NotificationCenter.default.post(name: AppSettings.openNotification, object: nil)
         }))
@@ -106,6 +110,7 @@ enum FileMenu {
                     pageAction("Insert page before", .insertBefore),
                     pageAction("Insert page after", .insertAfter),
                     pageAction("Duplicate page", .duplicate),
+                    pageAction("Page paper…", .paper, enabled: canChangePaper()),
                     pageAction("Delete page…", .delete, enabled: canDeletePage()),
                     pageAction("Move page up", .moveUp, enabled: canMoveUp()),
                     pageAction("Move page down", .moveDown, enabled: canMoveDown()),

@@ -25,6 +25,10 @@ extension CanvasViewController {
         FileMenu.pageHandler = { [weak self] command in self?.runPageCommand(command) }
         FileMenu.canDeletePage = { [weak self] in (self?.document.pages.count ?? 0) > 1 }
         FileMenu.canMoveUp = { [weak self] in (self?.currentPageIndex ?? 0) > 0 }
+        FileMenu.canChangePaper = { [weak self] in
+            guard let self else { return false }
+            return self.canChangePaper(self.currentPageIndex)
+        }
         FileMenu.canMoveDown = { [weak self] in
             guard let self else { return false }
             return self.currentPageIndex < self.document.pages.count - 1
@@ -125,6 +129,8 @@ extension CanvasViewController {
             refreshStructureChrome()
         case .addPage:
             presentTemplatePicker(after: page)
+        case .paper:
+            presentPaperPicker(for: page)
         }
     }
 
@@ -246,6 +252,27 @@ extension CanvasViewController {
         picker.onInsert = { [weak self, weak picker] template in
             picker?.dismiss(animated: true)
             self?.insertTemplate(template, after: index)
+        }
+        present(picker, animated: true)
+    }
+
+    /// PAG-08: solid pages only; a PDF or image page keeps its background.
+    func canChangePaper(_ index: Int) -> Bool {
+        guard document.pages.indices.contains(index), !document.isWhiteboard else { return false }
+        if case .solid = document.pages[index].background { return true }
+        return false
+    }
+
+    func presentPaperPicker(for index: Int) {
+        guard canChangePaper(index), case .solid(let rgba, let style, _) = document.pages[index].background else { return }
+        let page = document.pages[index]
+        let colorId = templateColors.first { $0.color == rgba }?.id ?? "white"
+        let picker = PagePaperPicker(style: style, color: colorId, width: page.width, height: page.height)
+        picker.modalPresentationStyle = .formSheet
+        picker.onApply = { [weak self, weak picker] style, color, size in
+            picker?.dismiss(animated: true)
+            guard let self, let step = try? changePagePaper(self.document, index, style: style, color: color, size: size) else { return }
+            self.commitStructure(step, focus: index)
         }
         present(picker, animated: true)
     }

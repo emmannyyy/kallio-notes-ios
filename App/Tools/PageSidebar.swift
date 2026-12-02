@@ -184,6 +184,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
             item("Duplicate page", .duplicate),
             item("Delete page…", .delete),
             item("Add page…", .addPage),
+            item("Page paper…", .paper),
         ])
     }
 

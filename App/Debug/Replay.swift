@@ -116,6 +116,8 @@ enum StrokeReplay {
             return [strongTailStroke()]
         case "erase-split":
             return eraseSplit()
+        case "erase-highlighter-only":
+            return eraseHighlighterOnly()
         case "erase-squiggle":
             return eraseSquiggle()
         case "erase-dense":
@@ -196,6 +198,27 @@ enum StrokeReplay {
         }
         return [
             ReplayStroke(tool: .pen, color: blue, width: 1.41, page: 0, samples: line),
+            ReplayStroke(tool: .pen, color: blue, width: 8.5, page: 0, samples: pass, erases: true),
+        ]
+    }
+
+    /// A pen line and a highlighter line, then one eraser pass down through both (ERS-04).
+    private static func eraseHighlighterOnly() -> [ReplayStroke] {
+        let blue = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        let yellow = Rgba(r: 0xff, g: 0xff, b: 0x00)
+        var pen: [InkSample] = []
+        var marker: [InkSample] = []
+        for i in 0...30 {
+            pen.append(InkSample(x: 100 + Double(i) * 10, y: 200, time: Double(i) * 8, pressure: 0.5))
+            marker.append(InkSample(x: 100 + Double(i) * 10, y: 260, time: Double(i) * 8, pressure: 0.5))
+        }
+        var pass: [InkSample] = []
+        for i in 0...40 {
+            pass.append(InkSample(x: 250, y: 170 + Double(i) * 3, time: Double(i) * 8))
+        }
+        return [
+            ReplayStroke(tool: .pen, color: blue, width: 1.41, page: 0, samples: pen),
+            ReplayStroke(tool: .highlighter, color: yellow, width: 8.5, page: 0, samples: marker),
             ReplayStroke(tool: .pen, color: blue, width: 8.5, page: 0, samples: pass, erases: true),
         ]
     }

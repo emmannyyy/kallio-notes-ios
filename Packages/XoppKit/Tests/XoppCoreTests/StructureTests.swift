@@ -288,6 +288,37 @@ final class StructureTests: XCTestCase {
         XCTAssertEqual(storedTemplate("nope"), .same)
         XCTAssertEqual(templateKey(.same), "same")
     }
+
+    func testChangePagePaperKeepsInkAndUndoes() throws {
+        let document = try loadModel(solidDoc(style: "lined", extra: " config=\"r1=14\""))
+        let history = History()
+        let original = document.pages[0]
+        let step = try XCTUnwrap(changePagePaper(document, 0, style: "graph", color: "white", size: (612, 792)))
+        history.pushStructure(step, document: document, pages: [0])
+        let page = document.pages[0]
+        guard case .solid(let rgba, let style, _) = page.background else { return XCTFail("solid") }
+        XCTAssertEqual(style, "graph")
+        XCTAssertEqual(formatXoppColor(rgba, alpha: 255), "#ffffffff")
+        XCTAssertEqual(page.width, 612)
+        XCTAssertEqual(page.height, 792)
+        XCTAssertEqual(page.layers.first?.name, "Ink")
+        let saved = xmlText(document)
+        XCTAssertTrue(saved.contains(">keep<"), saved)
+        XCTAssertTrue(saved.contains("width=\"612\" height=\"792\""), saved)
+        XCTAssertTrue(saved.contains("style=\"graph\""), saved)
+        let again = try loadModel(saved)
+        XCTAssertEqual(again.pages[0].width, 612)
+
+        _ = history.undo(document)
+        XCTAssertTrue(document.pages[0] === original)
+        XCTAssertTrue(xmlText(document).contains("style=\"lined\""))
+        XCTAssertTrue(xmlText(document).contains("width=\"200.5\""))
+        _ = history.redo(document)
+        XCTAssertTrue(xmlText(document).contains("style=\"graph\""))
+
+        // Same paper and size: nothing to do.
+        XCTAssertNil(try changePagePaper(document, 0, style: "graph", color: "white", size: (612, 792)))
+    }
 }
 
 private func pen(_ y: Double) -> Stroke {

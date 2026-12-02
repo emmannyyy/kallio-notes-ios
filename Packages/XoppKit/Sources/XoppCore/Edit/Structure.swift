@@ -443,6 +443,58 @@ public func makeTemplatePage(_ source: Page, _ template: PageTemplate) throws ->
     return parsed
 }
 
+/// Page sizes the page paper picker offers, in points (portrait).
+public let paperSizes: [(id: String, label: String, width: Double, height: Double)] = [
+    ("a4", "A4", 595.27559, 841.88976),
+    ("letter", "Letter", 612, 792),
+    ("a5", "A5", 419.52756, 595.27559),
+]
+
+/// PAG-08: give an existing page new paper (style and colour) and, optionally, a new size, with
+/// its ink kept. One undo step. Nil for a PDF or image page, or when nothing changes.
+public func changePagePaper(
+    _ document: XoppDocument,
+    _ index: Int,
+    style: String,
+    color colorId: String,
+    size: (width: Double, height: Double)? = nil
+) throws -> StructureStep? {
+    let page = try mustPage(document, index)
+    guard case .solid(let oldColor, let oldStyle, _) = page.background else { return nil }
+    let newColor = templateColors.first { $0.id == colorId }?.color ?? white
+    let sizeChanges = size.map { abs($0.width - page.width) > 0.01 || abs($0.height - page.height) > 0.01 } ?? false
+    if oldStyle == style, oldColor == newColor, !sizeChanges { return nil }
+    let node = cloneElement(page.node)
+    if let at = node.children.firstIndex(where: { $0.element?.name == "background" }) {
+        node.children[at] = .element(paperNode(style, colorId))
+    } else {
+        node.children.insert(.element(paperNode(style, colorId)), at: 0)
+    }
+    if let size, sizeChanges {
+        setAttribute(node, "width", formatPageNumber(size.width))
+        setAttribute(node, "height", formatPageNumber(size.height))
+    }
+    let next = try parsePage(node)
+    for (layer, old) in zip(next.layers, page.layers) { layer.visible = old.visible }
+    next.activeLayer = page.activeLayer
+    var after = document.pages
+    after[index] = next
+    return orderStep(document, document.pages, after)
+}
+
+private func setAttribute(_ element: XmlElement, _ name: String, _ value: String) {
+    if let at = element.attrs.firstIndex(where: { $0.name == name }) {
+        element.attrs[at].value = value
+    } else {
+        element.attrs.append(XmlAttr(name: name, value: value))
+    }
+}
+
+private func formatPageNumber(_ value: Double) -> String {
+    let rounded = (value * 100_000).rounded() / 100_000
+    return rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)
+}
+
 public func insertTemplatePage(
     _ document: XoppDocument,
     _ index: Int,

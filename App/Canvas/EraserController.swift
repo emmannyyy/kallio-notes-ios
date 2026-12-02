@@ -5,6 +5,9 @@ import XoppCore
 /// Samples apply immediately. The history push waits until the pen lifts, so one undo restores the drag.
 final class EraserController {
     var mode: EraserMode = .stroke
+    /// ERS-04: only highlighter strokes are erased; pen ink under them stays.
+    var highlighterOnly = false
+    static let highlighterOnlyKey = "xournal-eraser-highlighter-only"
     /// Page points. This is the half-size `eraseAt` takes, and the ring's radius, matching the web.
     var width: Double = 8.5
     private(set) var isActive = false
@@ -122,8 +125,18 @@ final class EraserController {
         }
     }
 
+    /// Off unless saved on. UI tests ignore the saved value unless they ask to keep prefs.
+    static func storedHighlighterOnly(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        let keep = arguments.contains("-xwKeepPrefs")
+        if arguments.contains("-xwUITest"), !keep { return false }
+        return UserDefaults.standard.bool(forKey: highlighterOnlyKey)
+    }
+
     private func sample(_ point: CGPoint, document: XoppDocument) {
-        let edits = eraseAt(document, pageIndex: pageIndex, point.x, point.y, width, mode)
+        let edits = eraseAt(
+            document, pageIndex: pageIndex, point.x, point.y, width, mode,
+            onlyTool: highlighterOnly ? DrawingTool.highlighter.rawValue : nil
+        )
         guard !edits.isEmpty else { return }
         gesture.append(contentsOf: edits)
         for edit in edits {

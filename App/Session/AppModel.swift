@@ -548,6 +548,12 @@ final class AppModel {
         selectTab(id, fromLibrary: currentFromLibrary)
     }
 
+    /// TAB-11: a tab dragged along the strip. Nothing reloads; the order is stored.
+    func moveTab(_ id: String, to index: Int) {
+        guard tabState.move(id: id, to: index) else { return }
+        persistTabs()
+    }
+
     /// Close a tab via its × button. Saves locally and flushes the cloud, or warns, as leaving does.
     func closeTab(_ id: String) {
         Task { @MainActor in

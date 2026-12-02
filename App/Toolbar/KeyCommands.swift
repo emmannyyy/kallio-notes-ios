@@ -58,6 +58,10 @@ enum EditorKeyCommands {
         for number in 1...9 {
             commands.append(priority("Tab \(number)", action: #selector(CanvasViewController.keySelectTab(_:)), input: "\(number)", modifiers: .command))
         }
+        // KEY-06: "?" is Shift+/ on most layouts; some report it as "?" with Shift, some without.
+        commands.append(priority("Keyboard shortcuts", action: #selector(CanvasViewController.keyShortcuts), input: "?", modifiers: .shift))
+        commands.append(priority("Keyboard shortcuts", action: #selector(CanvasViewController.keyShortcuts), input: "?"))
+        commands.append(priority("Keyboard shortcuts", action: #selector(CanvasViewController.keyShortcuts), input: "/", modifiers: .shift))
         commands.append(priority("Next tab", action: #selector(CanvasViewController.keyNextTab), input: "\t", modifiers: .control))
         commands.append(priority("Previous tab", action: #selector(CanvasViewController.keyPreviousTab), input: "\t", modifiers: [.control, .shift]))
         #if DEBUG

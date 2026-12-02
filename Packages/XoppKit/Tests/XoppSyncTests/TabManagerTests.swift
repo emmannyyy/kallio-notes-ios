@@ -17,6 +17,22 @@ final class TabManagerTests: XCTestCase {
     private let id4 = "44444444-4444-4444-8444-444444444444"
     private let id5 = "55555555-5555-4555-8555-555555555555"
 
+    func testMoveReordersWithoutChangingActiveOrLoadedState() {
+        var state = TabStoreState()
+        state.open(id: id1, title: "A")
+        state.open(id: id2, title: "B")
+        state.open(id: id3, title: "C")
+        let before = state.tabs.map(\.loaded)
+        XCTAssertTrue(state.move(id: id3, to: 0))
+        XCTAssertEqual(state.tabs.map(\.id), [id3, id1, id2])
+        XCTAssertEqual(state.activeId, id3)
+        XCTAssertEqual(state.tabs.map(\.loaded), [before[2], before[0], before[1]])
+        XCTAssertTrue(state.move(id: id3, to: 99))
+        XCTAssertEqual(state.tabs.map(\.id), [id1, id2, id3])
+        XCTAssertFalse(state.move(id: id3, to: 2))
+        XCTAssertFalse(state.move(id: "missing", to: 0))
+    }
+
     func testOpenAddsTabsAndDeduplicatesExistingNotebook() {
         var state = TabStoreState()
         let first = state.open(id: id1, title: "Physics")
