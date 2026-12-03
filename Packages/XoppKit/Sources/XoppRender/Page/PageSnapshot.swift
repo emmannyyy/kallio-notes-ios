@@ -11,14 +11,30 @@ public struct PageSnapshot: @unchecked Sendable {
     public let revision: Int
     public let layers: [[Element]]
 
-    public init(page: Page) {
+    /// `revealedTape`: Study Tape strips (in a layer named "Tape") shown see-through, at 15 %
+    /// (web `tape.ts`). Runtime only: exports, covers and thumbnails pass none.
+    public init(page: Page, revealedTape: Set<ObjectIdentifier> = []) {
         width = page.width
         height = page.height
         background = page.background
         revision = page.revision
         layers = page.layers.compactMap { layer in
-            layer.visible ? layer.elements : nil
+            guard layer.visible else { return nil }
+            guard !revealedTape.isEmpty, layer.name == "Tape" else { return layer.elements }
+            return layer.elements.map { element in
+                guard case .stroke(let stroke) = element, revealedTape.contains(ObjectIdentifier(stroke)) else { return element }
+                return .stroke(PageSnapshot.seeThrough(stroke))
+            }
         }
+    }
+
+    static func seeThrough(_ stroke: Stroke) -> Stroke {
+        var color = stroke.color
+        color.a = UInt8((Double(color.a) * 0.15).rounded())
+        return Stroke(
+            tool: stroke.tool, color: color, width: stroke.width, points: stroke.points,
+            fill: stroke.fill, cap: stroke.cap, dashes: stroke.dashes, fn: stroke.fn, ts: stroke.ts
+        )
     }
 
     /// The same page with `indexes` left out of one layer, so a drag can paint the tiles once without the selection.

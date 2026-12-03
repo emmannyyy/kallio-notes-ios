@@ -48,6 +48,7 @@ final class CommitCoordinator {
     func commit(
         pageIndex: Int,
         stroke: Stroke,
+        layer: Int? = nil,
         append: (Stroke, Int, Int) -> AppendStrokeResult,
         renderNow: (Int, [TileIndex]) -> [TileIndex],
         clearWet: () -> Void,
@@ -57,7 +58,7 @@ final class CommitCoordinator {
         CATransaction.setDisableActions(true)
         let before = pageIndex < document.pages.count ? document.pages[pageIndex].revision : 0
         do {
-            let edit = try insertStroke(document, pageIndex: pageIndex, stroke: stroke)
+            let edit = try insertStroke(document, pageIndex: pageIndex, stroke: stroke, preferredLayer: layer)
             history.push([edit])
             let result = append(stroke, edit.layerIndex, before)
             if result.needsTiles {

@@ -5,11 +5,17 @@ final class MoreToolsPopover: UIView {
     var onTool: ((CanvasTool) -> Void)?
     var onRuler: (() -> Void)?
     var onLatex: (() -> Void)?
+    /// Tape tool options: false = Add tape, true = Remove tape.
+    var onTapeErase: ((Bool) -> Void)?
 
     private let laserButton = UIButton(type: .system)
     private let latexButton = UIButton(type: .system)
     private let rulerButton = UIButton(type: .system)
     private let readButton = UIButton(type: .system)
+    private let tapeButton = UIButton(type: .system)
+    private let tapeAddButton = UIButton(type: .system)
+    private let tapeRemoveButton = UIButton(type: .system)
+    private var tapeErase = false
     private var rulerOn = false
     private var activeTool: CanvasTool = .pen
 
@@ -28,7 +34,10 @@ final class MoreToolsPopover: UIView {
         // UI_SPEC §5: LaTeX, Laser pointer and Ruler live behind More tools.
         row(latexButton, image: ToolbarIcon.latex, title: "LaTeX formula", identifier: "more-latex", action: #selector(latexTapped))
         row(laserButton, image: ToolbarIcon.laser, title: "Laser pointer", identifier: "tool-laser", action: #selector(laserTapped))
+        row(tapeButton, image: ToolbarIcon.tape, title: "Tape", identifier: "tool-tape", action: #selector(tapeTapped))
         row(readButton, image: ToolbarIcon.read, title: "Read", identifier: "tool-read", action: #selector(readTapped))
+        option(tapeAddButton, title: "Add tape", identifier: "tape-add", action: #selector(tapeAddTapped))
+        option(tapeRemoveButton, title: "Remove tape", identifier: "tape-remove", action: #selector(tapeRemoveTapped))
         row(rulerButton, image: ToolbarIcon.ruler, title: "Ruler", identifier: "tool-ruler", action: #selector(rulerTapped))
         rulerButton.accessibilityValue = "off"
         reflect(tool: .pen)
@@ -58,6 +67,35 @@ final class MoreToolsPopover: UIView {
         addSubview(button)
     }
 
+    /// A small segmented-style option under the Tape row (web "Tape options": Add tape / Remove tape).
+    private func option(_ button: UIButton, title: String, identifier: String, action: Selector) {
+        var config = UIButton.Configuration.plain()
+        config.title = title
+        config.titleLineBreakMode = .byClipping
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .semibold)
+            return out
+        }
+        button.configuration = config
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = identifier
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.isHidden = true
+        addSubview(button)
+    }
+
+    func reflect(tapeErase on: Bool) {
+        tapeErase = on
+        for (button, active) in [(tapeAddButton, !on), (tapeRemoveButton, on)] {
+            BarChrome.chip(button, on: active)
+            button.configuration?.baseForegroundColor = active ? BarChrome.onAccent : BarChrome.ink
+            button.accessibilityValue = active ? "on" : "off"
+        }
+    }
+
     func reflect(ruler on: Bool) {
         rulerOn = on
         BarChrome.chip(rulerButton, on: on)
@@ -71,6 +109,14 @@ final class MoreToolsPopover: UIView {
         BarChrome.chip(laserButton, on: on)
         laserButton.configuration?.baseForegroundColor = on ? BarChrome.onAccent : BarChrome.ink
         laserButton.accessibilityValue = on ? "selected" : nil
+        let tapeOn = tool == .tape
+        BarChrome.chip(tapeButton, on: tapeOn)
+        tapeButton.configuration?.baseForegroundColor = tapeOn ? BarChrome.onAccent : BarChrome.ink
+        tapeButton.accessibilityValue = tapeOn ? "selected" : nil
+        tapeAddButton.isHidden = !tapeOn
+        tapeRemoveButton.isHidden = !tapeOn
+        reflect(tapeErase: tapeErase)
+        superview?.setNeedsLayout()
         let readOn = tool == .read
         BarChrome.chip(readButton, on: readOn)
         readButton.configuration?.baseForegroundColor = readOn ? BarChrome.onAccent : BarChrome.ink
@@ -83,7 +129,8 @@ final class MoreToolsPopover: UIView {
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         let rows = CGFloat(rowButtons.count)
-        return CGSize(width: 212, height: 16 + rows * 44 + (rows - 1) * 4)
+        let options: CGFloat = activeTool == .tape ? 44 : 0
+        return CGSize(width: 212, height: 16 + rows * 44 + (rows - 1) * 4 + options)
     }
 
     override func layoutSubviews() {
@@ -92,13 +139,22 @@ final class MoreToolsPopover: UIView {
         for button in rowButtons {
             button.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: 44)
             y += 48
+            if button === tapeButton, activeTool == .tape {
+                let half = (bounds.width - 16 - 4) / 2
+                tapeAddButton.frame = CGRect(x: 8, y: y, width: half, height: 38)
+                tapeRemoveButton.frame = CGRect(x: 12 + half, y: y, width: half, height: 38)
+                y += 44
+            }
         }
     }
 
-    private var rowButtons: [UIButton] { [latexButton, laserButton, readButton, rulerButton] }
+    private var rowButtons: [UIButton] { [latexButton, laserButton, tapeButton, readButton, rulerButton] }
 
     @objc private func latexTapped() { onLatex?() }
     @objc private func readTapped() { onTool?(.read) }
+    @objc private func tapeTapped() { onTool?(.tape) }
+    @objc private func tapeAddTapped() { onTapeErase?(false) }
+    @objc private func tapeRemoveTapped() { onTapeErase?(true) }
     @objc private func rulerTapped() { onRuler?() }
 
     @objc private func laserTapped() {
