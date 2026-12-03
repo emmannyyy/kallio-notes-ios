@@ -15,7 +15,7 @@ extension CanvasViewController {
         let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
         let height = max(0, view.bounds.height - top - view.safeAreaInsets.bottom)
         layerPanel.frame = CGRect(x: view.bounds.width - 388, y: top + 8, width: 376, height: min(360, height - 16))
-        pageSidebar.frame = CGRect(x: 0, y: top, width: 196, height: height)
+        pageSidebar.frame = CGRect(x: 0, y: top, width: PageSidebar.width, height: height)
         view.bringSubviewToFront(layerPanel)
         view.bringSubviewToFront(pageSidebar)
         view.bringSubviewToFront(toolbar)
@@ -54,6 +54,29 @@ extension CanvasViewController {
         pageSidebar.onAdd = { [weak self] in self?.presentTemplatePicker(after: self?.currentPageIndex ?? 0) }
         pageSidebar.onDeleteSelection = { [weak self] in self?.deleteSelectedPages() }
         pageSidebar.onPageAction = { [weak self] page, command in self?.runPageCommand(command, page: page) }
+        pageSidebar.isBookmarked = { [weak self] index in
+            guard let self, self.document.pages.indices.contains(index) else { return false }
+            return self.bookmarks.has(self.document.pages[index])
+        }
+        pageSidebar.onTab = { [weak self] _ in
+            self?.refreshStructureChrome()
+            self?.publishDebug()
+        }
+        pageSidebar.outlinePanel.onJump = { [weak self] index in self?.jumpToPage(index) }
+        pageSidebar.outlinePanel.onChanged = { [weak self] in self?.publishDebug() }
+        pageSidebar.outlinePanel.modelPage = { [weak self] pdfPage in
+            guard let self else { return nil }
+            return PdfOutline.modelPage(self.document.pages, pdfPage: pdfPage)
+        }
+        pageSidebar.bookmarkPanel.onJump = { [weak self] index in self?.jumpToPage(index) }
+        pageSidebar.bookmarkPanel.onToggle = { [weak self] index in self?.toggleBookmark(index) }
+        pageSidebar.bookmarkPanel.onLabel = { [weak self] index, label in
+            guard let self, self.document.pages.indices.contains(index) else { return }
+            let page = self.document.pages[index]
+            guard self.bookmarks.has(page), self.bookmarks.label(page) != label else { return }
+            self.bookmarks.set(page, label: label, pages: self.document.pages)
+            self.publishDebug()
+        }
         onPreviewStored = { [weak self] page, _ in
             self?.pageSidebar.noteImage(page)
         }
@@ -67,6 +90,7 @@ extension CanvasViewController {
         }
         pageSidebar.isHidden.toggle()
         if !pageSidebar.isHidden { refreshStructureChrome() }
+        publishDebug()
     }
 
     func noteWorkingPage(_ page: Int) {
@@ -96,7 +120,14 @@ extension CanvasViewController {
         if !pageSidebar.isHidden {
             pageSidebar.pageCount = document.pages.count
             pageSidebar.current = currentPageIndex
-            pageSidebar.reload()
+            switch pageSidebar.tab {
+            case .pages:
+                pageSidebar.reload()
+            case .outline:
+                pageSidebar.outlinePanel.load(pdfURL: rasterizer.pdfDocument?.url)
+            case .bookmarks:
+                reloadBookmarkPanel()
+            }
         }
         rulerController?.clamp(pageCount: document.pages.count)
     }
@@ -131,7 +162,44 @@ extension CanvasViewController {
             presentTemplatePicker(after: page)
         case .paper:
             presentPaperPicker(for: page)
+        case .bookmark:
+            toggleBookmark(page)
         }
+    }
+
+    // MARK: - Bookmarks (PDF-10)
+
+    var bookmarkKey: String {
+        let name = session?.title ?? rasterizer.pdfDocument?.url.lastPathComponent ?? "Untitled"
+        return BookmarkStore.key(notebookId: session?.notebookId, filename: name, count: document.pages.count)
+    }
+
+    func loadBookmarks() {
+        bookmarks.load(key: bookmarkKey, pages: document.pages)
+    }
+
+    /// Pages moved, added or deleted: write the new indexes (and the key, which has the page
+    /// count for a file without an id).
+    func saveBookmarkIndexes() {
+        bookmarks.save(pages: document.pages, key: bookmarkKey)
+    }
+
+    func toggleBookmark(_ index: Int) {
+        guard document.pages.indices.contains(index) else { return }
+        bookmarks.toggle(document.pages[index], pages: document.pages)
+        if !pageSidebar.isHidden {
+            pageSidebar.reload()
+            if pageSidebar.tab == .bookmarks { reloadBookmarkPanel() }
+        }
+        publishDebug()
+    }
+
+    func reloadBookmarkPanel() {
+        let pages = document.pages
+        let marks = bookmarks.indexes(in: pages).map { ($0, bookmarks.label(pages[$0]) ?? "") }
+        let current = currentPageIndex
+        let marked = pages.indices.contains(current) && bookmarks.has(pages[current])
+        pageSidebar.bookmarkPanel.reload(current: current, currentMarked: marked, marks: marks)
     }
 
     func showLayers() {

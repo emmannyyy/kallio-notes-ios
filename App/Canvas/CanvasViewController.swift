@@ -96,6 +96,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let layerPanel = LayerPanel()
     let pageSidebar = PageSidebar()
     let findBar = FindBar()
+    let bookmarks = BookmarkStore()
     let findIndex = FindIndex()
     var findState = FindState()
     var structureWired = false
@@ -262,6 +263,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         configureChrome()
         installFind()
+        loadBookmarks()
         if session != nil {
             missingPdfName = session?.missingPdf
             if let banner = initialBanner {
@@ -1478,6 +1480,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             payload["tileHashes"] = tileHashes()
         }
         payload.merge(findDebugFacts) { _, new in new }
+        payload["bookmarks"] = bookmarks.indexes(in: document.pages)
+        payload["bookmarkLabels"] = bookmarks.indexes(in: document.pages).map { bookmarks.label(document.pages[$0]) ?? "" }
+        payload["sidebarTab"] = pageSidebar.isHidden ? "" : pageSidebar.tab.rawValue
+        payload["outlineRows"] = pageSidebar.outlinePanel.rows.map(\.title)
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)
@@ -2588,6 +2594,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             page.setSize(width: saved.width, height: saved.height)
         }
         scrollView.relayout(document)
+        saveBookmarkIndexes()
         applyWhiteboardChrome()
         lastFrameKey = nil
         cachedStrokeCounts = nil
