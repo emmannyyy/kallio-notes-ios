@@ -413,6 +413,13 @@ public func deletePages(_ document: XoppDocument, _ indexes: [Int]) -> Structure
     return orderStep(document, before, after)
 }
 
+/// Append `pages` after the last page as one undo step (PDF-08). Nil when there are none.
+public func appendPages(_ document: XoppDocument, _ pages: [Page]) -> StructureStep? {
+    if pages.isEmpty { return nil }
+    let before = document.pages
+    return orderStep(document, before, before + pages)
+}
+
 /// Duplicate several pages, each copy placed just after its page, as one undo step.
 public func duplicatePages(_ document: XoppDocument, _ indexes: [Int]) throws -> StructureStep? {
     let picked = Set(cleanIndexes(document, indexes))

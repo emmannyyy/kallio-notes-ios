@@ -15,6 +15,12 @@ final class PdfTextReader {
         document = next.flatMap { PDFDocument(url: $0) }
     }
 
+    /// The background PDF was replaced (its file may keep its path).
+    func invalidate() {
+        url = nil
+        document = nil
+    }
+
     struct Placement {
         let pdfPage: PDFPage
         let pdfIndex: Int

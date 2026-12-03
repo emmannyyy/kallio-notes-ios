@@ -102,6 +102,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let readChip = ReadChip()
     let readCopyButton = UIButton(type: .system)
     let readTap = UITapGestureRecognizer()
+    var pickingForAppend = false
+    var lastAppendMessage = ""
     let findIndex = FindIndex()
     var findState = FindState()
     var structureWired = false
@@ -1493,6 +1495,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         payload.merge(findDebugFacts) { _, new in new }
         payload.merge(readDebugFacts) { _, new in new }
+        payload["pdfPageCount"] = rasterizer.pdfDocument?.pageCount ?? 0
+        payload["appendMessage"] = lastAppendMessage
+        payload["pdfPageIndexes"] = document.pages.map { page -> Int in
+            if case .pdf(let index, _, _) = page.background { return index }
+            return -1
+        }
         payload["bookmarks"] = bookmarks.indexes(in: document.pages)
         payload["bookmarkLabels"] = bookmarks.indexes(in: document.pages).map { bookmarks.label(document.pages[$0]) ?? "" }
         payload["sidebarTab"] = pageSidebar.isHidden ? "" : pageSidebar.tab.rawValue
@@ -1833,6 +1841,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         openingOverlay.isHidden = true
     }
 
+    func showOpeningOverlay(_ text: String) { showOpening(text) }
+    func hideOpeningOverlay() { hideOpening() }
+
     private func updateMissingBanner() {
         updateMissingBannerContents()
         let stripVisible = !missingLabel.isHidden
@@ -2069,10 +2080,16 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         pickingForExisting = false
+        pickingForAppend = false
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
+        if pickingForAppend {
+            pickingForAppend = false
+            appendPdf(from: url)
+            return
+        }
         if pickingForExisting {
             pickingForExisting = false
             attachPDF(url)

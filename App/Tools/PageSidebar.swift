@@ -232,6 +232,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
             item("Delete page…", .delete),
             item("Add page…", .addPage),
             item("Page paper…", .paper),
+            item("Append PDF pages…", .appendPdf),
             item(isBookmarked?(index) == true ? "Remove bookmark" : "Bookmark", .bookmark),
         ])
     }

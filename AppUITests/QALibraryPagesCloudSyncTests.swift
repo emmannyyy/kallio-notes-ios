@@ -598,7 +598,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testPDF08_AppendPdfPagesActionExists() {
-        XCTExpectFailure("Issue #46: Append PDF pages to an existing notebook is not implemented on iOS")
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
         XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
         app.buttons["tool-options"].tap()

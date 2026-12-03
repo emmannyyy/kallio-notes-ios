@@ -164,6 +164,8 @@ extension CanvasViewController {
             presentPaperPicker(for: page)
         case .bookmark:
             toggleBookmark(page)
+        case .appendPdf:
+            presentAppendPdf()
         }
     }
 

@@ -29,6 +29,15 @@ final class FindIndex {
     /// True once the attached PDF is known to have no text layer at all.
     private(set) var pdfIsScan = false
 
+    /// The background PDF was replaced (its file may keep its path): read it again.
+    func invalidate() {
+        queue.async { [weak self] in
+            self?.document = nil
+            self?.documentURL = nil
+        }
+        pdfIsScan = false
+    }
+
     /// The query as searched: lower case, runs of white space as one space, trimmed.
     static func normalize(_ query: String) -> String {
         query.lowercased()
