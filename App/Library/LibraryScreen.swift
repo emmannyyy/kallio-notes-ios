@@ -154,7 +154,7 @@ struct LibraryScreen: View {
     /// are icons, below `foldHeaderWidth` Sort, the view toggle and Settings move into More.
     static let searchRowWidth: CGFloat = 700
     static let iconHeaderWidth: CGFloat = 560
-    static let foldHeaderWidth: CGFloat = 480
+    static let foldHeaderWidth: CGFloat = 540
     /// Below this the cloud chip shows its icon only, so the path keeps its words.
     static let cloudLabelWidth: CGFloat = 900
 

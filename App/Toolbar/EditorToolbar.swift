@@ -371,6 +371,10 @@ final class EditorToolbar: UIView {
         let undoGap: CGFloat = wide ? 8 : 2
         let shareWidthFull: CGFloat = showShareWord ? 92 : 44
         let presetsWidth: CGFloat = wide ? 196 : 0
+        if cloudWord {
+            // Measure the chip with its words on (they were off after a narrow layout or at launch).
+            setCloudWord(true)
+        }
         let cloudFull = cloudWord ? min(150, cloudButton.intrinsicContentSize.width + 8) : 0
         let insets = rowInsets
         let leading = margin + insets.leading
