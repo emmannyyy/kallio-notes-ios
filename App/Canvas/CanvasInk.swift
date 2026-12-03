@@ -1501,6 +1501,11 @@ extension CanvasViewController {
             becomeFirstResponder()
             return
         }
+        if findState.open, findBar.field.isFirstResponder || !EditorKeyCommands.typing(view) {
+            // Esc closes find from its field or from the canvas (web FindBar).
+            closeFind()
+            return
+        }
         if EditorKeyCommands.typing(view) {
             view.endEditing(true)
             becomeFirstResponder()

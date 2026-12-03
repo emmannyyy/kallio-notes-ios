@@ -17,6 +17,19 @@ enum EditorKeyCommands {
         return cmd
     }
 
+    /// Cmd+F, and Cmd+G / Shift+Cmd+G for the next / previous match (also live in the find field).
+    static func findCommands() -> [UIKeyCommand] {
+        [
+            ("Find", #selector(CanvasViewController.keyFind), "f", UIKeyModifierFlags.command),
+            ("Find next", #selector(CanvasViewController.keyFindNext), "g", .command),
+            ("Find previous", #selector(CanvasViewController.keyFindPrevious), "g", [.command, .shift]),
+        ].map { title, action, input, modifiers in
+            let cmd = UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
+            cmd.wantsPriorityOverSystemBehavior = true
+            return cmd
+        }
+    }
+
     static func commands() -> [UIKeyCommand] {
         let letters: [(String, String, Selector)] = [
             ("p", "Pen", #selector(CanvasViewController.keyPen)),
@@ -55,6 +68,7 @@ enum EditorKeyCommands {
         commands.append(priority("New notebook", action: #selector(CanvasViewController.keyNewNotebook), input: "n", modifiers: .command))
         commands.append(priority("New whiteboard", action: #selector(CanvasViewController.keyNewWhiteboard), input: "n", modifiers: [.command, .shift]))
         commands.append(priority("Save", action: #selector(CanvasViewController.keySave), input: "s", modifiers: .command))
+        commands.append(contentsOf: findCommands())
         for number in 1...9 {
             commands.append(priority("Tab \(number)", action: #selector(CanvasViewController.keySelectTab(_:)), input: "\(number)", modifiers: .command))
         }
