@@ -26,6 +26,7 @@ enum FileMenu {
     static var onInsertFiles: (() -> Void)?
     static var onPasteImage: (() -> Void)?
     static var onShortcuts: (() -> Void)?
+    static var onFind: (() -> Void)?
     struct State {
         var penType: PenType
         var stabilizer: StabilizerLevel
@@ -95,6 +96,7 @@ enum FileMenu {
         children.append(UIAction(title: "Layers", handler: { _ in pageHandler?(.layers) }))
         children.append(UIMenu(title: "Pen", options: .displayInline, children: penItems))
         children.append(appearanceMenu())
+        children.append(UIAction(title: "Find…", handler: { _ in onFind?() }))
         children.append(UIAction(title: "Keyboard shortcuts", handler: { _ in onShortcuts?() }))
         children.append(UIAction(title: "Settings", handler: { _ in
             NotificationCenter.default.post(name: AppSettings.openNotification, object: nil)

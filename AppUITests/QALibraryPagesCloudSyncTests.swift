@@ -668,13 +668,16 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testFND01_FindInDocumentShortcutOpensSearchBar() {
-        XCTExpectFailure("Issue #56: Find in document (Cmd+F) is not implemented on iOS")
-        let (app, _) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
         QAHelpers.typeKey(app, "f", modifierFlags: .command)
         let findField = app.searchFields.firstMatch.exists
             ? app.searchFields.firstMatch
             : app.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'Find' OR label CONTAINS[c] 'Find'")).firstMatch
         XCTAssertTrue(findField.waitForExistence(timeout: 3), "FND-01..03: Cmd+F should open Find in document bar")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["findOpen"] as? Bool == true }, debug.label)
+        // The field has the keyboard focus: typing searches straight away.
+        app.typeText("momentum")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 3 }, debug.label)
     }
 
     func testCLD06_GoogleDriveAndProPlanInSettings() {

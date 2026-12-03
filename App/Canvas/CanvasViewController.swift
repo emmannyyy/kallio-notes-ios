@@ -95,6 +95,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var threeHold: (zoom: CGFloat, offset: CGPoint)?
     let layerPanel = LayerPanel()
     let pageSidebar = PageSidebar()
+    let findBar = FindBar()
+    let findIndex = FindIndex()
+    var findState = FindState()
     var structureWired = false
     /// Page under the last pen or selection, and the indicator page at that moment.
     var focusPage: Int?
@@ -258,6 +261,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             return (values?.estimatesRemembered ?? 0, values?.estimatesReceived ?? 0, values?.estimatesApplied ?? 0)
         }
         configureChrome()
+        installFind()
         if session != nil {
             missingPdfName = session?.missingPdf
             if let banner = initialBanner {
@@ -292,11 +296,18 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if EditorKeyCommands.typing(toolbar) {
             toolbar.endEditing(true)
             becomeFirstResponder()
+        } else if findBar.field.isFirstResponder {
+            // The find bar stays open with its matches; the canvas gets the keyboard back.
+            findBar.field.resignFirstResponder()
+            becomeFirstResponder()
         }
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === dismissToolbarFocusTap else { return true }
+        if findBar.field.isFirstResponder {
+            return !findBar.point(inside: touch.location(in: findBar), with: nil)
+        }
         guard EditorKeyCommands.typing(toolbar) else { return false }
         let point = touch.location(in: toolbar)
         return !toolbar.point(inside: point, with: nil)
@@ -466,6 +477,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
         FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
         FileMenu.onShortcuts = { [weak self] in self?.keyShortcuts() }
+        FileMenu.onFind = { [weak self] in self?.openFind() }
         // FileMenu.isWhiteboard is shared by every tab: point it back at this notebook.
         applyWhiteboardChrome()
         wireStructureChrome()
@@ -557,6 +569,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if indicator.text != label { indicator.text = label }
         toolbar.setPage(page: center + 1, count: document.pages.count)
         toolbar.setZoomPercent(Int((Double(scrollView.zoomScale) * 100).rounded()))
+        syncFind()
         let key = FrameKey(
             mounted: mounted.sorted(),
             center: center,
@@ -1028,6 +1041,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         let stripHeight = missingStripHeight
         missingStrip.frame = CGRect(x: 0, y: stripTop, width: width, height: stripHeight)
         layoutMissingStrip()
+        layoutFindBar(top: stripTop + stripHeight)
         let bannerSize = shareBanner.sizeThatFits(view.bounds.size)
         let bannerY = stripTop + stripHeight + (toolbar.isHidden ? 10 : 8)
         shareBanner.frame = CGRect(
@@ -1463,6 +1477,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if publishHashes {
             payload["tileHashes"] = tileHashes()
         }
+        payload.merge(findDebugFacts) { _, new in new }
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)
@@ -1752,10 +1767,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     override var keyCommands: [UIKeyCommand]? {
         if editorModal { return [] }
         if EditorKeyCommands.typing(view) {
+            let find = findBar.field.isFirstResponder ? EditorKeyCommands.findCommands() : []
             #if DEBUG
-            return [EditorKeyCommands.escapeCommand()] + EditorKeyCommands.debugSystemKeyCommands()
+            return [EditorKeyCommands.escapeCommand()] + find + EditorKeyCommands.debugSystemKeyCommands()
             #else
-            return [EditorKeyCommands.escapeCommand()]
+            return [EditorKeyCommands.escapeCommand()] + find
             #endif
         }
         return EditorKeyCommands.commands()
@@ -2592,8 +2608,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             return marked
         }
         if let count = launchInt(args, "-xwPdfPages"), count > 0 {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("xournal-blank-\(count).pdf")
-            if (try? BlankPdf.write(pageCount: count, to: url)) != nil {
+            let text = args.contains("-xwPdfText")
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent(text ? "xournal-text-\(count).pdf" : "xournal-blank-\(count).pdf")
+            let written = text
+                ? (try? TextPdf.write(pageCount: count, to: url)) != nil
+                : (try? BlankPdf.write(pageCount: count, to: url)) != nil
+            if written {
                 launchedPdfURL = url
                 let sizes = Array(repeating: (width: a4Width, height: a4Height), count: count)
                 return documentFromPdf(filename: url.lastPathComponent, pages: sizes)

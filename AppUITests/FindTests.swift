@@ -1,0 +1,126 @@
+import XCTest
+
+/// FND-01..03: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
+/// highlights that stay while inking, Esc / ✕ closes.
+final class FindTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func status(_ app: XCUIApplication) -> String {
+        app.staticTexts["find-status"].label
+    }
+
+    func testFND02_PdfTextMatchesStepWrapAndHighlight() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
+
+        // File → Find… opens the same bar as Cmd+F.
+        QAHelpers.openFileMenuItem(app, "Find…")
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.placeholderValue, "Find")
+        field.typeText("MOMENTUM is")
+
+        // One match per page; the first is at or after the page in view, current, visible, painted.
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCount") == 3
+                && QAHelpers.intValue(report, "findCurrent") == 0
+                && QAHelpers.intValue(report, "findPainted") >= 1
+                && report["findCurrentVisible"] as? Bool == true
+        }, debug.label)
+        XCTAssertEqual(QAHelpers.json(debug.label)["findMatchPages"] as? [Int], [0, 1, 2], debug.label)
+        XCTAssertEqual(status(app), "1 of 3")
+
+        // Next scrolls to page 2's match.
+        app.buttons["find-next"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCurrentPage") == 1 && report["findCurrentVisible"] as? Bool == true
+        }, debug.label)
+        XCTAssertEqual(status(app), "2 of 3")
+        // The match box sits over the PDF's second line (drawn at y 144 pt from the top, 18 pt type).
+        let box = (QAHelpers.json(debug.label)["findCurrentBox"] as? [Double]) ?? []
+        XCTAssertEqual(box.count, 4, debug.label)
+        if box.count == 4 {
+            XCTAssertEqual(box[0], 72, accuracy: 3, debug.label)
+            XCTAssertTrue(box[1] > 135 && box[1] < 160 && box[3] > box[1], debug.label)
+        }
+
+        app.buttons["find-next"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCurrentPage") == 2 }, debug.label)
+        // Wraps round to the first match.
+        app.buttons["find-next"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCurrentPage") == 0 && report["findCurrentVisible"] as? Bool == true
+        }, debug.label)
+        app.buttons["find-previous"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCurrentPage") == 2 }, debug.label)
+        XCTAssertEqual(status(app), "3 of 3")
+
+        // Highlights stay while inking.
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        let before = QAHelpers.strokes(QAHelpers.json(debug.label)).reduce(0, +)
+        QAHelpers.dragCanvas(app)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.strokes(report).reduce(0, +) == before + 1 && QAHelpers.intValue(report, "findPainted") >= 1
+        }, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.json(debug.label), "findCount"), 3, debug.label)
+
+        // A query with no match.
+        field.tap()
+        field.typeText("zzzz")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCount") == 0 && QAHelpers.intValue(report, "findPainted") == 0
+        }, debug.label)
+        XCTAssertEqual(status(app), "No matches")
+
+        // ✕ closes the bar and clears the highlights.
+        app.buttons["find-close"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            report["findOpen"] as? Bool == false && QAHelpers.intValue(report, "findPainted") == 0
+        }, debug.label)
+        XCTAssertFalse(app.textFields["find-field"].isHittable)
+    }
+
+    func testFND03_TypedTextFoundAndScanHint() {
+        // A PDF with no text layer (a scan) plus a typed note.
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "2"])
+        app.buttons["tool-text"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["tool"] as? String == "text" }, debug.label)
+        QAHelpers.tapPage(app, debug, x: 90, y: 300)
+        let editor = app.textViews["text-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), debug.label)
+        editor.typeText("Kinetic energy")
+        // Switching tool commits the box (a tap on the page can land under the keyboard).
+        app.buttons["tool-pen"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 8) { QAHelpers.number($0, "textCount") >= 1 }, debug.label)
+
+        QAHelpers.typeKey(app, "f", modifierFlags: .command)
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("kinetic")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCount") == 1
+                && QAHelpers.intValue(report, "findCurrentPage") == 0
+                && QAHelpers.intValue(report, "findPainted") == 1
+                && report["findSearching"] as? Bool == false
+        }, debug.label)
+        let box = (QAHelpers.json(debug.label)["findCurrentBox"] as? [Double]) ?? []
+        XCTAssertEqual(box.first ?? -1, 90, accuracy: 2, debug.label)
+        XCTAssertEqual(status(app), "1 of 1")
+        let hint = app.staticTexts["find-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        XCTAssertEqual(hint.label, "This PDF is a scan; only typed notes can be searched.")
+
+        // Undo the note: the match goes with it.
+        app.buttons["find-close"].tap()
+        app.buttons.matching(identifier: "undo").element(boundBy: 0).tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.number($0, "textCount") == 0 }, debug.label)
+        QAHelpers.openFileMenuItem(app, "Find…")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("kinetic")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 0 }, debug.label)
+    }
+}

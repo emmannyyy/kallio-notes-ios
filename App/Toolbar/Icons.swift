@@ -26,6 +26,8 @@ enum ToolbarIcon {
     static let latex = glyph([.move(17, 5.5), .line(7, 5.5), .line(12.5, 12), .line(7, 18.5), .line(17, 18.5)])
     static let check = glyph([.move(5, 12.5), .line(10, 17.5), .line(19, 7)])
     static let close = glyph([.move(7, 7), .line(17, 17), .move(17, 7), .line(7, 17)])
+    static let chevronUp = glyph([.move(6, 14.5), .line(12, 8.5), .line(18, 14.5)])
+    static let chevronDown = glyph([.move(6, 9.5), .line(12, 15.5), .line(18, 9.5)])
 
     static let styleSolid = strokeStyleGlyph(.solid)
     static let styleDot = strokeStyleGlyph(.dot)

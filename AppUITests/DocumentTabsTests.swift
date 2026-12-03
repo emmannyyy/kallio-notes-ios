@@ -93,13 +93,13 @@ final class DocumentTabsTests: XCTestCase {
         XCTAssertTrue(waitUntil(debug) { strokes($0) == [0, 1] }, debug.label)
 
         // 8. Keyboard: Cmd+9 goes to the last tab, Ctrl+Tab wraps to the first, Cmd+2 to the second.
-        app.typeKey("9", modifierFlags: .command)
+        QAHelpers.typeKey(app, "9", modifierFlags: .command)
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.quiz && strokes($0) == [1] }, debug.label)
-        app.typeKey("\t", modifierFlags: .control)
+        QAHelpers.typeKey(app, "\t", modifierFlags: .control)
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.kinematics && strokes($0) == [0, 1] }, debug.label)
-        app.typeKey("2", modifierFlags: .command)
+        QAHelpers.typeKey(app, "2", modifierFlags: .command)
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.marking && strokes($0) == [0, 0, 1] }, debug.label)
-        app.typeKey("\t", modifierFlags: [.control, .shift])
+        QAHelpers.typeKey(app, "\t", modifierFlags: [.control, .shift])
         XCTAssertTrue(waitUntil(debug) { ($0["notebookId"] as? String) == PreviewIds.kinematics }, debug.label)
         XCTAssertEqual(Int(number(json(debug.label), "tabCount")), 3)
     }
