@@ -526,13 +526,27 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 2)
 
+        // The newer save is never written over: the upload waits for an answer (#43).
+        let keepMine = app.buttons["Keep mine as a copy"]
+        XCTAssertTrue(keepMine.waitForExistence(timeout: 10), debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.json(debug.label), "cloudPreviewVersion"), 2, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.json(debug.label), "cloudPreviewConflicts"), 0, debug.label)
+        keepMine.tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 15) {
             QAHelpers.intValue($0, "cloudPreviewConflicts") >= 1
         }, "Expected conflict copy to be preserved on version clash: \(debug.label)")
+        // The tab now shows the other device's version (one red stroke), the newer row untouched.
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) { report in
+            QAHelpers.intValue(report, "cloudReloads") >= 1 && QAHelpers.strokes(report) == [1]
+                && (report["notebookId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady(report)
+        }, debug.label)
+        let report = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudPreviewVersion"), 2, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudStale"), -1, debug.label)
+        XCTAssertFalse(app.buttons["Keep mine as a copy"].exists)
     }
 
     func testSAV06_ConflictBannerOffersKeepMineOrLoadTheirs() {
-        XCTExpectFailure("Issue #43: Remote version conflict lacks 'Changed on another device' banner ('Keep mine as a copy' / 'Load theirs')")
         let app = QAHelpers.launchLibrary(
             preview: true,
             reset: true,
@@ -558,6 +572,50 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
             keepMine.waitForExistence(timeout: 6) && loadTheirs.exists,
             "SAV-06: Conflict should offer 'Keep mine as a copy' and 'Load theirs' actions"
         )
+        XCTAssertTrue(app.staticTexts["Changed on another device"].exists)
+        // Held, not written over: still the other device's version 2, no copy yet.
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.json(debug.label), "cloudPreviewVersion"), 2, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.json(debug.label), "cloudPreviewConflicts"), 0, debug.label)
+
+        // Load theirs: this tab's stroke is dropped and the newer save shows in place; no copy.
+        loadTheirs.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) { report in
+            QAHelpers.intValue(report, "cloudReloads") >= 1 && QAHelpers.strokes(report) == [1]
+                && (report["notebookId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady(report)
+        }, debug.label)
+        let report = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudPreviewConflicts"), 0, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudPreviewVersion"), 2, debug.label)
+        XCTAssertEqual((QAHelpers.strokeFacts(report).first?["color"] as? String)?.prefix(7), "#dc2626", debug.label)
+        XCTAssertFalse(app.buttons["Load theirs"].exists)
+    }
+
+    func testSAV06_CleanTabReloadsNewerVersionInPlace() {
+        let app = QAHelpers.launchLibrary(
+            preview: true,
+            reset: true,
+            extra: ["-xwReplayActions", "cloud-remote-bump,cloud-check-now"]
+        )
+        app.buttons["Open Kinematics worksheet"].tap()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) {
+            ($0["notebookId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady($0)
+        }, debug.label)
+        let zoom = QAHelpers.number(QAHelpers.json(debug.label), "zoom")
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        // The check replaces the canvas (the reload), so wait on the reload, not the replay step.
+        app.buttons["run-replay"].tap()
+        // Nothing unsaved here: no question, the newer save just loads, at the same zoom.
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) { report in
+            QAHelpers.intValue(report, "cloudReloads") == 1 && QAHelpers.strokes(report) == [1]
+                && QAHelpers.settledReady(report)
+        }, debug.label)
+        let report = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.number(report, "zoom"), zoom, accuracy: 0.01, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudStale"), -1, debug.label)
+        XCTAssertFalse(app.buttons["Keep mine as a copy"].exists)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudPreviewConflicts"), 0, debug.label)
     }
 
     // MARK: - Parity gap tests (TAB-11, PDF-08..12, ERS-04, TLS-02, FND-01..03, CLD-06)

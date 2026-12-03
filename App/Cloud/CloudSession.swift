@@ -19,6 +19,20 @@ final class CloudSession {
     private(set) var noticeIsError = false
     /// In-memory cloud used by `-xwLibraryPreview`. Tests never touch Supabase.
     let previewStore = InMemoryStore()
+    /// SAV-06: the open notebook another device saved while this tab had unsaved edits.
+    private(set) var staleNotice: StaleNotice?
+    /// An answer to the banner is running.
+    private(set) var staleBusy = false
+    /// UI tests: notebooks reloaded in place (clean tab, or Load theirs / Keep mine).
+    private(set) var reloadsInPlace = 0
+    private var staleTimer: Timer?
+
+    struct StaleNotice: Equatable {
+        var id: String
+        var version: Int
+        var title: String
+    }
+
     /// Notified when any open tab's cloud-unsaved state changes, so the tab strip can show a dot.
     var onTabUnsavedChange: ((String, Bool) -> Void)?
 
@@ -40,6 +54,9 @@ final class CloudSession {
         var appliedUnsaved = false
         /// A leave is flushing this link; attaching the same document again cancels the detach.
         var leaving = false
+        /// The newer server version waiting for "Keep mine as a copy" / "Load theirs".
+        var stale: Int?
+        var title = ""
 
         init(folderId: String, session: DocumentSession, pdfName: String?) {
             self.folderId = folderId
@@ -114,6 +131,8 @@ final class CloudSession {
             let unsent = meta?.unsent == true
             let pdfPath = meta?.cloudPdfPath
             SyncEngine.shared.queue.async {
+                // Never upload over a newer save from another device: ask first (SAV-06).
+                made.holdOnStale = true
                 made.attachCloud(id: cloudId, version: version, title: title, pdfPath: pdfPath)
                 made.pageCount = pages
                 if made.link?.pdfPath == nil, directory.hasBackground(id: folder),
@@ -191,6 +210,83 @@ final class CloudSession {
             if controller.pdfName == nil { controller.pdfName = "background.pdf" }
         }
     }
+
+    // MARK: - SAV-06: changed on another device (web `twoDevice.ts`)
+
+    /// The stale-tab check for the active tab (scene active, every minute, `cloud-check-now`):
+    /// newer and clean here reloads in place; newer with unsaved edits shows the banner.
+    func checkStale() {
+        if staleTimer == nil {
+            staleTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+                Task { @MainActor in CloudSession.shared.checkStale() }
+            }
+        }
+        guard let entry = activeEntry, let controller = entry.controller, !staleBusy else { return }
+        let folder = entry.folderId
+        SyncEngine.shared.queue.async {
+            let result = controller.checkRemote()
+            let snapshot = Self.snapshot(controller, folderId: folder)
+            Task { @MainActor in
+                self.apply(snapshot)
+                if case .newerClean = result {
+                    AppModel.shared.reloadFromCloud(folder)
+                }
+            }
+        }
+    }
+
+    /// "Keep mine as a copy": this tab's edits become a new notebook, then the tab loads theirs.
+    func keepMineAsCopy() {
+        guard let notice = staleNotice, let entry = entries[notice.id], let controller = entry.controller else { return }
+        staleBusy = true
+        let folder = notice.id
+        let directory = LocalStore.directory.pinned()
+        let pdfName = entry.pdfName
+        let taken = Set(LocalStore.list().map(\.title))
+        SyncEngine.shared.queue.async {
+            let pdf = directory.hasBackground(id: folder)
+                ? directory.fileURL(id: folder, name: LocalNotebookName.background).flatMap { try? Data(contentsOf: $0) }
+                : nil
+            let title = conflictCopyTitle(controller.link?.title ?? notice.title, taken: taken)
+            let kept = Result(catching: { try controller.keepMineAsCopy(title: title, pdf: pdf, pdfName: pdfName) })
+            let snapshot = Self.snapshot(controller, folderId: folder)
+            Task { @MainActor in
+                self.apply(snapshot)
+                self.staleBusy = false
+                switch kept {
+                case .success:
+                    AppModel.shared.refreshLibraryAfterCopy()
+                    AppModel.shared.reloadFromCloud(folder)
+                case .failure:
+                    self.notice = "Couldn't save your copy. Try again."
+                    self.noticeIsError = true
+                }
+            }
+        }
+    }
+
+    /// "Load theirs": drop this tab's unsaved edits and show the newer save.
+    func loadTheirs() {
+        guard let notice = staleNotice, let controller = entries[notice.id]?.controller else { return }
+        staleBusy = true
+        let folder = notice.id
+        SyncEngine.shared.queue.async {
+            controller.loadTheirs()
+            let snapshot = Self.snapshot(controller, folderId: folder)
+            Task { @MainActor in
+                self.apply(snapshot)
+                self.staleBusy = false
+                AppModel.shared.reloadFromCloud(folder)
+            }
+        }
+    }
+
+    func noteReloadedInPlace() {
+        reloadsInPlace += 1
+    }
+
+    /// The tab is being replaced by the cloud's newer save: forget its link without uploading.
+    var cloudStoreForReload: NotebookDirectory? { activeStore() }
 
     func saveToCloud() {
         guard let entry = activeEntry, entry.controller != nil else {
@@ -459,6 +555,8 @@ final class CloudSession {
         var noticeIsError: Bool
         var savedAtMs: Double?
         var queued: Bool
+        var stale: Int?
+        var title: String
     }
 
     private static func snapshot(_ controller: CloudSyncController, folderId: String) -> Snapshot {
@@ -471,7 +569,9 @@ final class CloudSession {
             notice: controller.notice,
             noticeIsError: controller.noticeIsError,
             savedAtMs: controller.savedAtMs,
-            queued: !controller.queue.isEmpty
+            queued: !controller.queue.isEmpty,
+            stale: controller.stale,
+            title: controller.link?.title ?? ""
         )
     }
 
@@ -489,6 +589,8 @@ final class CloudSession {
         entry.appliedPhase = snapshot.phase
         entry.appliedUnsaved = snapshot.unsaved
         entry.noticeIsError = snapshot.noticeIsError
+        entry.stale = snapshot.stale
+        entry.title = snapshot.title
         if let notice = snapshot.notice, !notice.isEmpty {
             entry.notice = notice
         } else if !snapshot.noticeIsError, snapshot.phase == .saved, snapshot.notice == nil {
@@ -532,6 +634,7 @@ final class CloudSession {
 
     private func publishActive() {
         guard let entry = activeEntry else {
+            if staleNotice != nil { staleNotice = nil }
             phase = .idle
             unsaved = false
             linked = false
@@ -543,6 +646,8 @@ final class CloudSession {
         phase = entry.phase
         unsaved = entry.unsaved
         linked = entry.linked
+        let nextStale = entry.stale.map { StaleNotice(id: entry.folderId, version: $0, title: entry.title) }
+        if staleNotice != nextStale { staleNotice = nextStale }
         // Each tab's own notice: switching tabs never carries another tab's error along.
         noticeIsError = entry.noticeIsError
         notice = (entry.notice?.isEmpty == false) ? entry.notice : nil
