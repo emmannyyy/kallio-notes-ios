@@ -55,7 +55,9 @@ public func cloudStatusText(
 /// Cloud autosave for one open notebook. Uses the bytes already written to disk.
 /// The edit generation is read before those bytes are taken, so an edit during the
 /// capture leaves the notebook dirty. Cadence is `SaveCadence` (25 s / 2 min), not the 2 s local save.
-public final class CloudSyncController {
+/// `@unchecked Sendable`: not thread-safe. The app confines each controller to its one serial sync
+/// queue (`SyncEngine.queue`); it is only *passed* between threads, never used from two at once.
+public final class CloudSyncController: @unchecked Sendable {
     public private(set) var link: CloudLink?
     public private(set) var phase: CloudPhase = .idle
     public private(set) var unsaved = false

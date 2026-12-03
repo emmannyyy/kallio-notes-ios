@@ -12,6 +12,9 @@ final class SplineFinishBar: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (bar: SplineFinishBar, _: UITraitCollection) in
+            bar.layer.borderColor = BarChrome.line.resolvedColor(with: bar.traitCollection).cgColor
+        }
         backgroundColor = BarChrome.pop
         layer.cornerRadius = 22
         layer.borderWidth = 1
@@ -74,10 +77,6 @@ final class SplineFinishBar: UIView {
         cancelButton.frame = CGRect(x: doneButton.frame.minX - 4 - 44, y: 0, width: 44, height: h)
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        layer.borderColor = BarChrome.line.resolvedColor(with: traitCollection).cgColor
-    }
 
     @objc private func doneTapped() { onDone?() }
     @objc private func cancelTapped() { onCancel?() }

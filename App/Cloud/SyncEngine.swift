@@ -12,7 +12,7 @@ final class SyncEngine {
     private let enabled: Bool
 
     private init() {
-        enabled = !ProcessInfo.processInfo.arguments.contains("-xwUITest")
+        enabled = !LaunchArgs.current.contains("-xwUITest")
     }
 
     func start() {

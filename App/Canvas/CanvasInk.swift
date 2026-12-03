@@ -290,7 +290,7 @@ extension CanvasViewController {
         }
 
         #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if let index = args.firstIndex(of: "-xwReplayActions"), args.index(after: index) < args.endIndex {
             let raw = args[args.index(after: index)]
             let names = raw.split(separator: ",").map(String.init).filter { !$0.isEmpty }
@@ -1252,7 +1252,7 @@ extension CanvasViewController {
     }
 
     private func loadInk() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") { return }
         let defaults = UserDefaults.standard
         penColor = storedColor(defaults.string(forKey: prefPenColor) ?? "", fallback: penColor)
@@ -1273,7 +1273,7 @@ extension CanvasViewController {
         writePref(prefs, prefHighlighterLineStyle, highlighterStyle.rawValue)
     }
 
-    func storedHoldShape(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    func storedHoldShape(arguments: [String] = LaunchArgs.current) -> Bool {
         if arguments.contains("-xwUITest"), !arguments.contains("-xwKeepPrefs") { return true }
         return UserDefaults.standard.string(forKey: "xournal-hold-shape") != "0"
     }
@@ -1876,7 +1876,7 @@ extension CanvasViewController {
         return scrollView.pageViews.contains { $0.frame.contains(content) }
     }
 
-    func storedSquiggle(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    func storedSquiggle(arguments: [String] = LaunchArgs.current) -> Bool {
         let keep = arguments.contains("-xwKeepPrefs")
         let uiTest = arguments.contains("-xwUITest")
         var on = true

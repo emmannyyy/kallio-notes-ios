@@ -433,7 +433,7 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
     /// XCUITest's pinch moves the recognizer scale and then the scroll view puts `zoomScale` back.
     /// On a device the scroll view applies the pinch itself, and this tracker fights the bounce.
     private func attachPinchTracker() {
-        guard ProcessInfo.processInfo.arguments.contains("-xwUITest") else { return }
+        guard LaunchArgs.current.contains("-xwUITest") else { return }
         guard !tracksPinch, let pinch = pinchGestureRecognizer else { return }
         tracksPinch = true
         pinch.addTarget(self, action: #selector(trackPinch(_:)))

@@ -225,7 +225,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if ProcessInfo.processInfo.arguments.contains("-xwDark") {
+        // In-app Appearance or system switch: CGColor-backed chrome and the debug bridge follow.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (canvas: CanvasViewController, _: UITraitCollection) in
+            canvas.publishDebug()
+        }
+        if LaunchArgs.current.contains("-xwDark") {
             overrideUserInterfaceStyle = .dark
         }
         view.backgroundColor = BarChrome.desk
@@ -1390,7 +1394,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "pageMarks": pageMarks(),
             "writtenMarks": writtenMarks(),
             "previewRenders": previewRenders,
-            "rulingPixels": ProcessInfo.processInfo.arguments.contains("-xwSampleRuling") ? rulingPixelCount() : -1,
+            "rulingPixels": LaunchArgs.current.contains("-xwSampleRuling") ? rulingPixelCount() : -1,
             "dirty": session?.dirty ?? false,
             "fileMatchesModel": session?.fileMatchesModel ?? false,
             "saveError": session?.lastError ?? "",
@@ -1458,6 +1462,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "eraserPillVisible": !toolbar.pill.isHidden,
             "toolPopoverVisible": !toolbar.popover.isHidden,
             "morePopoverVisible": !toolbar.morePopover.isHidden,
+            "toolbarFold": toolbar.foldLevel,
             "sharePopoverVisible": !toolbar.sharePopover.isHidden,
             "presetsInlineVisible": !toolbar.presets.isHidden && toolbar.presets.superview === toolbar,
             "interfaceStyle": traitCollection.userInterfaceStyle == .dark ? "dark" : "light",
@@ -1597,7 +1602,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         style(ghostButton, title: "Ghost", identifier: "ghost-check", action: #selector(runGhostCheck))
         style(memoryButton, title: "Memory", identifier: "debug-memory-warning", action: #selector(debugMemoryWarning))
         memoryButton.isHidden = !debug.uiTest
-        let hideDebugChrome = ProcessInfo.processInfo.arguments.contains("-xwHideDebugChrome")
+        let hideDebugChrome = LaunchArgs.current.contains("-xwHideDebugChrome")
         fingerButton.isHidden = hideDebugChrome || !debug.uiTest
         #if DEBUG
         runReplayButton.isHidden = true
@@ -1717,7 +1722,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     private func applyToolbarHidden() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         let keep = args.contains("-xwKeepPrefs")
         // A UI-test launch that does not ask to keep prefs must not inherit Hide toolbar
         // from an earlier test in this simulator.
@@ -1759,12 +1764,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     override var canBecomeFirstResponder: Bool { true }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle else { return }
-        // In-app Appearance or system switch: CGColor-backed chrome and the debug bridge follow.
-        publishDebug()
-    }
 
 
     // MARK: ZOM-06 Space + drag pans
@@ -2649,7 +2648,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     static func openingDocument() -> XoppDocument {
-        let args = ProcessInfo.processInfo.arguments
+        #if DEBUG || XW_TEST_HOOKS
+        // UI-test fixture documents (#81: never in a Release build).
+        let args = LaunchArgs.current
         if args.contains("-xwWhiteboardDemo") {
             return whiteboardDemoDocument()
         }
@@ -2678,6 +2679,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if let count = launchInt(args, "-xwPages") {
             return milestoneLinedDocument(pageCount: count)
         }
+        #endif
         return milestoneLinedDocument()
     }
 

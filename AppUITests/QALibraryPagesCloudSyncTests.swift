@@ -618,6 +618,121 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         XCTAssertEqual(QAHelpers.intValue(report, "cloudPreviewConflicts"), 0, debug.label)
     }
 
+    /// #79: a stroke committed after the stale check left for the sync queue (before its "clean"
+    /// answer) is kept: the check asks instead of reloading over it.
+    func testSAV06_StrokeDuringStaleCheckIsKept() {
+        let app = QAHelpers.launchLibrary(
+            preview: true,
+            reset: true,
+            extra: ["-xwAutosaveMs", "400", "-xwReplayActions", "cloud-remote-bump,cloud-check-race"]
+        )
+        app.buttons["Open Kinematics worksheet"].tap()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) {
+            ($0["notebookId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady($0)
+        }, debug.label)
+        XCTAssertEqual(QAHelpers.strokes(QAHelpers.json(debug.label)).reduce(0, +), 0, debug.label)
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        app.buttons["run-replay"].tap()
+
+        // Asked, not reloaded: the stroke drawn during the check is still on the page.
+        let keepMine = app.buttons["Keep mine as a copy"]
+        XCTAssertTrue(keepMine.waitForExistence(timeout: 10), "#79: expected the conflict banner: \(debug.label)")
+        var report = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudReloads"), 0, debug.label)
+        XCTAssertEqual(QAHelpers.strokes(report).first, 1, debug.label)
+        XCTAssertNotEqual((QAHelpers.strokeFacts(report).first?["color"] as? String)?.prefix(7), "#dc2626", debug.label)
+
+        // Keep mine: the stroke becomes a conflict copy, then the tab shows the other device's save.
+        // (Give the 400 ms local save time to land: the copy is made from the saved bytes.)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        keepMine.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) { report in
+            QAHelpers.intValue(report, "cloudPreviewConflicts") >= 1 && QAHelpers.intValue(report, "cloudReloads") >= 1
+                && QAHelpers.strokes(report) == [1] && QAHelpers.settledReady(report)
+        }, debug.label)
+        report = QAHelpers.json(debug.label)
+        XCTAssertEqual((QAHelpers.strokeFacts(report).first?["color"] as? String)?.prefix(7), "#dc2626", debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudStale"), -1, debug.label)
+    }
+
+    /// #79: while the newer save downloads, the canvas takes no ink (the overlay covers it), and
+    /// the reload then lands as before.
+    func testSAV06_CanvasBlockedWhileReloadDownloads() {
+        let app = QAHelpers.launchLibrary(
+            preview: true,
+            reset: true,
+            extra: ["-xwCloudReloadDelayMs", "4000", "-xwReplayActions", "cloud-remote-bump,cloud-check-now"]
+        )
+        app.buttons["Open Kinematics worksheet"].tap()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) {
+            ($0["notebookId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady($0)
+        }, debug.label)
+        QAHelpers.enableFingerDraws(app, debug: debug)
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        app.buttons["run-replay"].tap()
+
+        let overlay = app.staticTexts["opening-progress"]
+        XCTAssertTrue(overlay.waitForExistence(timeout: 5), "#79: expected the loading overlay during the reload")
+        XCTAssertEqual(overlay.label, "Loading the newer version…")
+        // A finger stroke on the canvas while the download runs draws nothing.
+        QAHelpers.dragCanvas(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(overlay.exists, "The reload finished before the stroke; raise -xwCloudReloadDelayMs")
+        XCTAssertEqual(QAHelpers.strokes(QAHelpers.json(debug.label)).reduce(0, +), 0, debug.label)
+
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 25) { report in
+            QAHelpers.intValue(report, "cloudReloads") == 1 && QAHelpers.strokes(report) == [1]
+                && QAHelpers.settledReady(report)
+        }, debug.label)
+        XCTAssertFalse(overlay.exists)
+        let report = QAHelpers.json(debug.label)
+        XCTAssertEqual((QAHelpers.strokeFacts(report).first?["color"] as? String)?.prefix(7), "#dc2626", debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudStale"), -1, debug.label)
+        XCTAssertFalse(app.buttons["Keep mine as a copy"].exists)
+    }
+
+    /// #79: an edit that still reaches the document during the download (not through the
+    /// overlay, e.g. a keyboard command) is kept: no swap, the tab asks Keep mine / Load theirs.
+    func testSAV06_EditDuringReloadDownloadIsKept() {
+        let app = QAHelpers.launchLibrary(
+            preview: true,
+            reset: true,
+            extra: [
+                "-xwAutosaveMs", "400", "-xwCloudReloadDelayMs", "2500",
+                "-xwReplayActions", "cloud-remote-bump,cloud-check-then-edit",
+            ]
+        )
+        app.buttons["Open Kinematics worksheet"].tap()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) {
+            ($0["notebookId"] as? String) == PreviewIds.kinematics && QAHelpers.settledReady($0)
+        }, debug.label)
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        app.buttons["run-replay"].tap()
+
+        let keepMine = app.buttons["Keep mine as a copy"]
+        XCTAssertTrue(keepMine.waitForExistence(timeout: 20), "#79: expected the conflict banner: \(debug.label)")
+        XCTAssertFalse(app.staticTexts["opening-progress"].exists)
+        var report = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.intValue(report, "cloudReloads"), 0, debug.label)
+        XCTAssertEqual(QAHelpers.strokes(report).first, 1, debug.label)
+        XCTAssertNotEqual((QAHelpers.strokeFacts(report).first?["color"] as? String)?.prefix(7), "#dc2626", debug.label)
+
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        keepMine.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 25) { report in
+            QAHelpers.intValue(report, "cloudPreviewConflicts") >= 1 && QAHelpers.intValue(report, "cloudReloads") >= 1
+                && QAHelpers.strokes(report) == [1] && QAHelpers.settledReady(report)
+        }, debug.label)
+        report = QAHelpers.json(debug.label)
+        XCTAssertEqual((QAHelpers.strokeFacts(report).first?["color"] as? String)?.prefix(7), "#dc2626", debug.label)
+    }
+
     // MARK: - Parity gap tests (TAB-11, PDF-08..12, ERS-04, TLS-02, FND-01..03, CLD-06)
 
     func testTAB11_TabDragToReorderChangesTabOrder() {

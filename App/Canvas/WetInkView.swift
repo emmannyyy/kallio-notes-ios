@@ -49,7 +49,9 @@ final class WetInkView: UIView, WetInkSurface {
     private var inkBounds: CGRect?
     /// Stroke kept on screen while its tiles are still rendering and a new stroke has started.
     let heldLayer = CALayer()
+    #if DEBUG
     private static var loggedBits = false
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -191,10 +193,12 @@ final class WetInkView: UIView, WetInkSurface {
 
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
+        #if DEBUG
         if !Self.loggedBits {
             Self.loggedBits = true
             NSLog("WETBITS bitsPerComponent=%d", context.bitsPerComponent)
         }
+        #endif
         let scale = contentScaleFactor
         guard scale > 0 else { return }
         context.saveGState()

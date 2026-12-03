@@ -16,6 +16,8 @@ final class DocumentSession {
     private(set) var savedGeneration: Int
     /// Set when a file failed to parse. Saves are refused so the bytes on disk stay as they were.
     private(set) var loadFailed = false
+    private var unreadable = false
+    private var writingStopped = false
     private(set) var fileMatchesModel = false
     private(set) var isSaving = false
     private(set) var lastError: String?
@@ -75,6 +77,7 @@ final class DocumentSession {
 
     /// A parse failure. The session must not write, even if something still calls save.
     func markUnreadable() {
+        unreadable = true
         loadFailed = true
         scheduler?.cancel()
         retryWork?.cancel()
@@ -84,8 +87,19 @@ final class DocumentSession {
     func stopWriting() {
         dispatchPrecondition(condition: .onQueue(.main))
         loadFailed = true
+        writingStopped = true
         scheduler?.cancel()
         retryWork?.cancel()
+    }
+
+    /// #79: undo `stopWriting` when what it was for (a cloud reload) did not replace this session,
+    /// so edits made since are saved after all. A file that failed to parse stays read-only.
+    func resumeWriting() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard writingStopped, !unreadable else { return }
+        writingStopped = false
+        loadFailed = false
+        noteEdit()
     }
 
     func startAutosave(busy: @escaping () -> Bool) {
@@ -355,9 +369,11 @@ final class DocumentSession {
         let writing = store
         writing.writer.async { [weak self] in
             do {
-                if ProcessInfo.processInfo.arguments.contains("-xwFailSaves") {
+                #if DEBUG || XW_TEST_HOOKS
+                if LaunchArgs.current.contains("-xwFailSaves") {
                     throw POSIXError(.ENOSPC)
                 }
+                #endif
                 try writing.writeDocument(id: id, data: data)
                 try? writing.updateListing(
                     id: id,
@@ -456,13 +472,15 @@ final class DocumentSession {
     }
 
     static func autosaveMilliseconds() -> (idle: Double, max: Double) {
-        let args = ProcessInfo.processInfo.arguments
+        #if DEBUG || XW_TEST_HOOKS
+        let args = LaunchArgs.current
         if let index = args.firstIndex(of: "-xwAutosaveMs"),
            args.index(after: index) < args.endIndex,
            let ms = Double(args[args.index(after: index)]),
            ms >= 100 {
             return (ms, ms)
         }
+        #endif
         // Local disk. The 25 s / 2 min pair stays on `AutosaveScheduler` for the cloud upload.
         return (SaveCadence.localIdleMs, SaveCadence.localIdleMs)
     }

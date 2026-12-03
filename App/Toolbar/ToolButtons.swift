@@ -17,7 +17,7 @@ enum CanvasTool: String {
 }
 
 /// The drawing tools. Each target is 44 pt (36–40 pt on iPad mini portrait or in Split View,
-/// see `EditorToolbar.compactSteps`). The row does not grow when the tool changes.
+/// see `EditorToolbar.compactSlots`; below that they fold into More tools). The row does not grow when the tool changes.
 final class ToolButtons: UIView {
     var onTool: ((CanvasTool) -> Void)?
     /// Button side. The toolbar narrows it on a small iPad in portrait or in Split View.
@@ -29,6 +29,17 @@ final class ToolButtons: UIView {
         }
     }
     private(set) var tool: CanvasTool = .pen
+    /// #82: tools folded into More tools on a narrow window. They keep their order there.
+    var folded: Set<CanvasTool> = [] {
+        didSet {
+            guard folded != oldValue else { return }
+            for (item, button) in buttons {
+                button.isHidden = folded.contains(item)
+            }
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
     private var buttons: [CanvasTool: UIButton] = [:]
 
     private let order: [(CanvasTool, String, String, UIImage?)] = [
@@ -63,16 +74,17 @@ final class ToolButtons: UIView {
         super.layoutSubviews()
         let side = slotSize
         var x: CGFloat = 0
-        for item in order {
+        for item in order where !folded.contains(item.0) {
             buttons[item.0]?.frame = CGRect(x: x, y: 0, width: side, height: bounds.height)
             x += side + 2
         }
     }
 
     var toolCount: Int { order.count }
+    var visibleCount: Int { order.count - folded.count }
 
     override var intrinsicContentSize: CGSize {
-        CGSize(width: CGFloat(order.count) * (slotSize + 2) - 2, height: 44)
+        CGSize(width: max(0, CGFloat(visibleCount) * (slotSize + 2) - 2), height: 44)
     }
 
     func reflect(_ tool: CanvasTool) {
@@ -84,7 +96,10 @@ final class ToolButtons: UIView {
         }
     }
 
-    func button(for tool: CanvasTool) -> UIButton? { buttons[tool] }
+    /// The visible button of `tool`; nil when it is folded into More tools.
+    func button(for tool: CanvasTool) -> UIButton? {
+        folded.contains(tool) ? nil : buttons[tool]
+    }
 
     @objc private func tapped(_ sender: UIButton) {
         guard order.indices.contains(sender.tag) else { return }

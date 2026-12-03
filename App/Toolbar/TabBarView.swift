@@ -34,6 +34,8 @@ struct TabBarView: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let compact = width < 560
+            // iPadOS 26 window controls over this strip (#82): the tabs start after them.
+            let controls = LibraryScreen.windowControls(proxy).width
 
             HStack(spacing: 4) {
                 ScrollViewReader { scrollProxy in
@@ -111,6 +113,7 @@ struct TabBarView: View {
                 }
             }
             .padding(.horizontal, compact ? 6 : 10)
+            .padding(.leading, controls)
             .frame(width: width, height: Self.height, alignment: .bottom)
             .background(Color(uiColor: BarChrome.bar).ignoresSafeArea(.container, edges: .top))
             .overlay(alignment: .bottom) {

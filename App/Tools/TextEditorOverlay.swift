@@ -32,7 +32,7 @@ final class TextEditorOverlay: UITextView, UITextViewDelegate {
         spellCheckingType = .yes
         smartQuotesType = .no
         smartDashesType = .no
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest") {
+        if LaunchArgs.current.contains("-xwUITest") {
             // Autocorrect and inline prediction depend on what the simulator keyboard has
             // learned; a pending suggestion swallows the next tap and appends a space.
             autocorrectionType = .no
