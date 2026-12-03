@@ -73,6 +73,22 @@ public final class CloudSyncController {
     /// Test hook. Runs after the generation is read and before the landed bytes are taken.
     public var beforeCapture: (() -> Void)?
     public private(set) var noticeIsError = false
+    /// SAV-06 (web Round 13a, "Changed on another device"): before an upload over the linked row,
+    /// read its version. When another device saved a newer one, hold the upload (`stale`) instead of
+    /// making a copy, until the app answers with `keepMineAsCopy` or `loadTheirs`. Off by default.
+    public var holdOnStale = false
+    /// The newer server version waiting for an answer.
+    public private(set) var stale: Int?
+
+    public enum RemoteCheck: Equatable, Sendable {
+        /// Offline, not linked, or the version could not be read.
+        case unknown
+        case current
+        /// Newer on the server and nothing unsaved here: reload it in place.
+        case newerClean(Int)
+        /// Newer on the server while this tab has unsaved edits: ask (now `stale`).
+        case newerDirty(Int)
+    }
 
     private let store: CloudStore
     private let ownerId: String
@@ -256,6 +272,9 @@ public final class CloudSyncController {
             if queue.isEmpty {
                 return
             }
+            if holdOnStale, heldForNewerVersion() {
+                return
+            }
             phase = .saving
             let result = runQueuedSaves(
                 store: store,
@@ -299,6 +318,82 @@ public final class CloudSyncController {
             }
             if awaitingLand { return }
         }
+    }
+
+    /// The server version of the linked row, nil when it cannot be read.
+    private func serverVersion() -> Int? {
+        guard let link, link.linked, link.version >= 1 else { return nil }
+        return ((try? store.getNotebook(id: link.id)) ?? nil)?.version
+    }
+
+    /// True (and `stale` set) when the upload must wait for the user's answer.
+    private func heldForNewerVersion() -> Bool {
+        if stale != nil {
+            phase = .idle
+            return true
+        }
+        guard let link, let server = serverVersion(), server > link.version else { return false }
+        stale = server
+        phase = .idle
+        return true
+    }
+
+    /// The stale-tab check (scene active, every minute, before a save): the row's version only.
+    public func checkRemote() -> RemoteCheck {
+        if let stale { return .newerDirty(stale) }
+        guard online, let link, let server = serverVersion() else { return .unknown }
+        guard server > link.version else { return .current }
+        if dirty || unsaved || !queue.isEmpty || awaitingLand {
+            stale = server
+            phase = .idle
+            return .newerDirty(server)
+        }
+        return .newerClean(server)
+    }
+
+    /// "Keep mine as a copy": the bytes that would have been uploaded become a new notebook
+    /// (`title`, its own PDF upload). The original row is never written. Then the tab may load theirs.
+    public func keepMineAsCopy(title: String, pdf: Data?, pdfName: String?) throws -> NotebookMeta {
+        captureIfDirty()
+        guard let bytes = queue.last?.xopp ?? landed?.bytes, !bytes.isEmpty else {
+            throw CloudFailure(message: "Nothing to keep.")
+        }
+        let outcome = try saveCloudNotebook(
+            store: store,
+            request: SaveRequest(
+                notebookId: nil,
+                baseVersion: 0,
+                title: title,
+                pageCount: pageCount,
+                xopp: bytes,
+                pdf: pdf,
+                pdfName: pdfName,
+                ownerId: ownerId,
+                now: isoNow()
+            ),
+            newId: newId,
+            objectSuffix: objectSuffix?()
+        )
+        dropLocalEdits()
+        notice = conflictMessage(title)
+        noticeIsError = false
+        return outcome.notebook
+    }
+
+    /// "Load theirs": forget this tab's unsent edits to the row; the app reloads the newer save.
+    public func loadTheirs() {
+        dropLocalEdits()
+    }
+
+    private func dropLocalEdits() {
+        scheduler?.cancel()
+        cancelRetry()
+        queue = []
+        dirty = false
+        unsaved = false
+        awaitingLand = false
+        stale = nil
+        phase = online ? .saved : .offline
     }
 
     private func captureIfDirty() {

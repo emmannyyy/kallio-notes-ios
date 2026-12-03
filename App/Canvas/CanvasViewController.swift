@@ -1464,6 +1464,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "uiColors": debugResolvedColors(),
             "cloudPreviewVersion": debugCloudPreviewFacts().version,
             "cloudPreviewConflicts": debugCloudPreviewFacts().conflictCopies,
+            "cloudStale": MainActor.assumeIsolated { CloudSession.shared.staleNotice?.version ?? -1 },
+            "cloudReloads": MainActor.assumeIsolated { CloudSession.shared.reloadsInPlace },
             "imageX": images?.lastImageX ?? -1,
             "imageY": images?.lastImageY ?? -1,
             "viewX": images?.lastViewX ?? -1,

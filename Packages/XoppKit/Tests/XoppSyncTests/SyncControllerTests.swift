@@ -89,6 +89,52 @@ final class SyncControllerTests: XCTestCase {
         XCTAssertEqual(harness.controller.notice, conflictMessage("Title (copy)"))
     }
 
+    func testHoldOnStaleWaitsForAnAnswerInsteadOfACopy() throws {
+        let harness = try Harness(serverVersion: 5)
+        harness.controller.holdOnStale = true
+        harness.controller.attachCloud(id: notebook, version: 4, title: "Title", pdfPath: nil)
+        let original = try XCTUnwrap(harness.store.notebooks[notebook])
+        harness.controller.noteEdit(generation: 1)
+        harness.controller.noteLanded(bytes: Data("mine".utf8), generation: 1)
+        harness.controller.leave()
+        // Nothing written anywhere: no copy, the newer row untouched.
+        XCTAssertEqual(harness.store.notebooks.count, 1)
+        XCTAssertEqual(harness.store.notebooks[notebook], original)
+        XCTAssertEqual(harness.controller.stale, 5)
+        XCTAssertTrue(harness.controller.unsaved)
+        XCTAssertEqual(harness.controller.checkRemote(), .newerDirty(5))
+
+        let copy = try harness.controller.keepMineAsCopy(title: "Title (copy)", pdf: Data("pdf".utf8), pdfName: "a.pdf")
+        XCTAssertEqual(copy.title, "Title (copy)")
+        XCTAssertNotEqual(copy.id, notebook)
+        XCTAssertEqual(harness.store.files[copy.xoppPath], Data("mine".utf8))
+        XCTAssertNotNil(copy.pdfPath)
+        XCTAssertEqual(harness.store.notebooks[notebook], original)
+        XCTAssertNil(harness.controller.stale)
+        XCTAssertFalse(harness.controller.unsaved)
+        XCTAssertTrue(harness.controller.queue.isEmpty)
+        XCTAssertEqual(harness.controller.notice, conflictMessage("Title (copy)"))
+    }
+
+    func testCheckRemoteCleanVersusDirtyAndLoadTheirs() throws {
+        let harness = try Harness(serverVersion: 2)
+        harness.controller.holdOnStale = true
+        harness.controller.attachCloud(id: notebook, version: 2, title: "Title", pdfPath: nil)
+        XCTAssertEqual(harness.controller.checkRemote(), .current)
+        harness.store.notebooks[notebook]?.version = 3
+        XCTAssertEqual(harness.controller.checkRemote(), .newerClean(3))
+        XCTAssertNil(harness.controller.stale)
+        harness.controller.noteEdit(generation: 1)
+        XCTAssertEqual(harness.controller.checkRemote(), .newerDirty(3))
+        XCTAssertEqual(harness.controller.stale, 3)
+        harness.controller.loadTheirs()
+        XCTAssertNil(harness.controller.stale)
+        XCTAssertFalse(harness.controller.unsaved)
+        XCTAssertEqual(harness.store.notebooks.count, 1)
+        harness.controller.setOnline(false)
+        XCTAssertEqual(harness.controller.checkRemote(), .unknown)
+    }
+
     func testUploadUsesTheBytesThatLandedNotAFreshEncoding() throws {
         let harness = try Harness()
         let landed = Data([0x1f, 0x8b, 0x01, 0x02, 0x03])

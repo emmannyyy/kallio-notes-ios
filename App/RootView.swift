@@ -40,6 +40,7 @@ struct RootView: View {
                 model.saveForBackground()
             } else if phase == .active {
                 access.noteSceneActive()
+                cloud.checkStale()
             }
         }
         .onAppear {
@@ -130,6 +131,19 @@ struct RootView: View {
                             .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
                     }
                 }
+            }
+            if case .editor = model.route, let stale = cloud.staleNotice, stale.id == model.activeTabId {
+                VStack {
+                    StaleBanner(
+                        title: stale.title,
+                        busy: cloud.staleBusy,
+                        onKeepMine: { cloud.keepMineAsCopy() },
+                        onLoadTheirs: { cloud.loadTheirs() }
+                    )
+                    .padding(.top, 112)
+                    Spacer()
+                }
+                .transition(.opacity)
             }
             if let samePdf = model.pendingSamePdf {
                 SamePdfDialog(

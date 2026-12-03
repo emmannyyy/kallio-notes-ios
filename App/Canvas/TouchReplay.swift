@@ -15,7 +15,7 @@ enum TouchReplay {
              "shape-constrain-rect", "shape-constrain-line",
              "mouse-stroke", "whiteboard-dense",
              "seed-external-image", "seed-external-text",
-             "cloud-offline", "cloud-online", "cloud-save-now", "cloud-remote-bump",
+             "cloud-offline", "cloud-online", "cloud-save-now", "cloud-remote-bump", "cloud-check-now",
              "end-editing", "space-down", "space-up":
             return true
         default:
@@ -101,6 +101,8 @@ enum TouchReplay {
             MainActor.assumeIsolated { CloudSession.shared.saveToCloud() }
         case "cloud-remote-bump":
             remoteCloudBump(canvas)
+        case "cloud-check-now":
+            MainActor.assumeIsolated { CloudSession.shared.checkStale() }
         case "end-editing":
             canvas.view.endEditing(true)
         case "space-down":

@@ -537,6 +537,64 @@ final class AppModel {
     }
 
     /// Hardware keyboard `Cmd+1…9` (9 is the last tab).
+    // MARK: - SAV-06: reload a tab in place with the cloud's newer save
+
+    /// Download the newer save of `id` and show it in the same tab, at the same page and zoom.
+    /// The tab's own unsaved edits are dropped (Load theirs, or already kept as a copy); a clean
+    /// tab has none.
+    func reloadFromCloud(_ id: String) {
+        guard let loaded = loadedTabs[id],
+              let cloud = MainActor.assumeIsolated({ CloudSession.shared.cloudStoreForReload }) else { return }
+        if let viewport = loaded.controller?.captureViewport() {
+            tabState.updateViewport(id: id, viewport: viewport)
+        }
+        let session = loaded.session
+        session.stopWriting()
+        let directory = LocalStore.directory.pinned()
+        let openTabIds = Set(tabState.tabs.map(\.id))
+        let cloudId = (try? directory.readMeta(id: id))?.cloudId ?? id
+        SyncEngine.shared.queue.async { [weak self] in
+            do {
+                guard let meta = try cloud.getNotebook(id: cloudId), meta.id == id else {
+                    throw LocalStoreError.unreadable
+                }
+                _ = try NotebookDownloader.download(
+                    meta: meta,
+                    store: cloud,
+                    directory: directory,
+                    protecting: id,
+                    alsoProtecting: openTabIds
+                )
+                DispatchQueue.main.async { self?.finishReloadFromCloud(id, session: session) }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.fail(error, title: "Couldn't load the other device's version; open it from Documents.")
+                }
+            }
+        }
+    }
+
+    private func finishReloadFromCloud(_ id: String, session: DocumentSession) {
+        guard let loaded = loadedTabs[id], loaded.session === session else { return }
+        MainActor.assumeIsolated { CloudSession.shared.detach(notebookId: id, session: session) }
+        session.onTabChange = nil
+        loadedTabs.removeValue(forKey: id)
+        tabState.markEvicted(id: id)
+        MainActor.assumeIsolated { CloudSession.shared.noteReloadedInPlace() }
+        notebooks = LocalStore.list()
+        if tabState.activeId == id {
+            focusTab(id, enterEditor: isEditorRoute, fromLibrary: currentFromLibrary)
+        } else {
+            tabRenderRevision += 1
+            persistTabs()
+        }
+    }
+
+    /// "Keep mine as a copy" made a new notebook: show it in the Library.
+    func refreshLibraryAfterCopy() {
+        notebooks = LocalStore.list()
+    }
+
     func activateTab(number: Int) {
         guard let id = tabState.tabId(forShortcutNumber: number), id != tabState.activeId else { return }
         selectTab(id, fromLibrary: currentFromLibrary)
