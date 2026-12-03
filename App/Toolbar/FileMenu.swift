@@ -13,6 +13,7 @@ enum PageCommand {
     case addPage
     case paper
     case bookmark
+    case appendPdf
 }
 
 /// File actions plus the pen menu the existing tests open from `tool-options`.
@@ -118,6 +119,7 @@ enum FileMenu {
                     pageAction("Move page up", .moveUp, enabled: canMoveUp()),
                     pageAction("Move page down", .moveDown, enabled: canMoveDown()),
                     pageAction("Add page…", .addPage),
+                    pageAction("Append PDF pages…", .appendPdf),
                     pageAction("Page thumbnails", .sidebar),
                 ])
             },

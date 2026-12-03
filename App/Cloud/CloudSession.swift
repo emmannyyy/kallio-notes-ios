@@ -178,6 +178,20 @@ final class CloudSession {
         publishActive()
     }
 
+    /// The notebook's background PDF was replaced on this iPad (Append PDF pages). While the cloud
+    /// has no PDF for it yet, the next upload takes the new bytes.
+    func backgroundPdfChanged(notebookId: String) {
+        guard let controller = entries[notebookId]?.controller else { return }
+        let directory = LocalStore.directory.pinned()
+        SyncEngine.shared.queue.async {
+            guard controller.link?.pdfPath == nil,
+                  let url = directory.fileURL(id: notebookId, name: LocalNotebookName.background),
+                  let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+            controller.pdf = data
+            if controller.pdfName == nil { controller.pdfName = "background.pdf" }
+        }
+    }
+
     func saveToCloud() {
         guard let entry = activeEntry, entry.controller != nil else {
             notice = "Sign in to save to the cloud."
