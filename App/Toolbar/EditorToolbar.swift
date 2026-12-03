@@ -37,6 +37,8 @@ final class EditorToolbar: UIView {
     var onLibrary: (() -> Void)?
     var onHide: (() -> Void)?
     var onRuler: ((Bool) -> Void)?
+    /// Tape tool: Add tape (false) or Remove tape (true).
+    var onTapeErase: ((Bool) -> Void)?
     var onPage: ((Int) -> Void)?
     var onZoomOut: (() -> Void)?
     var onZoomIn: (() -> Void)?
@@ -138,6 +140,7 @@ final class EditorToolbar: UIView {
         loadShapePrefs()
         tools.onTool = { [weak self] tool in self?.select(tool) }
         morePopover.onRuler = { [weak self] in self?.rulerTapped() }
+        morePopover.onTapeErase = { [weak self] on in self?.onTapeErase?(on) }
         morePopover.onLatex = { [weak self] in
             self?.morePopover.isHidden = true
             self?.onFormula?()
@@ -225,6 +228,10 @@ final class EditorToolbar: UIView {
         if !pill.isHidden, pill.accessibilityLabel == "Eraser options" {
             pill.showEraser(mode: eraserMode, highlighterOnly: on)
         }
+    }
+
+    func reflect(tapeErase on: Bool) {
+        morePopover.reflect(tapeErase: on)
     }
 
     func reflect(tool: CanvasTool, mode: EraserMode) {
@@ -727,12 +734,13 @@ final class EditorToolbar: UIView {
     /// The More button shows the active tool from inside it (Laser, LaTeX) with the blue chip (UI_SPEC §5).
     private func reflectMoreButton(_ current: CanvasTool? = nil) {
         let tool = current ?? tools.tool
-        let inside: CanvasTool? = (tool == .laser || tool == .latex || tool == .read) ? tool : nil
+        let inside: CanvasTool? = (tool == .laser || tool == .latex || tool == .read || tool == .tape) ? tool : nil
         let image: UIImage
         switch inside {
         case .laser: image = ToolbarIcon.laser
         case .latex: image = ToolbarIcon.latex
         case .read: image = ToolbarIcon.read
+        case .tape: image = ToolbarIcon.tape
         default: image = ToolbarIcon.more
         }
         moreButton.setImage(image, for: .normal)

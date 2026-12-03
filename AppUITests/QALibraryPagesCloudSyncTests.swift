@@ -659,7 +659,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testTLS02_StudyTapeToolExists() {
-        XCTExpectFailure("Issue #55: Study Tape tool is not implemented on iOS")
         let (app, _) = QAHelpers.launchCanvas()
         app.buttons["more-tools"].tap()
         let tape = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Tape'")).firstMatch

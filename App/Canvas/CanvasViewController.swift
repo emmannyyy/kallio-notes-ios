@@ -67,19 +67,19 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var highlighterStyle: LineStyle = .solid
     var formulaColor = Rgba(r: 0, g: 0, b: 0)
     var inkColor: Rgba {
-        get { editorTool == .highlighter ? highlighterColor : penColor }
+        get { editorTool == .tape ? Tape.color : (editorTool == .highlighter ? highlighterColor : penColor) }
         set {
             if editorTool == .highlighter { highlighterColor = newValue } else { penColor = newValue }
         }
     }
     var inkWidth: Double {
-        get { editorTool == .highlighter ? highlighterWidth : penWidth }
+        get { editorTool == .tape ? Tape.width : (editorTool == .highlighter ? highlighterWidth : penWidth) }
         set {
             if editorTool == .highlighter { highlighterWidth = newValue } else { penWidth = newValue }
         }
     }
     var inkStyle: LineStyle {
-        get { editorTool == .highlighter ? highlighterStyle : penStyle }
+        get { editorTool == .tape ? .solid : (editorTool == .highlighter ? highlighterStyle : penStyle) }
         set {
             if editorTool == .highlighter { highlighterStyle = newValue } else { penStyle = newValue }
         }
@@ -103,6 +103,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let readCopyButton = UIButton(type: .system)
     let readTap = UITapGestureRecognizer()
     var pickingForAppend = false
+    /// Tape (TLS-02): revealed strips (runtime only), the tool's Remove mode, a press on a strip.
+    var tapeRevealed = Set<ObjectIdentifier>()
+    var tapeErase = false
+    var tapeHold: (page: Int, x: Double, y: Double, moved: Bool)?
+    var tapeHoldWork: DispatchWorkItem?
+    var tapeEraseEdits: [Edit] = []
+    /// When the ink path last handled a contact on tape (the finger tap recogniser then skips it).
+    var tapeInkTouchAt: CFTimeInterval = 0
+    let tapeTap = UITapGestureRecognizer()
     var lastAppendMessage = ""
     let findIndex = FindIndex()
     var findState = FindState()
@@ -271,6 +280,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         configureChrome()
         installFind()
         installRead()
+        installTape()
         loadBookmarks()
         if session != nil {
             missingPdfName = session?.missingPdf
@@ -328,7 +338,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
         // The Read tap never takes a tap away from another tool's recogniser.
-        gestureRecognizer === dismissToolbarFocusTap || gestureRecognizer === readTap
+        gestureRecognizer === dismissToolbarFocusTap || gestureRecognizer === readTap || gestureRecognizer === tapeTap
     }
 
     @objc private func settingsDidChange() {
@@ -581,6 +591,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         toolbar.setPage(page: center + 1, count: document.pages.count)
         toolbar.setZoomPercent(Int((Double(scrollView.zoomScale) * 100).rounded()))
         syncFind()
+        syncTapeTap()
         if readMode {
             syncReadLinks()
             placeReadCopyButton()
@@ -748,7 +759,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     private func syncTiles(_ pageView: PageView, specs: [TileLayerController.Spec]) -> Set<String> {
         var keep: Set<String> = []
-        let snapshot = PageSnapshot(page: pageView.page)
+        let snapshot = PageSnapshot(page: pageView.page, revealedTape: tapeRevealed)
         let backdrop = rasterizer.backdrops.epoch
         let handle = rasterizer.pdfDocument
         let cover = specs.reduce(CGRect.null) { partial, spec in
@@ -1495,6 +1506,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         payload.merge(findDebugFacts) { _, new in new }
         payload.merge(readDebugFacts) { _, new in new }
+        payload.merge(tapeDebugFacts) { _, new in new }
         payload["pdfPageCount"] = rasterizer.pdfDocument?.pageCount ?? 0
         payload["appendMessage"] = lastAppendMessage
         payload["pdfPageIndexes"] = document.pages.map { page -> Int in
