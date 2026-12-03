@@ -24,6 +24,9 @@ final class PageJumpField: UIView, UITextFieldDelegate {
         field.clipsToBounds = true
         countLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
         countLabel.textColor = BarChrome.muted
+        // The toolbar chip is the editor's one page number (UI_SPEC §5, #70): it carries the
+        // page indicator's identity, read as "3 / 12".
+        countLabel.accessibilityIdentifier = "page-indicator"
         accessibilityIdentifier = "page-jump"
         addSubview(field)
         addSubview(countLabel)
@@ -46,6 +49,7 @@ final class PageJumpField: UIView, UITextFieldDelegate {
             field.text = "\(page)"
         }
         countLabel.text = "/ \(self.count)"
+        countLabel.accessibilityLabel = "\(page) / \(self.count)"
     }
 
     override func layoutSubviews() {
