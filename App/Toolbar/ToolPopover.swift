@@ -9,6 +9,11 @@ final class ToolPopover: UIView {
     let ball = UIButton(type: .system)
     let fountain = UIButton(type: .system)
     let stabilizer = UIButton(type: .system)
+    /// SHP-08 / PEN-06: fill closed shapes (shape tool and pen hold-to-snap). Opacity 10–255.
+    let fillButton = UIButton(type: .system)
+    let fillSlider = UISlider()
+    private let fillReadout = UILabel()
+    private var fillOn = false
     private let colorDot = UIView()
     private let caret = UILabel()
     private var styleButtons: [UIButton] = []
@@ -68,6 +73,26 @@ final class ToolPopover: UIView {
         addSubview(fountain)
         addSubview(stabilizer)
 
+        fillButton.setTitle("Fill", for: .normal)
+        fillButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        fillButton.accessibilityLabel = "Fill"
+        fillButton.accessibilityIdentifier = "shape-fill"
+        fillButton.accessibilityHint = "Fill closed shapes, also shapes snapped by holding the pen"
+        fillButton.layer.cornerRadius = 8
+        addSubview(fillButton)
+        fillSlider.minimumValue = 10
+        fillSlider.maximumValue = 255
+        fillSlider.value = 64
+        fillSlider.accessibilityLabel = "Fill opacity"
+        fillSlider.accessibilityIdentifier = "fill-opacity"
+        fillSlider.minimumTrackTintColor = BarChrome.accent
+        addSubview(fillSlider)
+        fillReadout.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        fillReadout.textColor = BarChrome.muted
+        fillReadout.textAlignment = .right
+        fillReadout.isAccessibilityElement = false
+        addSubview(fillReadout)
+
         for option in shapes {
             let button = UIButton(type: .system)
             button.setTitle(option.label, for: .normal)
@@ -120,8 +145,21 @@ final class ToolPopover: UIView {
         size: Double,
         style: LineStyle,
         shape: ShapeKind,
-        highlight: HighlightShape
+        highlight: HighlightShape,
+        fill: Int = -1,
+        fillAlpha: Int = 64
     ) {
+        fillOn = fill >= 0
+        BarChrome.chip(fillButton, on: fillOn)
+        fillButton.setTitleColor(fillOn ? BarChrome.onAccent : BarChrome.ink, for: .normal)
+        fillButton.accessibilityValue = fillOn ? "on" : "off"
+        if fillOn { fillButton.accessibilityTraits.insert(.selected) } else { fillButton.accessibilityTraits.remove(.selected) }
+        if !fillSlider.isTracking { fillSlider.value = Float(fillAlpha) }
+        fillSlider.accessibilityValue = "\(fillAlpha)"
+        fillReadout.text = "\(Int((Double(fillAlpha) / 255 * 100).rounded()))%"
+        let showsFill = mode == .shape || mode == .pen
+        fillSlider.isHidden = !(showsFill && fillOn)
+        fillReadout.isHidden = !(showsFill && fillOn)
         colorDot.backgroundColor = BarChrome.uiColor(color)
         colorDot.layer.borderWidth = 1
         colorDot.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
@@ -190,6 +228,7 @@ final class ToolPopover: UIView {
     /// Pen: favourites, colour + size, line style, ball / fountain, stabiliser.
     /// Highlighter: favourites, colour + size, line style (not for Box), freehand / straight / box.
     /// Shapes: the shape kinds, then the line style (shapes use the pen's).
+    /// Pen and Shapes end with the Fill toggle and, while it is on, the fill opacity slider.
     private func arrange(width: CGFloat, apply: Bool) -> CGFloat {
         func place(_ view: UIView?, _ rect: CGRect) {
             if apply { view?.frame = rect }
@@ -250,6 +289,13 @@ final class ToolPopover: UIView {
         } else {
             y -= 8
         }
+        if mode == .shape || mode == .pen {
+            y += 8
+            place(fillButton, CGRect(x: 12, y: y, width: 72, height: 36))
+            place(fillReadout, CGRect(x: width - 12 - 44, y: y, width: 44, height: 36))
+            place(fillSlider, CGRect(x: 96, y: y, width: max(60, width - 96 - 12 - 44 - 6), height: 36))
+            y += 36
+        }
         return y + 14
     }
 
@@ -283,6 +329,10 @@ final class ToolPopover: UIView {
         }
         for button in shapeButtons { button.isHidden = tool != .shape }
         for button in highlightButtons { button.isHidden = !highlight }
+        let showsFill = tool == .shape || pen
+        fillButton.isHidden = !showsFill
+        fillSlider.isHidden = !(showsFill && fillOn)
+        fillReadout.isHidden = !(showsFill && fillOn)
         accessibilityLabel = pen ? "Pen options" : highlight ? "Highlighter options" : "Shapes options"
         setNeedsLayout()
     }

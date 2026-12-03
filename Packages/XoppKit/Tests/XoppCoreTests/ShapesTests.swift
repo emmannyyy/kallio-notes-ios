@@ -102,6 +102,38 @@ final class ShapesTests: XCTestCase {
         XCTAssertEqual(shapeFill("rect", .infinity), -1)
         XCTAssertEqual(shapeFill("line", 10), -1)
     }
+
+    /// SHP-08: closed shapes take the fill, open ones (line, arrows, axes) never do.
+    func testFillsClosedShapesOnly() {
+        let a = Pt(x: 10, y: 10), b = Pt(x: 80, y: 60)
+        for kind in [ShapeKind.rect, .ellipse, .circle] {
+            XCTAssertEqual(shapeStroke(kind, a, b, blue, 1.41, 128).fill, 128, kind.rawValue)
+        }
+        for kind in [ShapeKind.line, .arrow, .doubleArrow, .axes] {
+            XCTAssertEqual(shapeStroke(kind, a, b, blue, 1.41, 128).fill, -1, kind.rawValue)
+        }
+        XCTAssertEqual(shapeStroke(.rect, a, b, blue, 1.41, -1).fill, -1, "Fill off")
+        XCTAssertEqual(shapeFill("rect", 300), 255)
+    }
+
+    /// PEN-06: hold-to-snap closed kinds share the closed set; the fill is written as `fill` and read back.
+    func testSnappedFillRoundTripsThroughXopp() throws {
+        for kind in [RecognizedKind.rect, .circle, .ellipse, .triangle, .polygon] {
+            XCTAssertEqual(shapeFill(kind.rawValue, 96), 96, kind.rawValue)
+        }
+        XCTAssertEqual(shapeFill(RecognizedKind.line.rawValue, 96), -1)
+        XCTAssertEqual(shapeFill(RecognizedKind.arc.rawValue, 96), -1)
+        let raw = pathStroke(.pen, [Pt(x: 0, y: 0), Pt(x: 40, y: 0), Pt(x: 40, y: 30), Pt(x: 0, y: 0)], blue, 1.41, dashes: [6, 3])
+        let filled = withFill(raw, 96)
+        XCTAssertEqual(filled.fill, 96)
+        XCTAssertEqual(filled.points, raw.points)
+        XCTAssertEqual(filled.dashes, raw.dashes)
+        let node = strokeToNode(filled)
+        XCTAssertEqual(node.value(forAttribute: "fill"), "96")
+        XCTAssertEqual(try parseStroke(node).fill, 96)
+        XCTAssertNil(strokeToNode(raw).value(forAttribute: "fill"))
+        XCTAssertEqual(try parseStroke(strokeToNode(raw)).fill, -1)
+    }
 }
 
 private func sign(_ value: Double) -> Double {

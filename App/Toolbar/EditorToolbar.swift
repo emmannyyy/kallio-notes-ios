@@ -89,6 +89,12 @@ final class EditorToolbar: UIView {
     private var shapeKind: ShapeKind = .arrow
     private var highlightShape: HighlightShape = .free
     var onShape: ((ShapeKind) -> Void)?
+    /// SHP-08 / PEN-06: shape fill on/off and its opacity (10–255), saved as `xournal-shape-fill` ("on:64").
+    private var fillOn = false
+    private var fillAlpha = 64
+    /// The fill for new closed shapes: `-1` when Fill is off.
+    var shapeFill: Int { fillOn ? fillAlpha : -1 }
+    var onShapeFill: ((Int) -> Void)?
     var onHighlightShape: ((HighlightShape) -> Void)?
     var onEndEditing: (() -> Void)?
     var onChromeChanged: (() -> Void)?
@@ -673,7 +679,9 @@ final class EditorToolbar: UIView {
             size: presets.activeSize,
             style: shownStyle,
             shape: shapeKind,
-            highlight: highlightShape
+            highlight: highlightShape,
+            fill: shapeFill,
+            fillAlpha: fillAlpha
         )
     }
 
@@ -689,6 +697,8 @@ final class EditorToolbar: UIView {
         for index in 0..<3 {
             popover.highlightButton(index)?.addTarget(self, action: #selector(highlightTapped(_:)), for: .touchUpInside)
         }
+        popover.fillButton.addTarget(self, action: #selector(fillTapped), for: .touchUpInside)
+        popover.fillSlider.addTarget(self, action: #selector(fillSlid), for: .valueChanged)
         stabilizerMenu()
     }
 
@@ -714,6 +724,23 @@ final class EditorToolbar: UIView {
         if let raw = UserDefaults.standard.string(forKey: "xournal-highlight-shape"), let kind = HighlightShape(rawValue: raw) {
             highlightShape = kind
         }
+        if let parsed = Self.parseShapeFill(UserDefaults.standard.string(forKey: Self.shapeFillKey) ?? "") {
+            fillOn = parsed.on
+            fillAlpha = parsed.alpha
+        }
+    }
+
+    static let shapeFillKey = "xournal-shape-fill"
+
+    /// `"on:96"` / `"off:64"`, the web's `PREF_SHAPE_FILL` format. The opacity is clamped to 10–255.
+    static func parseShapeFill(_ raw: String) -> (on: Bool, alpha: Int)? {
+        let parts = raw.split(separator: ":")
+        guard parts.count == 2, parts[0] == "on" || parts[0] == "off", let value = Int(parts[1]) else { return nil }
+        return (parts[0] == "on", max(10, min(255, value)))
+    }
+
+    private func saveShapeFill() {
+        UserDefaults.standard.set("\(fillOn ? "on" : "off"):\(fillAlpha)", forKey: Self.shapeFillKey)
     }
 
     func applyTextStyle(font: String, size: Double, color: Rgba) {
@@ -932,6 +959,24 @@ final class EditorToolbar: UIView {
         refreshPopover()
         onShape?(shapeKind)
     }
+    @objc private func fillTapped() {
+        fillOn.toggle()
+        saveShapeFill()
+        refreshPopover()
+        setNeedsLayout()
+        onShapeFill?(shapeFill)
+    }
+
+    @objc private func fillSlid() {
+        let next = max(10, min(255, Int(popover.fillSlider.value.rounded())))
+        guard next != fillAlpha else { return }
+        fillAlpha = next
+        fillOn = true
+        saveShapeFill()
+        refreshPopover()
+        onShapeFill?(shapeFill)
+    }
+
     @objc private func highlightTapped(_ sender: UIButton) {
         let kinds: [HighlightShape] = [.free, .line, .rect]
         guard kinds.indices.contains(sender.tag) else { return }

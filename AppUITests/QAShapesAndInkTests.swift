@@ -242,16 +242,90 @@ final class QAShapesAndInkTests: XCTestCase {
         XCTAssertTrue(remainder < 0.5 || abs(remainder - 15) < 0.5, "SHP-07 Line angle \(deg)° must snap to 15° step")
     }
 
-    // MARK: - SHP-08 / PEN-06 (Shape & Pen Fill missing)
+    // MARK: - SHP-08 / PEN-06 (Shape & Pen Fill)
 
-    func testSHP08_PEN06_ShapesPopoverExposesFillToggle() {
-        XCTExpectFailure("Issue #50: Shape and Pen fill toggle / fill opacity not yet implemented on iOS")
-        let (app, _) = QAHelpers.launchCanvas()
+    func testSHP08_PEN06_FillToggleFillsClosedShapesOnlyAndSavesFill() {
+        let (app, debug) = QAHelpers.launchCanvas()
+        QAHelpers.enableFingerDraws(app, debug: debug)
         app.buttons["tool-shapes"].tap()
         app.buttons["tool-shapes"].tap()
         XCTAssertTrue(app.buttons["Rectangle"].waitForExistence(timeout: 5))
-        let fillControl = app.switches["Fill"].exists || app.buttons["Fill"].exists || app.buttons["shape-fill"].exists
-        XCTAssertTrue(fillControl, "SHP-08/PEN-06: Shapes options popover must expose a Fill toggle and opacity control")
+        let fill = app.buttons["shape-fill"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 5), "SHP-08: Shapes options must expose a Fill toggle")
+        XCTAssertFalse(app.sliders["fill-opacity"].exists, "The opacity slider shows only while Fill is on")
+        fill.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "shapeFill") == 64 }, debug.label)
+        let slider = app.sliders["fill-opacity"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 5), "SHP-08: Fill opacity slider must appear when Fill is on")
+        slider.adjust(toNormalizedSliderPosition: 1.0)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "shapeFill") >= 250 }, debug.label)
+        slider.adjust(toNormalizedSliderPosition: 0.48)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) {
+            let value = QAHelpers.intValue($0, "shapeFill")
+            return value >= 100 && value <= 140
+        }, debug.label)
+        let alpha = QAHelpers.intValue(QAHelpers.json(debug.label), "shapeFill")
+
+        // A closed shape (rectangle) takes the fill and saves it as the `fill` attribute.
+        selectShape(app, named: "Rectangle")
+        QAHelpers.dragCanvas(app, from: CGVector(dx: 0.28, dy: 0.50), to: CGVector(dx: 0.55, dy: 0.62))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokeFacts($0).count == 1 }, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.strokeFacts(QAHelpers.json(debug.label))[0], "fill"), alpha)
+        let rectXML = QAHelpers.json(debug.label)["lastStrokeXML"] as? String ?? ""
+        XCTAssertTrue(rectXML.contains("fill=\"\(alpha)\""), "SHP-08: saved rectangle must carry fill=\"\(alpha)\": \(rectXML)")
+
+        // Ellipse too.
+        selectShape(app, named: "Ellipse")
+        QAHelpers.dragCanvas(app, from: CGVector(dx: 0.30, dy: 0.66), to: CGVector(dx: 0.55, dy: 0.74))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokeFacts($0).count == 2 }, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.strokeFacts(QAHelpers.json(debug.label))[1], "fill"), alpha)
+
+        // Open shapes (line, arrow) never fill.
+        selectShape(app, named: "Arrow")
+        QAHelpers.dragCanvas(app, from: CGVector(dx: 0.28, dy: 0.80), to: CGVector(dx: 0.60, dy: 0.82))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokeFacts($0).count == 3 }, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.strokeFacts(QAHelpers.json(debug.label))[2], "fill"), -1)
+        let arrowXML = QAHelpers.json(debug.label)["lastStrokeXML"] as? String ?? ""
+        XCTAssertFalse(arrowXML.contains("fill="), "SHP-08: an arrow must not be filled: \(arrowXML)")
+        selectShape(app, named: "Line")
+        QAHelpers.dragCanvas(app, from: CGVector(dx: 0.28, dy: 0.86), to: CGVector(dx: 0.60, dy: 0.87))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokeFacts($0).count == 4 }, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.strokeFacts(QAHelpers.json(debug.label))[3], "fill"), -1)
+
+        // Fill off: a new rectangle is unfilled.
+        app.buttons["tool-shapes"].tap()
+        XCTAssertTrue(fill.waitForExistence(timeout: 5))
+        fill.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "shapeFill") == -1 }, debug.label)
+        selectShape(app, named: "Rectangle")
+        QAHelpers.dragCanvas(app, from: CGVector(dx: 0.62, dy: 0.50), to: CGVector(dx: 0.80, dy: 0.60))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokeFacts($0).count == 5 }, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(QAHelpers.strokeFacts(QAHelpers.json(debug.label))[4], "fill"), -1)
+    }
+
+    /// PEN-06: the Pen options carry the same Fill; a pen stroke that hold-to-snap closes into a circle is filled.
+    func testPEN06_PenFillAppliesToHoldToSnapClosedShape() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwStabilizer", "off", "-xwReplay", "hold-circle"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 25))
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 25) { QAHelpers.settledReady($0) }, debug.label)
+        app.buttons["tool-pen"].tap()
+        if !app.buttons["shape-fill"].waitForExistence(timeout: 3) { app.buttons["tool-pen"].tap() }
+        let fill = app.buttons["shape-fill"]
+        XCTAssertTrue(fill.waitForExistence(timeout: 5), "PEN-06: Pen options must expose the Fill toggle")
+        fill.tap()
+        XCTAssertTrue(app.sliders["fill-opacity"].waitForExistence(timeout: 5))
+        app.sliders["fill-opacity"].adjust(toNormalizedSliderPosition: 1.0)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "shapeFill") >= 250 }, debug.label)
+        let alpha = QAHelpers.intValue(QAHelpers.json(debug.label), "shapeFill")
+        app.buttons["tool-pen"].tap()
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 20) { QAHelpers.strokeFacts($0).count == 1 }, debug.label)
+        let fact = QAHelpers.strokeFacts(QAHelpers.json(debug.label))[0]
+        XCTAssertEqual(QAHelpers.intValue(fact, "points"), 73, "hold-to-snap must make a circle: \(fact)")
+        XCTAssertEqual(QAHelpers.intValue(fact, "fill"), alpha, "PEN-06: a snapped closed shape takes the fill: \(fact)")
     }
 
     // MARK: - HLT-03, HLT-06 (Highlighter Straight, Box + Fill, Freehand)

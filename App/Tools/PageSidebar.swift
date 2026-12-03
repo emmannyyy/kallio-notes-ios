@@ -203,6 +203,11 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         let picked = Array(selected)
         lifted = nil
         marker.isHidden = true
+        if many || from != to {
+            // GES-11: the drop lands.
+            let cell = collectionView.cellForItem(at: destinationIndexPath)
+            Haptics.fire(.pageReorder, in: collectionView, at: cell?.center)
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if many {

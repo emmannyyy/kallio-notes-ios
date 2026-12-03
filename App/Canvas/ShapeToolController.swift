@@ -5,6 +5,8 @@ import XoppCore
 final class ShapeToolController {
     var kind: ShapeKind = .arrow
     var highlight: HighlightShape = .free
+    /// SHP-08: opacity (0–255) for closed shapes, `-1` for none. Open shapes (line, arrows, axes) never fill.
+    var fill: Int = -1
     var onCommit: ((Stroke, Int) -> Void)?
     var onPreview: ((Stroke, StrokeAnchor) -> Void)?
     var onClear: (() -> Void)?
@@ -139,6 +141,6 @@ final class ShapeToolController {
         if tool == .highlighter, highlight != .free {
             return highlightStroke(highlight, from, to, color, width, dashes: dashesFor(style, width: width))
         }
-        return shapeStroke(kind, from, to, color, width, dashes: dashesFor(style, width: width))
+        return shapeStroke(kind, from, to, color, width, Double(fill), dashes: dashesFor(style, width: width))
     }
 }

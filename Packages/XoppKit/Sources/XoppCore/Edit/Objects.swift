@@ -65,6 +65,38 @@ public func cappedImagePixels(width: Int, height: Int, maxEdge: Int = 2400) -> (
     )
 }
 
+/// Whether any text box in the document has a wrap width (newer Xournal++ files). TXT-05: only
+/// such files get a new box's `wrap` attribute; elsewhere the wraps are baked in as newlines.
+public func usesWrap(_ document: XoppDocument) -> Bool {
+    document.pages.contains { page in
+        page.layers.contains { layer in
+            layer.elements.contains { element in
+                if case .text(let box) = element { return box.wrap != nil }
+                return false
+            }
+        }
+    }
+}
+
+/// `revisedText` with a new wrap width (`nil` drops it). TXT-05.
+public func revisedText(_ existing: TextBox, text: String, font: String, size: Double, color: Rgba, wrap: Double?) -> Element? {
+    if text.isEmpty { return nil }
+    return .text(TextBox(
+        kind: existing.kind,
+        font: font,
+        size: size,
+        color: Rgba(r: color.r, g: color.g, b: color.b, a: 255),
+        matrix: existing.matrix,
+        text: text,
+        wrap: wrap,
+        align: existing.align,
+        justify: existing.justify,
+        url: existing.url,
+        fn: existing.fn,
+        ts: existing.ts
+    ))
+}
+
 /// The element that replaces `existing` after an edit. `nil` means the box was cleared
 /// and the caller removes it. Font, size and colour change; the matrix and the wrap stay.
 public func revisedText(_ existing: TextBox, text: String, font: String, size: Double, color: Rgba) -> Element? {

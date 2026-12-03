@@ -1174,6 +1174,22 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         return (count, x, y, body, font, size, color)
     }
 
+    /// TXT-05 (UI tests): the first text box's saved `wrap` (`-1` for none) and its widest line in points.
+    private func firstTextWrapFacts() -> (wrap: Double, widest: Double) {
+        for page in document.pages {
+            for layer in page.layers {
+                for element in layer.elements {
+                    guard case .text(let box) = element, box.kind == .text else { continue }
+                    let widest = box.text.split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { measureTextLine(font: box.font, size: box.size, text: String($0)) }
+                        .max() ?? 0
+                    return (box.wrap ?? -1, widest)
+                }
+            }
+        }
+        return (-1, -1)
+    }
+
     private func texFacts() -> (count: Int, text: String, left: Double, top: Double, rgb: [Int]) {
         var count = 0
         var text = ""
@@ -1326,6 +1342,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "canUndo": coordinator?.canUndo ?? false,
             "canRedo": coordinator?.canRedo ?? false,
             "tool": editorTool.rawValue,
+            "shapeFill": shapeTool?.fill ?? -1,
+            "haptics": Haptics.report,
             "splineActive": shapeTool?.hasActiveSpline ?? false,
             "splineBarVisible": !splineBar.isHidden,
             "eraserMode": eraser?.mode.rawValue ?? EraserMode.stroke.rawValue,
@@ -1449,6 +1467,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "textColor": text.color,
             "textEditor": textTool?.editorText ?? "",
             "textEditing": textTool?.isEditing ?? false,
+            "textWrap": textTool?.editorWrap ?? -1,
+            "textBoxWidth": textTool?.editorBox.width ?? -1,
+            "textBoxHeight": textTool?.editorBox.height ?? -1,
+            "textSavedWrap": firstTextWrapFacts().wrap,
+            "textWidestLine": firstTextWrapFacts().widest,
             "texCount": tex.count,
             "texText": tex.text,
             "texLeft": tex.left,
