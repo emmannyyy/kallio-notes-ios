@@ -46,6 +46,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var lastStrokeY = 0.0
     var drawingTool: DrawingTool = .pen
     var editorTool: CanvasTool = .pen
+    /// ZOM-06: Space is held on a hardware keyboard, so a drag (finger, Pencil or mouse) pans.
+    private(set) var spacePanHeld = false
     var previousEditorTool: CanvasTool = .pen
     var squiggleEnabled = true
     var eraser: EraserController!
@@ -463,6 +465,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
         FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
         FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
+        FileMenu.onShortcuts = { [weak self] in self?.keyShortcuts() }
         // FileMenu.isWhiteboard is shared by every tab: point it back at this notebook.
         applyWhiteboardChrome()
         wireStructureChrome()
@@ -1281,6 +1284,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "splineActive": shapeTool?.hasActiveSpline ?? false,
             "splineBarVisible": !splineBar.isHidden,
             "eraserMode": eraser?.mode.rawValue ?? EraserMode.stroke.rawValue,
+            "eraserHighlighterOnly": eraser?.highlighterOnly ?? false,
+            "selectKeepWidth": selection?.keepWidth ?? false,
+            "spacePan": spacePanHeld,
             "eraserWidth": eraser?.width ?? 8.5,
             "penColor": colorToHex(penColor),
             "penWidth": penWidth,
@@ -1704,6 +1710,44 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         publishDebug()
     }
 
+
+    // MARK: ZOM-06 Space + drag pans
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }), !editorModal,
+           !EditorKeyCommands.typing(view) {
+            setSpacePan(true)
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }), spacePanHeld {
+            setSpacePan(false)
+            return
+        }
+        super.pressesEnded(presses, with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if spacePanHeld { setSpacePan(false) }
+        super.pressesCancelled(presses, with: event)
+    }
+
+    /// Ink and select ignore new contacts and the scroll view's pan takes any touch type, so a
+    /// one-finger, Pencil or mouse drag moves the page. Releasing Space puts the tool back.
+    func setSpacePan(_ on: Bool) {
+        guard on != spacePanHeld, !penDown || !on else { return }
+        spacePanHeld = on
+        var types = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        if on {
+            types.append(NSNumber(value: UITouch.TouchType.pencil.rawValue))
+            types.append(NSNumber(value: UITouch.TouchType.indirectPointer.rawValue))
+        }
+        scrollView.panGestureRecognizer.allowedTouchTypes = types
+        publishDebug()
+    }
 
     override var keyCommands: [UIKeyCommand]? {
         if editorModal { return [] }

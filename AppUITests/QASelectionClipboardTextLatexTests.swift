@@ -49,14 +49,27 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
     }
 
     func testSEL05_KeepWidthToggleExposedWhenSelected() {
-        XCTExpectFailure("Issue #52: Selection resize lacks 'Keep width' toggle on iOS")
-        let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "select-ready"])
+        let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplayActions", "select-ready,select-resize-corner"])
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
         XCTAssertTrue(app.buttons["selection-copy"].waitForExistence(timeout: 5))
-        let hasKeepWidth = app.buttons["Keep width"].exists
+        let keep = app.buttons["selection-keep-width"]
+        if !keep.waitForExistence(timeout: 2) { app.buttons["tool-select"].tap() }
+        let hasKeepWidth = keep.waitForExistence(timeout: 3)
+            || app.buttons["Keep width"].exists
             || app.switches["Keep width"].exists
-            || app.buttons["selection-keep-width"].exists
         XCTAssertTrue(hasKeepWidth, "SEL-05: Selection chrome/options must expose 'Keep width' toggle")
+        keep.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["selectKeepWidth"] as? Bool == true }, debug.label)
+        XCTAssertEqual(keep.value as? String, "on")
+
+        // A corner resize (the stroke grows about 1.75×) keeps the 1.5 pt width.
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 2)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) {
+            guard let last = QAHelpers.strokeFacts($0).last else { return false }
+            return (QAHelpers.number(last, "maxX") - QAHelpers.number(last, "minX")) > 160
+        }, debug.label)
+        let width = Double(QAHelpers.strokeFacts(QAHelpers.json(debug.label)).last?["width"] as? String ?? "") ?? -1
+        XCTAssertEqual(width, 1.5, accuracy: 0.01, debug.label)
     }
 
     // MARK: - SEL-06 (Rotate via 90° action and rotation handle)
@@ -122,14 +135,18 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
     }
 
     func testSEL08_ChangingStrokeWidthRestylesActiveSelection() {
-        XCTExpectFailure("Issue #53: Selection restyling supports Recolour only; changing stroke width does not restyle active selection")
         let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "select-ready"])
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(QAHelpers.waitForOrientation(app, landscape: true))
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "selected") == 1 }, debug.label)
         let beforeWidth = QAHelpers.strokeFacts(QAHelpers.json(debug.label)).first?["width"] as? String ?? ""
-        app.buttons["preset-size-2"].tap()
+        let depth = QAHelpers.intValue(QAHelpers.json(debug.label), "undoDepth")
+        // Favourites are hidden for Select (UI_SPEC §5): the width row is in the Select options pill.
+        let large = app.buttons["select-size-2"]
+        if !large.waitForExistence(timeout: 2) { app.buttons["tool-select"].tap() }
+        XCTAssertTrue(large.waitForExistence(timeout: 4))
+        large.tap()
         XCTAssertTrue(
             QAHelpers.waitUntil(debug, timeout: 4) {
                 let next = QAHelpers.strokeFacts($0).first?["width"] as? String ?? ""
@@ -137,6 +154,16 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
             },
             "SEL-08: Changing stroke width while selected must restyle selected strokes (stayed \(beforeWidth))"
         )
+        let after = QAHelpers.json(debug.label)
+        XCTAssertEqual(Double(QAHelpers.strokeFacts(after).first?["width"] as? String ?? "") ?? -1, 2.26, accuracy: 0.01, debug.label)
+        XCTAssertEqual(QAHelpers.intValue(after, "undoDepth"), depth + 1, "one undo step: \(debug.label)")
+        XCTAssertEqual(QAHelpers.intValue(after, "selected"), 1, "still selected: \(debug.label)")
+
+        // One undo restores the old width.
+        app.buttons["undo"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) {
+            QAHelpers.strokeFacts($0).first?["width"] as? String == beforeWidth
+        }, debug.label)
     }
 
     // MARK: - CLP-02 (Cut & Paste & 1-step Undo)

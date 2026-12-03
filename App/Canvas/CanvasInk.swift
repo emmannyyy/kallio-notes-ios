@@ -21,6 +21,8 @@ extension CanvasViewController {
         }
         eraser = EraserController()
         eraser.mode = EraserController.storedMode()
+        eraser.highlighterOnly = EraserController.storedHighlighterOnly()
+        toolbar.setEraserHighlighterOnly(eraser.highlighterOnly)
         eraser.attach(to: wetView)
         eraser.document = { [weak self] in self?.document }
         eraser.repaint = { [weak self] page, strokes, from in
@@ -67,6 +69,13 @@ extension CanvasViewController {
             self.eraser.mode = mode
             UserDefaults.standard.set(mode.rawValue, forKey: PrefKeys.eraserMode)
             self.toolbar.reflect(tool: self.editorTool, mode: mode)
+            self.publishDebug()
+        }
+        toolbar.onEraserHighlighterOnly = { [weak self] on in
+            guard let self, !self.penDown else { return }
+            self.eraser.highlighterOnly = on
+            UserDefaults.standard.set(on, forKey: EraserController.highlighterOnlyKey)
+            self.toolbar.setEraserHighlighterOnly(on)
             self.publishDebug()
         }
         toolbar.onWidth = { [weak self] width in
@@ -213,7 +222,7 @@ extension CanvasViewController {
         }
         palm.attach(scrollView)
         scrollView.requiresFailure = { [weak self] gesture, other in
-            guard let self, self.fingerDraws, other === self.strokeGesture else { return false }
+            guard let self, self.fingerDraws, !self.spacePanHeld, other === self.strokeGesture else { return false }
             return gesture === self.scrollView.panGestureRecognizer || gesture === self.scrollView.pinchGestureRecognizer
         }
         view.addGestureRecognizer(strokeGesture)
@@ -246,12 +255,23 @@ extension CanvasViewController {
         FileMenu.onInsertPhotos = { [weak self] in self?.images.presentPhotos() }
         FileMenu.onInsertFiles = { [weak self] in self?.images.presentFiles() }
         FileMenu.onPasteImage = { [weak self] in self?.images.pasteFromSystem() }
+        FileMenu.onShortcuts = { [weak self] in self?.keyShortcuts() }
         toolbar.onSelectColor = { [weak self] color in
             // Picks the pen colour and recolours the selection in one undo step (SEL-08).
             guard let self, !self.penDown else { return }
             self.penColor = color
             self.saveInk()
             self.selection.recolour()
+            self.publishDebug()
+        }
+        toolbar.onSelectWidth = { [weak self] width in
+            guard let self, !self.penDown else { return }
+            self.selection.restyleWidth(width)
+            self.publishDebug()
+        }
+        toolbar.onKeepWidth = { [weak self] on in
+            guard let self else { return }
+            self.selection.keepWidth = on
             self.publishDebug()
         }
         toolbar.onSelectMode = { [weak self] lasso in
@@ -614,6 +634,8 @@ extension CanvasViewController {
     #endif
 
     private func inkAccepts(_ touch: UITouch, _ event: UIEvent) -> Bool {
+        // ZOM-06: while Space is held every contact pans.
+        if spacePanHeld { return false }
         let pencil = touch.type == .pencil
         let mouse = touch.type == .indirectPointer
         let screen = touch.preciseLocation(in: wetView)
@@ -1562,6 +1584,10 @@ extension CanvasViewController {
     }
 
     @objc func keyPen() { keyTool(.pen) }
+    @objc func keyShortcuts() {
+        guard !EditorKeyCommands.typing(view) else { return }
+        ShortcutsSheet.present(from: self)
+    }
     @objc func keyHighlighter() { keyTool(.highlighter) }
     @objc func keyEraser() { keyTool(.eraser) }
     @objc func keySelect() { keyTool(.select) }

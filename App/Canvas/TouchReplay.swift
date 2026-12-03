@@ -16,7 +16,7 @@ enum TouchReplay {
              "mouse-stroke", "whiteboard-dense",
              "seed-external-image", "seed-external-text",
              "cloud-offline", "cloud-online", "cloud-save-now", "cloud-remote-bump",
-             "end-editing":
+             "end-editing", "space-down", "space-up":
             return true
         default:
             return false
@@ -103,6 +103,11 @@ enum TouchReplay {
             remoteCloudBump(canvas)
         case "end-editing":
             canvas.view.endEditing(true)
+        case "space-down":
+            // XCUITest cannot hold a key through a drag: this is the state Space-down sets.
+            canvas.setSpacePan(true)
+        case "space-up":
+            canvas.setSpacePan(false)
         default:
             break
         }

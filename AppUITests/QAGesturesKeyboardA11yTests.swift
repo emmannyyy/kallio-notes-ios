@@ -188,35 +188,54 @@ final class QAGesturesKeyboardA11yTests: XCTestCase {
     // MARK: - KEY-06 (Keyboard shortcuts cheatsheet '?')
 
     func testKEY06_QuestionMarkOpensKeyboardShortcutsCheatsheet() {
-        XCTExpectFailure("Issue #57: Keyboard shortcuts cheatsheet ('?') is not implemented on iOS")
-        let (app, _) = QAHelpers.launchCanvas()
+        let (app, debug) = QAHelpers.launchCanvas()
         QAHelpers.typeKey(app, "?", modifierFlags: .shift)
         let cheatsheet = app.staticTexts["Keyboard shortcuts"].waitForExistence(timeout: 3)
             || app.navigationBars["Keyboard shortcuts"].exists
             || app.otherElements["shortcuts-sheet"].exists
         XCTAssertTrue(cheatsheet, "KEY-06: Pressing '?' must open the Keyboard Shortcuts cheatsheet")
+        // It lists the live bindings with their keys.
+        XCTAssertTrue(app.cells["shortcut-Undo"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertEqual(app.cells["shortcut-Undo"].label, "Undo, ⌘Z")
+        XCTAssertEqual(app.cells["shortcut-Select"].label, "Select, S or V")
+        XCTAssertFalse(app.cells["shortcut-Test key e"].exists, "debug-only test keys are not listed")
+        app.buttons["shortcuts-done"].tap()
+        XCTAssertTrue(app.navigationBars["Keyboard shortcuts"].waitForNonExistence(timeout: 5))
+
+        // Also in the File menu; the editor's keys work again once it is closed.
+        QAHelpers.openFileMenuItem(app, "Keyboard shortcuts")
+        XCTAssertTrue(app.navigationBars["Keyboard shortcuts"].waitForExistence(timeout: 5))
+        app.buttons["shortcuts-done"].tap()
+        XCTAssertTrue(app.navigationBars["Keyboard shortcuts"].waitForNonExistence(timeout: 5))
+        QAHelpers.typeKey(app, "h")
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 6) { $0["tool"] as? String == "highlighter" }, debug.label)
     }
 
     // MARK: - ZOM-06 (Space+drag pan)
 
     func testZOM06_SpaceDragPansWithoutDrawing() {
-        XCTExpectFailure("Issue #54: Space+drag temporary pan mode is not implemented on iOS")
-        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPages", "5"])
+        // XCUITest cannot hold Space through a drag, so the replay sets the state Space-down sets
+        // (`pressesBegan` → `setSpacePan(true)`) and Space-up clears.
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPages", "5", "-xwReplayActions", "space-down,space-up"])
         QAHelpers.enableFingerDraws(app, debug: debug)
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["spacePan"] as? Bool == true }, debug.label)
         let beforeOffset = QAHelpers.number(QAHelpers.json(debug.label), "offsetY")
-        // Verify a key command or gesture exists for Space panning (Space is currently unbound in EditorKeyCommands).
-        // Pressing Space + dragging should pan without adding strokes.
-        XCUIElement.perform(withKeyModifiers: [], block: {})
-        // Check that Space key has no handler by confirming no hand/pan state activates.
+        let beforeStrokes = QAHelpers.strokes(QAHelpers.json(debug.label)).reduce(0, +)
         let scroll = app.scrollViews["document-scroll"]
         let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         start.press(forDuration: 0.05, thenDragTo: end)
-        let report = QAHelpers.json(debug.label)
-        XCTAssertTrue(
-            abs(QAHelpers.number(report, "offsetY") - beforeOffset) > 10 && QAHelpers.strokes(report).reduce(0, +) == 0,
-            "ZOM-06: Space+drag pan is not implemented on iOS"
-        )
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            abs(QAHelpers.number(report, "offsetY") - beforeOffset) > 10 && report["settled"] as? Bool == true
+        }, "ZOM-06: Space+drag must pan: \(debug.label)")
+        XCTAssertEqual(QAHelpers.strokes(QAHelpers.json(debug.label)).reduce(0, +), beforeStrokes, "ZOM-06: Space+drag must not draw: \(debug.label)")
+
+        // Space up: the same finger drag draws again.
+        QAHelpers.runReplayStep(app, debug: debug, expectedStep: 2)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["spacePan"] as? Bool == false }, debug.label)
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokes($0).reduce(0, +) == beforeStrokes + 1 }, debug.label)
     }
 
     // MARK: - ZOM-07 (Page jump via Go button and hardware Return key)

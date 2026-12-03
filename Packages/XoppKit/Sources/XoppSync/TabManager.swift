@@ -313,6 +313,18 @@ public struct TabStoreState: Equatable, Sendable {
         tabs[index].cloudUnsaved = unsaved
     }
 
+    /// TAB-11: drag a tab to another place in the strip. `index` is clamped; the active tab,
+    /// loaded state and recency are unchanged. Returns false when nothing moved.
+    @discardableResult
+    public mutating func move(id: String, to index: Int) -> Bool {
+        guard let from = tabs.firstIndex(where: { $0.id == id }) else { return false }
+        let target = min(max(0, index), tabs.count - 1)
+        guard target != from else { return false }
+        let tab = tabs.remove(at: from)
+        tabs.insert(tab, at: target)
+        return true
+    }
+
     /// Remove tabs whose notebooks were trashed or deleted. Returns the removed IDs.
     @discardableResult
     public mutating func removeTabs(ids: Set<String>) -> [String] {

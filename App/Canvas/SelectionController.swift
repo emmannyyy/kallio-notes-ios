@@ -67,7 +67,7 @@ final class SelectionController {
             canvas?.lockPage(down)
         }
         recognizer.accepts = { [weak canvas] touch in
-            guard let canvas else { return false }
+            guard let canvas, !canvas.spacePanHeld else { return false }
             let point = touch.location(in: canvas.view)
             guard let hit = canvas.view.hitTest(point, with: nil) else { return true }
             return !canvas.touchIsChrome(hit)
@@ -335,6 +335,25 @@ final class SelectionController {
         } catch {}
     }
 
+    /// SEL-05: resizing keeps each stroke's width instead of scaling it.
+    var keepWidth = false
+
+    /// SEL-08: new stroke width for the selected strokes, in one undo step.
+    func restyleWidth(_ width: Double) {
+        guard let canvas, let selection else { return }
+        let box = unionBox(boxes(of: selection))
+        do {
+            let edits = try restyleSelection(canvas.document, selection, width: width)
+            guard !edits.isEmpty else { return }
+            canvas.coordinator.push(edits)
+            // A wider stroke paints past its old box: repaint the box grown by the new width.
+            let pad = width * 2
+            let grown = box.map { [Box(minX: $0.minX - pad, minY: $0.minY - pad, maxX: $0.maxX + pad, maxY: $0.maxY + pad)] } ?? []
+            finishEdit(pages: [selection.pageIndex], boxes: grown)
+            refreshChrome()
+        } catch {}
+    }
+
     func recolour() {
         guard let canvas, let selection else { return }
         let box = unionBox(boxes(of: selection))
@@ -585,7 +604,10 @@ final class SelectionController {
                 let edits = try rotateSelection(model, selection, rotation.cx, rotation.cy, rotation.angle)
                 if !edits.isEmpty { canvas.coordinator.push(edits) }
             } else if gesture.kind == "resize", let resize = live.resize, abs(resize.sx - 1) > 1e-9 || abs(resize.sy - 1) > 1e-9 {
-                let edits = try scaleSelection(model, selection, resize.sx, resize.sy, resize.ax, resize.ay)
+                let edits = try scaleSelection(
+                    model, selection, resize.sx, resize.sy, resize.ax, resize.ay,
+                    options: ScaleOptions(keepWidth: keepWidth)
+                )
                 if !edits.isEmpty { canvas.coordinator.push(edits) }
             } else if gesture.kind == "move", live.target != selection.pageIndex {
                 let layer = editingLayer(model.pages[live.target]).index

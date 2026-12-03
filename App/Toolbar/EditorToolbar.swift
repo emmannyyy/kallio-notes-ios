@@ -21,6 +21,7 @@ final class EditorToolbar: UIView {
     var onColor: ((Rgba) -> Void)?
     var onStyle: ((LineStyle) -> Void)?
     var onEraserMode: ((EraserMode) -> Void)?
+    var onEraserHighlighterOnly: ((Bool) -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     var onPenType: ((PenType) -> Void)?
@@ -45,6 +46,9 @@ final class EditorToolbar: UIView {
     var onTextSize: ((Double) -> Void)?
     var onTextColor: ((Rgba) -> Void)?
     var onSelectColor: ((Rgba) -> Void)?
+    var onSelectWidth: ((Double) -> Void)?
+    var onKeepWidth: ((Bool) -> Void)?
+    var selectKeepWidth = false
     var onFormula: (() -> Void)?
     private(set) var textFont = TextFonts.default
     private(set) var textSize = TextFonts.defaultSize
@@ -78,6 +82,7 @@ final class EditorToolbar: UIView {
     private var fingerDraws = false
     private var showLatency = false
     private var eraserMode: EraserMode = .stroke
+    private(set) var eraserHighlighterOnly = false
     private var rulerOn = false
     private var optionsOpen = false
     private var shapeKind: ShapeKind = .arrow
@@ -155,12 +160,15 @@ final class EditorToolbar: UIView {
         presets.onChange = { [weak self] next in self?.store(next) }
         pill.onEraserMode = { [weak self] mode in
             self?.eraserMode = mode
-            self?.pill.showEraser(mode: mode)
+            self?.pill.showEraser(mode: mode, highlighterOnly: self?.eraserHighlighterOnly ?? false)
             self?.onEraserMode?(mode)
+        }
+        pill.onEraserHighlighterOnly = { [weak self] on in
+            self?.onEraserHighlighterOnly?(on)
         }
         pill.onSelectMode = { [weak self] lasso in
             self?.selectLasso = lasso
-            self?.pill.showSelect(lasso: lasso)
+            self?.pill.showSelect(lasso: lasso, keepWidth: self?.selectKeepWidth ?? false)
             self?.onSelectMode?(lasso)
         }
         pill.onTextFont = { [weak self] font in
@@ -176,6 +184,13 @@ final class EditorToolbar: UIView {
             self?.onTextColor?(color)
         }
         pill.onSelectColor = { [weak self] color in self?.onSelectColor?(color) }
+        pill.onSelectWidth = { [weak self] width in self?.onSelectWidth?(width) }
+        pill.onKeepWidth = { [weak self] on in
+            guard let self else { return }
+            self.selectKeepWidth = on
+            self.pill.showSelect(lasso: self.selectLasso, keepWidth: on)
+            self.onKeepWidth?(on)
+        }
         pill.onFormula = { [weak self] in self?.onFormula?() }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
@@ -204,6 +219,14 @@ final class EditorToolbar: UIView {
         refreshPopover()
     }
 
+    /// ERS-04 toggle state, shown in the Eraser options pill.
+    func setEraserHighlighterOnly(_ on: Bool) {
+        eraserHighlighterOnly = on
+        if !pill.isHidden, pill.accessibilityLabel == "Eraser options" {
+            pill.showEraser(mode: eraserMode, highlighterOnly: on)
+        }
+    }
+
     func reflect(tool: CanvasTool, mode: EraserMode) {
         eraserMode = mode
         tools.reflect(tool)
@@ -223,7 +246,7 @@ final class EditorToolbar: UIView {
             optionsOpen = true
             popover.isHidden = true
             parkPresets()
-            pill.showSelect(lasso: selectLasso)
+            pill.showSelect(lasso: selectLasso, keepWidth: selectKeepWidth)
         } else if tool == .text {
             optionsOpen = true
             popover.isHidden = true
@@ -470,14 +493,14 @@ final class EditorToolbar: UIView {
         case .eraser:
             popover.isHidden = true
             parkPresets()
-            pill.showEraser(mode: eraserMode)
+            pill.showEraser(mode: eraserMode, highlighterOnly: eraserHighlighterOnly)
             setNeedsLayout()
             onChromeChanged?()
             return
         case .select:
             popover.isHidden = true
             parkPresets()
-            pill.showSelect(lasso: selectLasso)
+            pill.showSelect(lasso: selectLasso, keepWidth: selectKeepWidth)
             setNeedsLayout()
             onChromeChanged?()
             return
