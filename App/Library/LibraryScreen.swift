@@ -26,15 +26,19 @@ struct LibraryScreen: View {
     var body: some View {
         GeometryReader { proxy in
             let collapsed = proxy.size.width < 1100 || (proxy.size.height > proxy.size.width && proxy.size.width < 1400)
+            // #83: a narrow window cannot give the sidebar its own column; it floats over the Library.
+            let floatSidebar = collapsed && proxy.size.width < Self.floatingSidebarWidth
+            let sidebarColumn = (!collapsed || sidebarOpen) && !floatSidebar
+            let contentWidth = max(0, proxy.size.width - (sidebarColumn ? LibrarySidebar.width + 1 : 0))
+            let controls = Self.windowControls(proxy)
             HStack(spacing: 0) {
-                if !collapsed || sidebarOpen {
-                    LibrarySidebar(store: store, scheme: scheme, collapsible: collapsed, onSettings: onSettings) {
-                        sidebarOpen = false
-                    }
-                    .overlay(alignment: .trailing) { Rectangle().fill(LibraryPalette.line(scheme)).frame(width: 1) }
+                if sidebarColumn {
+                    sidebar(collapsible: collapsed)
+                        .padding(.top, controls.height)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    topBar(collapsed: collapsed, width: proxy.size.width)
+                    topBar(collapsed: collapsed, width: contentWidth - (sidebarColumn ? 0 : controls.width))
+                        .padding(.leading, sidebarColumn ? 0 : controls.width)
                     notices
                     ScrollView {
                         content
@@ -42,7 +46,22 @@ struct LibraryScreen: View {
                             .padding(.bottom, 24)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(width: contentWidth)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+            }
+            .overlay(alignment: .leading) {
+                if floatSidebar && sidebarOpen {
+                    ZStack(alignment: .leading) {
+                        Color.black.opacity(0.25)
+                            .ignoresSafeArea()
+                            .onTapGesture { sidebarOpen = false }
+                            .accessibilityHidden(true)
+                        sidebar(collapsible: true)
+                            .padding(.top, controls.height)
+                            .background(LibraryPalette.background(scheme))
+                            .shadow(color: .black.opacity(0.2), radius: 12, x: 4)
+                    }
+                }
             }
             .background(LibraryPalette.background(scheme))
             .overlay {
@@ -128,6 +147,33 @@ struct LibraryScreen: View {
         }
     }
 
+    /// Below this window width an open sidebar floats over the Library instead of taking a column.
+    static let floatingSidebarWidth: CGFloat = 600
+    /// Header breakpoints (#83), from the width left for the Library after the sidebar:
+    /// below `searchRowWidth` search gets its own row, below `iconHeaderWidth` Select and New
+    /// are icons, below `foldHeaderWidth` Sort, the view toggle and Settings move into More.
+    static let searchRowWidth: CGFloat = 700
+    static let iconHeaderWidth: CGFloat = 560
+    static let foldHeaderWidth: CGFloat = 540
+    /// Below this the cloud chip shows its icon only, so the path keeps its words.
+    static let cloudLabelWidth: CGFloat = 900
+
+    /// #82/#83: the iPadOS 26 window controls in the window's top-leading corner (zero when the
+    /// window is full screen or on older systems).
+    static func windowControls(_ proxy: GeometryProxy) -> CGSize {
+        if #available(iOS 26.0, *) {
+            return proxy.containerCornerInsets.topLeading
+        }
+        return .zero
+    }
+
+    private func sidebar(collapsible: Bool) -> some View {
+        LibrarySidebar(store: store, scheme: scheme, collapsible: collapsible, onSettings: onSettings) {
+            sidebarOpen = false
+        }
+        .overlay(alignment: .trailing) { Rectangle().fill(LibraryPalette.line(scheme)).frame(width: 1) }
+    }
+
     private func folderCard(_ folder: FolderMeta) -> some View {
         FolderCard(
             folder: folder,
@@ -144,7 +190,7 @@ struct LibraryScreen: View {
         )
     }
 
-    private var newMenu: some View {
+    private func newMenu(iconOnly: Bool) -> some View {
         Menu {
             Button("Notebook from a PDF") { model.newFromPDF() }
                 .accessibilityIdentifier("new-from-pdf")
@@ -163,10 +209,13 @@ struct LibraryScreen: View {
         } label: {
             HStack(spacing: 4) {
                 KallioGlyph(icon: .plus, size: 16)
-                Text("New").font(.subheadline.weight(.semibold))
+                if !iconOnly {
+                    Text("New").font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                }
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, iconOnly ? 10 : 14)
+            .frame(minWidth: 36)
             .frame(height: 36)
             .background(Capsule().fill(LibraryPalette.accent(scheme)))
             .contentShape(Capsule())
@@ -175,8 +224,26 @@ struct LibraryScreen: View {
         .accessibilityIdentifier("new-notebook")
     }
 
-    private var moreMenu: some View {
+    /// `folded`: the narrow header (#83) also keeps Sort, the view toggle and Settings here.
+    private func moreMenu(folded: Bool, settings: Bool) -> some View {
         Menu {
+            if folded {
+                Menu("Sort") {
+                    Button("Date modified") { store.sort = .modified }
+                    Button("Name") { store.sort = .name }
+                    Button("Date created") { store.sort = .created }
+                }
+                .accessibilityIdentifier("more-sort")
+                Button(store.viewMode == .grid ? "List view" : "Grid view") {
+                    store.setView(store.viewMode == .grid ? .list : .grid)
+                }
+                .accessibilityIdentifier("more-view-toggle")
+                if settings {
+                    Button("Settings") { onSettings() }
+                        .accessibilityIdentifier("more-settings")
+                }
+                Divider()
+            }
             Button("Import from Xournal++") {
                 showImportXournal = true
             }
@@ -203,7 +270,10 @@ struct LibraryScreen: View {
     /// One row (UI_SPEC §7): sidebar toggle | title | search | sort | grid/list | Select | + New | More |
     /// account. Narrow widths (phone, Split View) move the search field to its own row.
     private func topBar(collapsed: Bool, width: CGFloat) -> some View {
-        let narrow = width < 700
+        let narrow = width < Self.searchRowWidth
+        let iconOnly = width < Self.iconHeaderWidth
+        let folded = width < Self.foldHeaderWidth
+        let settingsButton = collapsed && !sidebarOpen
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 if collapsed {
@@ -217,24 +287,35 @@ struct LibraryScreen: View {
                     .accessibilityLabel(sidebarOpen ? "Hide sidebar" : "Show sidebar")
                     .accessibilityIdentifier("sidebar-toggle")
                 }
-                crumbs
-                    .layoutPriority(1)
+                if !folded {
+                    crumbs
+                        .layoutPriority(1)
+                }
                 Spacer(minLength: 4)
                 if !narrow { searchField.frame(minWidth: 120, idealWidth: 220, maxWidth: 240) }
                 if store.selecting, !store.selection.isEmpty {
                     bulkActions
-                } else {
+                } else if !folded {
                     sortMenu
                     viewToggle
                 }
                 Button { toggleSelecting() } label: {
-                    pill { Text(store.selecting ? "Done" : "Select").font(.subheadline.weight(.medium)) }
+                    pill {
+                        if iconOnly && !store.selecting {
+                            KallioGlyph(icon: .select, size: 18)
+                        } else {
+                            Text(store.selecting ? "Done" : "Select")
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(store.selecting ? "Done" : "Select")
-                newMenu
-                moreMenu
-                accountControl
+                newMenu(iconOnly: iconOnly)
+                moreMenu(folded: folded, settings: settingsButton)
+                accountControl(compact: width < Self.cloudLabelWidth)
                 if !model.tabs.isEmpty {
                     Button { model.returnToEditor() } label: {
                         pill {
@@ -250,7 +331,7 @@ struct LibraryScreen: View {
                     .accessibilityLabel(model.tabs.count == 1 ? "Open tab" : "Open tabs (\(model.tabs.count))")
                     .accessibilityIdentifier("return-to-editor")
                 }
-                if collapsed && !sidebarOpen {
+                if settingsButton && !folded {
                     Button { onSettings() } label: {
                         KallioGlyph(icon: .settings, size: 20)
                             .foregroundStyle(LibraryPalette.text(scheme))
@@ -261,14 +342,20 @@ struct LibraryScreen: View {
                     .accessibilityLabel("Settings")
                     .accessibilityIdentifier("open-settings")
                 }
-                if ProcessInfo.processInfo.arguments.contains("-xwAccountSwitch") {
+                if LaunchArgs.current.contains("-xwAccountSwitch") {
                     Button("Switch account") {
                         model.applyAccount("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
                     }
                     .accessibilityIdentifier("switch-preview-account")
                 }
             }
-            if narrow { searchField }
+            if narrow {
+                // The narrowest header has no room for the path: it leads the search row.
+                HStack(spacing: 8) {
+                    if folded { crumbs.fixedSize() }
+                    searchField
+                }
+            }
         }
         .padding(.horizontal, collapsed ? 8 : 16)
         .padding(.top, 10)
@@ -340,7 +427,7 @@ struct LibraryScreen: View {
 
     /// Signed out: a compact Sign in button. Signed in: the cloud status chip. Sign out lives in Settings.
     @ViewBuilder
-    private var accountControl: some View {
+    private func accountControl(compact: Bool) -> some View {
         if cloudChrome?.showSignIn == true {
             Button { cloudChrome?.onSignIn() } label: {
                 pill {
@@ -354,7 +441,7 @@ struct LibraryScreen: View {
             .accessibilityLabel("Sign in with Google")
             .accessibilityIdentifier("sign-in-google")
         } else {
-            CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable) {
+            CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable, compact: compact) {
                 cloud.saveToCloud()
             }
         }
@@ -369,6 +456,8 @@ struct LibraryScreen: View {
                 Button(crumb.name) { store.openCrumb(crumb.id) }
                     .buttonStyle(.plain)
                     .foregroundStyle(LibraryPalette.text(scheme))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
         .accessibilityElement(children: .contain)
@@ -401,7 +490,7 @@ struct LibraryScreen: View {
         let folders = store.shownFolders
         let notes = store.shownNotebooks
         if store.viewMode == .grid {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 16)], spacing: 16) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 16, alignment: .top)], spacing: 16) {
                 ForEach(folders, id: \.id) { folder in
                     folderCard(folder)
                 }

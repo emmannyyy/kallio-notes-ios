@@ -9,7 +9,7 @@ struct ToolState {
     var penSeen: Bool
     var fingerDrawsChosen: Bool
 
-    static func load(arguments: [String] = ProcessInfo.processInfo.arguments) -> ToolState {
+    static func load(arguments: [String] = LaunchArgs.current) -> ToolState {
         let defaults = UserDefaults.standard
         let keep = arguments.contains("-xwKeepPrefs")
         let uiTest = arguments.contains("-xwUITest")

@@ -9,7 +9,7 @@ final class DebugBridge {
     let uiTest: Bool
 
     init() {
-        uiTest = ProcessInfo.processInfo.arguments.contains("-xwUITest")
+        uiTest = LaunchArgs.current.contains("-xwUITest")
         view.isAccessibilityElement = true
         view.accessibilityIdentifier = "xw-debug"
         view.accessibilityLabel = "{}"

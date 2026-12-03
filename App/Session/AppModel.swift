@@ -98,6 +98,8 @@ final class AppModel {
     private var failedSession: DocumentSession?
     /// The evicted tab being read back from disk (or downloaded), and the tab to go back to if that fails.
     private var reloadingTabId: String?
+    /// #79: tabs whose newer cloud save is downloading (one reload per tab at a time).
+    private var cloudReloadIds: Set<String> = []
     private var reloadFallbackId: String?
     /// Tabs whose × is being handled (a second tap must not run a second close).
     private var closingTabs = Set<String>()
@@ -117,10 +119,11 @@ final class AppModel {
 
     private init() {
         ShareController.cleanup()
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-xwResetLibrary") {
+        #if DEBUG || XW_TEST_HOOKS
+        if LaunchArgs.current.contains("-xwResetLibrary") {
             LocalStore.reset()
         }
+        #endif
         LocalStore.migrateIfNeeded()
         if PreviewLibrary.isOn {
             installPreviewLibrary()
@@ -166,6 +169,7 @@ final class AppModel {
             }
         }
 
+        let args = LaunchArgs.current
         let uiTest = args.contains("-xwUITest")
         if args.contains("-xwRestoreTabs") {
             if !restoreSavedTabs(enterEditor: true, fromLibrary: true) {
@@ -251,7 +255,7 @@ final class AppModel {
             LibraryStore.shared.resetForAccount()
             self.accountBusy = false
             CloudSession.shared.drainUnsent()
-            let args = ProcessInfo.processInfo.arguments
+            let args = LaunchArgs.current
             let shouldAutoRestore = !args.contains("-xwUITest") || args.contains("-xwRestoreTabs")
             if self.pendingLink == nil, shouldAutoRestore, self.tabs.isEmpty {
                 _ = self.restoreSavedTabs(enterEditor: true, fromLibrary: true)
@@ -307,7 +311,7 @@ final class AppModel {
     /// same-PDF check ("Continue your notes" / "Start a fresh copy"). Never attaches the PDF to the
     /// open notebook, even when that one's PDF is missing.
     func newFromPDF() {
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
+        if LaunchArgs.current.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
             newNotebookFromPickedPDF(url)
             return
@@ -333,7 +337,7 @@ final class AppModel {
     }
 
     func importFile() {
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest"),
+        if LaunchArgs.current.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "doc", withExtension: "xopp") {
             Task { @MainActor in
                 await self.importXopp(url)
@@ -345,7 +349,7 @@ final class AppModel {
     }
 
     func importXournalFilesPicker() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if args.contains("-xwUITest") {
             let mode = Self.launchValue(args, "-xwImportTestMode") ?? "blank"
             Task { @MainActor in
@@ -543,17 +547,32 @@ final class AppModel {
     /// The tab's own unsaved edits are dropped (Load theirs, or already kept as a copy); a clean
     /// tab has none.
     func reloadFromCloud(_ id: String) {
-        guard let loaded = loadedTabs[id],
+        guard !cloudReloadIds.contains(id),
+              let loaded = loadedTabs[id],
               let cloud = MainActor.assumeIsolated({ CloudSession.shared.cloudStoreForReload }) else { return }
         if let viewport = loaded.controller?.captureViewport() {
             tabState.updateViewport(id: id, viewport: viewport)
         }
         let session = loaded.session
+        // #79: the generation the download replaces. Anything drawn after this is kept, not dropped.
+        let startGeneration = session.document.generation
         session.stopWriting()
+        cloudReloadIds.insert(id)
+        // #79: no ink while the newer save downloads. The overlay takes every touch and Pencil
+        // stroke on the canvas until the tab is swapped.
+        if tabState.activeId == id {
+            openingText = Self.reloadingText
+        }
         let directory = LocalStore.directory.pinned()
         let openTabIds = Set(tabState.tabs.map(\.id))
         let cloudId = (try? directory.readMeta(id: id))?.cloudId ?? id
+        #if DEBUG
+        let delay = Self.debugReloadDelay
+        #endif
         SyncEngine.shared.queue.async { [weak self] in
+            #if DEBUG
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            #endif
             do {
                 guard let meta = try cloud.getNotebook(id: cloudId), meta.id == id else {
                     throw LocalStoreError.unreadable
@@ -565,17 +584,53 @@ final class AppModel {
                     protecting: id,
                     alsoProtecting: openTabIds
                 )
-                DispatchQueue.main.async { self?.finishReloadFromCloud(id, session: session) }
+                DispatchQueue.main.async {
+                    self?.finishReloadFromCloud(id, session: session, startGeneration: startGeneration)
+                }
             } catch {
                 DispatchQueue.main.async {
-                    self?.fail(error, title: "Couldn't load the other device's version; open it from Documents.")
+                    guard let self else { return }
+                    self.endCloudReload(id)
+                    // The tab stays: whatever is drawn on it from now on must be saved again.
+                    if self.loadedTabs[id]?.session === session {
+                        session.resumeWriting()
+                    }
+                    self.fail(error, title: "Couldn't load the other device's version; open it from Documents.")
                 }
             }
         }
     }
 
-    private func finishReloadFromCloud(_ id: String, session: DocumentSession) {
+    static let reloadingText = "Loading the newer version…"
+
+    #if DEBUG
+    /// UI tests (#79): hold the reload's download this long so a test can act while it runs.
+    private static let debugReloadDelay: TimeInterval = {
+        let args = LaunchArgs.current
+        guard let index = args.firstIndex(of: "-xwCloudReloadDelayMs"), args.indices.contains(index + 1),
+              let ms = Double(args[index + 1]) else { return 0 }
+        return ms / 1000
+    }()
+    #endif
+
+    private func endCloudReload(_ id: String) {
+        cloudReloadIds.remove(id)
+        if openingText == Self.reloadingText {
+            openingText = nil
+        }
+    }
+
+    private func finishReloadFromCloud(_ id: String, session: DocumentSession, startGeneration: Int) {
+        endCloudReload(id)
         guard let loaded = loadedTabs[id], loaded.session === session else { return }
+        if session.document.generation != startGeneration {
+            // #79: something was drawn or changed while the download ran (the overlay blocks
+            // touches, not every input path). Keep it: write it again and let the stale check ask
+            // Keep mine as a copy / Load theirs instead of replacing it with the downloaded save.
+            session.resumeWriting()
+            MainActor.assumeIsolated { CloudSession.shared.recheckAfterEdit(notebookId: id) }
+            return
+        }
         MainActor.assumeIsolated { CloudSession.shared.detach(notebookId: id, session: session) }
         session.onTabChange = nil
         loadedTabs.removeValue(forKey: id)
@@ -1109,9 +1164,7 @@ final class AppModel {
         }
         route = .library
         // The Library's cloud chip must not act on the hidden tab.
-        MainActor.assumeIsolated {
-            CloudSession.shared.setActive(notebookId: nil)
-        }
+        CloudSession.shared.setActive(notebookId: nil)
         openingText = nil
         notebooks = LocalStore.list()
         persistTabs()
@@ -1197,6 +1250,8 @@ final class AppModel {
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
         let token = beginOpening("Opening…")
+        // Only the XML is used off the main thread; the document rides along to the main queue.
+        let carried = MainThreadValue(document)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let data = try encodeXopp(xml)
@@ -1215,7 +1270,7 @@ final class AppModel {
                     guard let self, self.openToken == token else { return }
                     let session = DocumentSession(
                         notebookId: id,
-                        document: document,
+                        document: carried.value,
                         history: History(),
                         title: title,
                         saved: true
@@ -1867,8 +1922,9 @@ final class AppModel {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    @MainActor
     private func libraryCloudStore() -> NotebookDirectory? {
-        if PreviewLibrary.isOn { return CloudSession.shared.previewStore }
+        if PreviewLibrary.isOn { return PreviewCloud.store }
         if LocalStore.directory.spaceId != LibrarySpace.local { return AccessStore.shared.directory }
         return nil
     }
@@ -1923,4 +1979,14 @@ final class AppModel {
         }
         return controller
     }
+}
+
+/// `AppModel` lives on the main thread. Background work captures it (weakly) only to hop back to
+/// the main queue before touching it, so passing the reference across is safe (#80).
+extension AppModel: @unchecked Sendable {}
+
+/// A main-thread value carried through a background hop without being touched there (#80).
+struct MainThreadValue<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }

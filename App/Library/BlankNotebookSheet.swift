@@ -136,7 +136,7 @@ struct BlankNotebookSheet: View {
     }
 
     static func loadSaved() -> (style: BlankPaperStyle, orientation: PageOrientation) {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") {
             return (.lined, .portrait)
         }

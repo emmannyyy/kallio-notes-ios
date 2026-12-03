@@ -1,6 +1,11 @@
 import Foundation
 import XoppSync
 
+/// The preview library's in-memory cloud. Not main-actor: the launch seed fills it before any UI.
+enum PreviewCloud {
+    static let store = InMemoryStore()
+}
+
 /// Cloud sync state for every loaded open tab. Edits autosave on the web's 25 s / 2 min clock.
 /// A local notebook stays local until "Save to cloud".
 /// Publishes the active tab's status for the top chip while keeping background loaded tabs syncing.
@@ -18,7 +23,8 @@ final class CloudSession {
     private(set) var notice: String?
     private(set) var noticeIsError = false
     /// In-memory cloud used by `-xwLibraryPreview`. Tests never touch Supabase.
-    let previewStore = InMemoryStore()
+    /// The in-memory cloud of `-xwLibraryPreview` (UI tests and screenshots).
+    nonisolated var previewStore: InMemoryStore { PreviewCloud.store }
     /// SAV-06: the open notebook another device saved while this tab had unsaved edits.
     private(set) var staleNotice: StaleNotice?
     /// An answer to the banner is running.
@@ -215,7 +221,7 @@ final class CloudSession {
 
     /// The stale-tab check for the active tab (scene active, every minute, `cloud-check-now`):
     /// newer and clean here reloads in place; newer with unsaved edits shows the banner.
-    func checkStale() {
+    func checkStale(recheck: Bool = false) {
         if staleTimer == nil {
             staleTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
                 Task { @MainActor in CloudSession.shared.checkStale() }
@@ -223,15 +229,36 @@ final class CloudSession {
         }
         guard let entry = activeEntry, let controller = entry.controller, !staleBusy else { return }
         let folder = entry.folderId
+        let sessionId = entry.session.map(ObjectIdentifier.init)
+        let generation = entry.session?.document.generation
         SyncEngine.shared.queue.async {
             let result = controller.checkRemote()
             let snapshot = Self.snapshot(controller, folderId: folder)
             Task { @MainActor in
                 self.apply(snapshot)
-                if case .newerClean = result {
+                guard case .newerClean = result else { return }
+                // #79: "clean" was decided on the sync queue. A stroke committed since (or one whose
+                // edit notice had not reached the controller yet) must not be dropped by a reload:
+                // tell the controller and check again, which now asks (Keep mine / Load theirs).
+                guard let live = self.entries[folder]?.session, ObjectIdentifier(live) == sessionId else { return }
+                if live.document.generation == generation, !live.dirty {
                     AppModel.shared.reloadFromCloud(folder)
+                } else if !recheck {
+                    self.recheckAfterEdit(notebookId: folder)
                 }
             }
+        }
+    }
+
+    /// #79: the tab changed while a stale check or a reload was in flight. The controller hears of
+    /// the edit before the next check runs (both on the sync queue, in order), so that check sees
+    /// unsaved work and shows the "Changed on another device" banner instead of reloading.
+    func recheckAfterEdit(notebookId: String) {
+        guard let session = entries[notebookId]?.session else { return }
+        // Queued now unless the tab's own edit notice already ran (then it is queued already).
+        edited(notebookId: notebookId, generation: session.document.generation)
+        if activeId == notebookId {
+            checkStale(recheck: true)
         }
     }
 
@@ -559,7 +586,8 @@ final class CloudSession {
         var title: String
     }
 
-    private static func snapshot(_ controller: CloudSyncController, folderId: String) -> Snapshot {
+    /// Reads the controller on the sync queue (its only thread); touches nothing main-actor.
+    nonisolated private static func snapshot(_ controller: CloudSyncController, folderId: String) -> Snapshot {
         Snapshot(
             folderId: folderId,
             token: ObjectIdentifier(controller),
@@ -737,6 +765,6 @@ private final class LeaveGate {
 enum PreviewLibrary {
     static let ownerId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
     static var isOn: Bool {
-        ProcessInfo.processInfo.arguments.contains("-xwLibraryPreview")
+        LaunchArgs.current.contains("-xwLibraryPreview")
     }
 }

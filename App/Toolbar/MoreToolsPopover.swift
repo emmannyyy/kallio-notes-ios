@@ -18,6 +18,13 @@ final class MoreToolsPopover: UIView {
     private var tapeErase = false
     private var rulerOn = false
     private var activeTool: CanvasTool = .pen
+    /// #82: toolbar controls folded in here when the window is too narrow for one row.
+    private(set) var overflowTools: [CanvasTool] = []
+    private var overflowButtons: [CanvasTool: UIButton] = [:]
+    private var hostedHistory: (undo: UIView, redo: UIView)?
+    private var hostedPage: UIView?
+    private var hostedCloud: UIView?
+    private let divider = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -40,7 +47,64 @@ final class MoreToolsPopover: UIView {
         option(tapeRemoveButton, title: "Remove tape", identifier: "tape-remove", action: #selector(tapeRemoveTapped))
         row(rulerButton, image: ToolbarIcon.ruler, title: "Ruler", identifier: "tool-ruler", action: #selector(rulerTapped))
         rulerButton.accessibilityValue = "off"
+        divider.backgroundColor = BarChrome.line
+        divider.isHidden = true
+        addSubview(divider)
         reflect(tool: .pen)
+    }
+
+    /// Folds toolbar controls into this popover (#82). Tools get their own rows (same order as the
+    /// bar); Undo/Redo, the page jump and the cloud chip are the toolbar's own views, moved here
+    /// so their state and accessibility identifiers stay the same.
+    func setOverflow(tools: [CanvasTool], history: (undo: UIView, redo: UIView)?, page: UIView?, cloud: UIView?) {
+        overflowTools = tools
+        for (tool, button) in overflowButtons where !tools.contains(tool) {
+            button.isHidden = true
+        }
+        for tool in tools {
+            let button = overflowButtons[tool] ?? makeOverflowButton(tool)
+            button.isHidden = false
+        }
+        hostedHistory = history
+        hostedPage = page
+        hostedCloud = cloud
+        for view in [history?.undo, history?.redo, page, cloud].compactMap({ $0 }) where view.superview !== self {
+            view.removeFromSuperview()
+            addSubview(view)
+        }
+        divider.isHidden = !hasOverflow
+        reflect(tool: activeTool)
+        setNeedsLayout()
+    }
+
+    var hasOverflow: Bool {
+        !overflowTools.isEmpty || hostedHistory != nil || hostedPage != nil || hostedCloud != nil
+    }
+
+    private func makeOverflowButton(_ tool: CanvasTool) -> UIButton {
+        let button = UIButton(type: .system)
+        let (image, title): (UIImage, String) = {
+            switch tool {
+            case .highlighter: return (ToolbarIcon.highlighter, "Highlighter")
+            case .eraser: return (ToolbarIcon.eraser, "Eraser")
+            case .shape: return (ToolbarIcon.shapes, "Shapes")
+            case .text: return (ToolbarIcon.text, "Text")
+            case .select: return (ToolbarIcon.select, "Select")
+            default: return (ToolbarIcon.pen, "Pen")
+            }
+        }()
+        row(button, image: image, title: title, identifier: "more-tool-\(tool.rawValue)", action: #selector(overflowToolTapped(_:)))
+        button.tag = Self.foldable.firstIndex(of: tool) ?? 0
+        overflowButtons[tool] = button
+        return button
+    }
+
+    /// Tools that may fold into this popover, in toolbar order.
+    static let foldable: [CanvasTool] = [.pen, .highlighter, .eraser, .shape, .text, .select]
+
+    @objc private func overflowToolTapped(_ sender: UIButton) {
+        guard Self.foldable.indices.contains(sender.tag) else { return }
+        onTool?(Self.foldable[sender.tag])
     }
 
     @available(*, unavailable)
@@ -121,6 +185,12 @@ final class MoreToolsPopover: UIView {
         BarChrome.chip(readButton, on: readOn)
         readButton.configuration?.baseForegroundColor = readOn ? BarChrome.onAccent : BarChrome.ink
         readButton.accessibilityValue = readOn ? "selected" : nil
+        for (item, button) in overflowButtons {
+            let on = item == tool
+            BarChrome.chip(button, on: on)
+            button.configuration?.baseForegroundColor = on ? BarChrome.onAccent : BarChrome.ink
+            button.accessibilityValue = on ? "selected" : nil
+        }
         let latexOn = tool == .latex
         BarChrome.chip(latexButton, on: latexOn)
         latexButton.configuration?.baseForegroundColor = latexOn ? BarChrome.onAccent : BarChrome.ink
@@ -128,14 +198,39 @@ final class MoreToolsPopover: UIView {
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let rows = CGFloat(rowButtons.count)
+        let rows = CGFloat(rowButtons.count + overflowTools.count)
+            + (hostedHistory == nil ? 0 : 1) + (hostedPage == nil ? 0 : 1) + (hostedCloud == nil ? 0 : 1)
         let options: CGFloat = activeTool == .tape ? 44 : 0
-        return CGSize(width: 212, height: 16 + rows * 44 + (rows - 1) * 4 + options)
+        let rule: CGFloat = hasOverflow ? 9 : 0
+        return CGSize(width: 212, height: 16 + rows * 44 + (rows - 1) * 4 + options + rule)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         var y: CGFloat = 8
+        let inner = bounds.width - 16
+        if let history = hostedHistory {
+            let half = (inner - 4) / 2
+            history.undo.frame = CGRect(x: 8, y: y, width: half, height: 44)
+            history.redo.frame = CGRect(x: 12 + half, y: y, width: half, height: 44)
+            y += 48
+        }
+        for tool in Self.foldable where overflowTools.contains(tool) {
+            overflowButtons[tool]?.frame = CGRect(x: 8, y: y, width: inner, height: 44)
+            y += 48
+        }
+        if let page = hostedPage {
+            page.frame = CGRect(x: 16, y: y, width: inner - 8, height: 44)
+            y += 48
+        }
+        if let cloud = hostedCloud {
+            cloud.frame = CGRect(x: 8, y: y, width: inner, height: 44)
+            y += 48
+        }
+        if hasOverflow {
+            divider.frame = CGRect(x: 12, y: y, width: bounds.width - 24, height: 1)
+            y += 9
+        }
         for button in rowButtons {
             button.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: 44)
             y += 48

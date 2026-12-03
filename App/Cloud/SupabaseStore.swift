@@ -4,7 +4,9 @@ import XoppSync
 
 /// `NotebookDirectory` over PostgREST and the `xournal-notebooks` bucket.
 /// Upload and download report byte counts. Tests never construct this type.
-final class SupabaseStore: NotebookDirectory {
+/// `@unchecked Sendable`: called from `SyncEngine.queue`; the one piece of state shared with the
+/// async transfer (`currentTransfer`) is behind `transferLock`.
+final class SupabaseStore: NotebookDirectory, @unchecked Sendable {
     /// `path`, bytes transferred, bytes expected. Expected is -1 when the server omits the length.
     var onProgress: (@Sendable (String, Int64, Int64) -> Void)?
 
@@ -242,13 +244,11 @@ final class SupabaseStore: NotebookDirectory {
         let task = ByteTask { [onProgress] sent, expected in
             onProgress?(path, sent, expected)
         }
-        transferLock.lock()
-        currentTransfer = task
-        transferLock.unlock()
+        transferLock.withLock { currentTransfer = task }
         defer {
-            transferLock.lock()
-            if currentTransfer === task { currentTransfer = nil }
-            transferLock.unlock()
+            transferLock.withLock {
+                if currentTransfer === task { currentTransfer = nil }
+            }
         }
         let result: ByteTask.TransferResult
         do {

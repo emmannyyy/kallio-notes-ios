@@ -1,6 +1,8 @@
 import Foundation
 
-public final class InMemoryStore: NotebookDirectory {
+/// `@unchecked Sendable`: not locked. The app's preview cloud and the tests use it from one queue
+/// (`SyncEngine.queue` in the app).
+public final class InMemoryStore: NotebookDirectory, @unchecked Sendable {
     public var notebooks: [String: NotebookMeta]
     public var folders: [String: FolderMeta] = [:]
     public var files: [String: Data]

@@ -10,9 +10,8 @@ final class EditorToolbar: UIView {
     /// Below this the cloud chip collapses to its icon (UI_SPEC §5).
     static let wideCloudLabel: CGFloat = 1100
     /// Tried in order until the row fits; the last one is used regardless.
-    private static let compactSteps: [(slot: CGFloat, hide: Bool)] = [
-        (44, false), (40, false), (38, false), (36, false),
-    ]
+    /// Slot sizes tried in order; below the last one, controls fold into More tools (`foldSteps`).
+    private static let compactSlots: [CGFloat] = [44, 40, 38, 36]
 
     var onTool: ((CanvasTool) -> Void)?
     var onSelectMode: ((Bool) -> Void)?
@@ -148,7 +147,8 @@ final class EditorToolbar: UIView {
         morePopover.onTool = { [weak self] tool in
             guard let self else { return }
             self.morePopover.isHidden = true
-            if tool != self.tools.tool {
+            // A tool folded in here (#82) toggles its options on a second tap, as on the bar.
+            if tool != self.tools.tool || self.fold.tools.contains(tool) {
                 self.select(tool)
             }
         }
@@ -311,6 +311,56 @@ final class EditorToolbar: UIView {
     /// space empty so the row never shifts.
     private var inkToolActive: Bool { tools.tool == .pen || tools.tool == .highlighter }
 
+    /// #82: what folds into More tools when one row at the smallest slot is still too wide.
+    /// Each step folds a little more, least used first: Undo/Redo (two- and three-finger taps
+    /// still work), Select, Text, Shapes, the cloud chip, the page jump, Eraser, Highlighter.
+    private struct Fold: Equatable {
+        var history = false
+        var tools: Set<CanvasTool> = []
+        var cloud = false
+        var page = false
+    }
+
+    private static let foldSteps: [Fold] = {
+        var steps: [Fold] = [Fold()]
+        var fold = Fold()
+        fold.history = true
+        steps.append(fold)
+        for tool in [CanvasTool.select, .text, .shape] {
+            fold.tools.insert(tool)
+            steps.append(fold)
+        }
+        fold.cloud = true
+        steps.append(fold)
+        fold.page = true
+        steps.append(fold)
+        for tool in [CanvasTool.eraser, .highlighter] {
+            fold.tools.insert(tool)
+            steps.append(fold)
+        }
+        return steps
+    }()
+
+    private var fold = Fold()
+
+    /// The bar's leading/trailing room, plus the iPadOS 26 window controls (traffic lights) when
+    /// the window is resizable and they sit over this row.
+    private var rowInsets: (leading: CGFloat, trailing: CGFloat) {
+        if #available(iOS 26.0, *) {
+            let insets = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+            return (max(0, insets.left), max(0, insets.right))
+        }
+        return (safeAreaInsets.left, safeAreaInsets.right)
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    /// Debug/UI tests: how many steps folded (0 = everything on the bar).
+    private(set) var foldLevel = 0
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let wide = bounds.width >= Self.widePresets
@@ -321,29 +371,52 @@ final class EditorToolbar: UIView {
         let undoGap: CGFloat = wide ? 8 : 2
         let shareWidthFull: CGFloat = showShareWord ? 92 : 44
         let presetsWidth: CGFloat = wide ? 196 : 0
-        let toolCount = CGFloat(tools.toolCount)
+        if cloudWord {
+            // Measure the chip with its words on (they were off after a narrow layout or at launch).
+            setCloudWord(true)
+        }
         let cloudFull = cloudWord ? min(150, cloudButton.intrinsicContentSize.width + 8) : 0
+        let insets = rowInsets
+        let leading = margin + insets.leading
+        let trailing = margin + insets.trailing
         // UI_SPEC §5, one row in three zones:
         //   left   Documents, Pages, File
         //   centre six tools, More, favourites (Pen/Highlighter), Undo, Redo
         //   right  Cloud, page jump (or Fit to content), Zoom %, Share
-        // Narrow widths narrow the buttons; every control stays reachable.
-        let fit = Self.compactSteps.first { step in
-            let s = step.slot
+        // Narrow widths narrow the buttons, then fold controls into More tools (#82): every
+        // control stays reachable and nothing overlaps.
+        func fits(slot s: CGFloat, fold: Fold) -> Bool {
             let leftCount: CGFloat = whiteboard ? 2 : 3
-            let leftEnd = margin + leftCount * (s + gap)
+            let leftEnd = leading + leftCount * (s + gap)
             let pageWidth: CGFloat = whiteboard ? s : (wide ? 88 : 74)
             let zoomWidth: CGFloat = wide ? 64 : 56
             let shareWidth = showShareWord ? shareWidthFull : s
             let cloudWidth = cloudWord ? cloudFull : s
-            let right = shareWidth + gap + zoomWidth + gap + pageWidth + gap + cloudWidth + undoGap
-            let cluster = toolCount * (s + 2) - 2 + 2 + s + (wide ? 4 + presetsWidth : 0) + undoGap + s + 2 + s
-            return leftEnd + cluster <= bounds.width - margin - right
-        } ?? Self.compactSteps[Self.compactSteps.count - 1]
-        let slot = fit.slot
+            var right = shareWidth + gap + zoomWidth + undoGap
+            if !(fold.page && !whiteboard) { right += pageWidth + gap }
+            if !fold.cloud { right += cloudWidth + gap }
+            let visibleTools = CGFloat(tools.toolCount - fold.tools.count)
+            var cluster = visibleTools * (s + 2) - 2 + 2 + s + (wide ? 4 + presetsWidth : 0)
+            if !fold.history { cluster += undoGap + s + 2 + s }
+            return leftEnd + cluster <= bounds.width - trailing - right
+        }
+        var choice: (slot: CGFloat, fold: Fold, level: Int)?
+        for slot in Self.compactSlots where fits(slot: slot, fold: Fold()) {
+            choice = (slot, Fold(), 0)
+            break
+        }
+        if choice == nil {
+            let smallest = Self.compactSlots[Self.compactSlots.count - 1]
+            let level = Self.foldSteps.indices.dropFirst().first { fits(slot: smallest, fold: Self.foldSteps[$0]) }
+                ?? Self.foldSteps.count - 1
+            choice = (smallest, Self.foldSteps[level], level)
+        }
+        let slot = choice?.slot ?? 36
+        applyFold(choice?.fold ?? Fold())
+        foldLevel = choice?.level ?? 0
         tools.slotSize = slot
         let y = (bounds.height - 44) / 2
-        var x: CGFloat = margin
+        var x: CGFloat = leading
         func place(_ view: UIView, _ width: CGFloat, gap: CGFloat = gap) {
             view.frame = CGRect(x: x, y: y, width: width, height: 44)
             x += width + gap
@@ -357,27 +430,36 @@ final class EditorToolbar: UIView {
 
         shareButton.setTitle(showShareWord ? " Share" : nil, for: .normal)
         let shareWidth: CGFloat = showShareWord ? shareWidthFull : slot
-        shareButton.frame = CGRect(x: bounds.width - margin - shareWidth, y: y, width: shareWidth, height: 44)
+        shareButton.frame = CGRect(x: bounds.width - trailing - shareWidth, y: y, width: shareWidth, height: 44)
         var edge = shareButton.frame.minX
         let zoomWidth: CGFloat = wide ? 64 : 56
         zoom.frame = CGRect(x: edge - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
         edge = zoom.frame.minX
         let pagesWidth: CGFloat = wide ? 88 : 74
-        let pageSlot = whiteboard ? fitContentButton : pages
-        pageSlot.frame = CGRect(
-            x: edge - gap - (whiteboard ? slot : pagesWidth),
-            y: y,
-            width: whiteboard ? slot : pagesWidth,
-            height: 44
-        )
-        edge = pageSlot.frame.minX
-        setCloudWord(cloudWord)
-        let cloudWidth = cloudWord ? cloudFull : slot
-        cloudButton.frame = CGRect(x: edge - gap - cloudWidth, y: y, width: cloudWidth, height: 44)
-        let rightStart = cloudButton.frame.minX - undoGap
+        if whiteboard || !fold.page {
+            let pageSlot = whiteboard ? fitContentButton : pages
+            pageSlot.frame = CGRect(
+                x: edge - gap - (whiteboard ? slot : pagesWidth),
+                y: y,
+                width: whiteboard ? slot : pagesWidth,
+                height: 44
+            )
+            edge = pageSlot.frame.minX
+        }
+        if fold.cloud {
+            // In the More tools list the chip reads as a row: icon and its words.
+            setCloudWord(true)
+        } else {
+            setCloudWord(cloudWord)
+            let cloudWidth = cloudWord ? cloudFull : slot
+            cloudButton.frame = CGRect(x: edge - gap - cloudWidth, y: y, width: cloudWidth, height: 44)
+            edge = cloudButton.frame.minX
+        }
+        let rightStart = edge - undoGap
 
         let toolWidth = tools.intrinsicContentSize.width
-        let cluster = toolWidth + 2 + slot + (wide ? 4 + presetsWidth : 0) + undoGap + slot + 2 + slot
+        let historyWidth = fold.history ? 0 : undoGap + slot + 2 + slot
+        let cluster = toolWidth + 2 + slot + (wide ? 4 + presetsWidth : 0) + historyWidth
         let free = max(0, rightStart - leftEnd)
         x = leftEnd + max(0, (free - cluster) / 2)
         tools.frame = CGRect(x: x, y: y, width: toolWidth, height: 44)
@@ -398,10 +480,13 @@ final class EditorToolbar: UIView {
             presets.isHidden = true
         }
         x += presetsWidth + undoGap
-        undoButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
-        redoButton.frame = CGRect(x: undoButton.frame.maxX + 2, y: y, width: slot, height: 44)
+        if !fold.history {
+            undoButton.frame = CGRect(x: x, y: y, width: slot, height: 44)
+            redoButton.frame = CGRect(x: undoButton.frame.maxX + 2, y: y, width: slot, height: 44)
+        }
 
-        let anchorButton = tools.button(for: tools.tool)
+        // A tool folded into More tools anchors its options at the More button.
+        let anchorButton: UIView? = tools.button(for: tools.tool) ?? (fold.tools.contains(tools.tool) ? moreButton : nil)
         let anchor = anchorButton.map { $0.convert($0.bounds, to: self) } ?? tools.frame
         let pillSize = pill.fittingSize(maxWidth: bounds.width - 16)
         var pillX = anchor.minX
@@ -421,6 +506,26 @@ final class EditorToolbar: UIView {
         var moreX = moreButton.frame.midX - moreSize.width / 2
         moreX = min(max(8, moreX), max(8, bounds.width - 8 - moreSize.width))
         morePopover.frame = CGRect(x: moreX, y: bounds.height + 6, width: moreSize.width, height: moreSize.height)
+    }
+
+    /// Moves controls between the bar and the More tools list (#82).
+    private func applyFold(_ next: Fold) {
+        let effective = Fold(history: next.history, tools: next.tools, cloud: next.cloud, page: next.page && !whiteboard)
+        guard effective != fold else { return }
+        fold = effective
+        tools.folded = effective.tools
+        for view in [undoButton, redoButton, cloudButton, pages] where view.superview !== self {
+            view.removeFromSuperview()
+            insertSubview(view, belowSubview: pill)
+        }
+        morePopover.setOverflow(
+            tools: MoreToolsPopover.foldable.filter { effective.tools.contains($0) },
+            history: effective.history ? (undoButton, redoButton) : nil,
+            page: effective.page ? pages : nil,
+            cloud: effective.cloud ? cloudButton : nil
+        )
+        reflectMoreButton()
+        onChromeChanged?()
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -600,7 +705,7 @@ final class EditorToolbar: UIView {
     }
 
     private func loadShapePrefs() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         let keep = args.contains("-xwKeepPrefs")
         if args.contains("-xwUITest"), !keep { return }
         if let raw = UserDefaults.standard.string(forKey: "xournal-shape"), let kind = ShapeKind(rawValue: raw) {
@@ -657,7 +762,7 @@ final class EditorToolbar: UIView {
     }
 
     private func loadPresets() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         let keep = args.contains("-xwKeepPrefs")
         if args.contains("-xwUITest"), !keep { return }
         penPresets = storedPresets(UserDefaults.standard.string(forKey: prefPenPresets) ?? "", fallback: defaultPenPresets, range: penWidthRange)
@@ -734,9 +839,15 @@ final class EditorToolbar: UIView {
     /// The More button shows the active tool from inside it (Laser, LaTeX) with the blue chip (UI_SPEC §5).
     private func reflectMoreButton(_ current: CanvasTool? = nil) {
         let tool = current ?? tools.tool
-        let inside: CanvasTool? = (tool == .laser || tool == .latex || tool == .read || tool == .tape) ? tool : nil
+        let inside: CanvasTool? = (tool == .laser || tool == .latex || tool == .read || tool == .tape
+            || fold.tools.contains(tool)) ? tool : nil
         let image: UIImage
         switch inside {
+        case .highlighter: image = ToolbarIcon.highlighter
+        case .eraser: image = ToolbarIcon.eraser
+        case .shape: image = ToolbarIcon.shapes
+        case .text: image = ToolbarIcon.text
+        case .select: image = ToolbarIcon.select
         case .laser: image = ToolbarIcon.laser
         case .latex: image = ToolbarIcon.latex
         case .read: image = ToolbarIcon.read

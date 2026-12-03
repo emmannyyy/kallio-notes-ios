@@ -19,7 +19,7 @@ enum GestureTips {
 
     /// UI-test launches stay quiet unless `-xwShowTips`. `-xwResetTips` clears the seen flag first.
     static func shouldAutoPresent(
-        arguments: [String] = ProcessInfo.processInfo.arguments,
+        arguments: [String] = LaunchArgs.current,
         defaults: UserDefaults = .standard
     ) -> Bool {
         if arguments.contains("-xwResetTips") {

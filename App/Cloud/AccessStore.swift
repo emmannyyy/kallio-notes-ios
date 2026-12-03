@@ -35,7 +35,7 @@ final class AccessStore {
     }
 
     private init() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         let forcedOff = args.contains("-xwUnconfigured")
         allowsNetwork = !args.contains("-xwUITest")
         let endpoint = forcedOff ? nil : SupabaseClientProvider.endpoint()

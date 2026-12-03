@@ -16,6 +16,7 @@ enum TouchReplay {
              "mouse-stroke", "whiteboard-dense",
              "seed-external-image", "seed-external-text",
              "cloud-offline", "cloud-online", "cloud-save-now", "cloud-remote-bump", "cloud-check-now",
+             "cloud-check-race", "cloud-check-then-edit",
              "end-editing", "space-down", "space-up":
             return true
         default:
@@ -103,6 +104,18 @@ enum TouchReplay {
             remoteCloudBump(canvas)
         case "cloud-check-now":
             MainActor.assumeIsolated { CloudSession.shared.checkStale() }
+        case "cloud-check-race":
+            // #79: a stroke lands after the stale check left for the sync queue, before its answer.
+            MainActor.assumeIsolated { CloudSession.shared.checkStale() }
+            mouseStroke(canvas)
+        case "cloud-check-then-edit":
+            // #79: an edit that reaches the document while the reload downloads (with
+            // `-xwCloudReloadDelayMs`), the way a hardware-keyboard command could under the overlay.
+            MainActor.assumeIsolated { CloudSession.shared.checkStale() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak canvas] in
+                guard let canvas else { return }
+                mouseStroke(canvas)
+            }
         case "end-editing":
             canvas.view.endEditing(true)
         case "space-down":

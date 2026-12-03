@@ -26,6 +26,9 @@ final class ReadChip: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (chip: ReadChip, _: UITraitCollection) in
+            chip.layer.borderColor = BarChrome.line.resolvedColor(with: chip.traitCollection).cgColor
+        }
         backgroundColor = BarChrome.pop
         layer.cornerRadius = 18
         layer.cornerCurve = .continuous
@@ -55,10 +58,6 @@ final class ReadChip: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        layer.borderColor = BarChrome.line.cgColor
-    }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize { CGSize(width: 176, height: 36) }
 

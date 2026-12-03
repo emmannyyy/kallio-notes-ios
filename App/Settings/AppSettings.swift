@@ -108,7 +108,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
     /// The saved choice, or dark when a UI test forces it.
     static var current: AppAppearance {
-        if ProcessInfo.processInfo.arguments.contains("-xwDark") { return .dark }
+        if LaunchArgs.current.contains("-xwDark") { return .dark }
         return AppSettings.load().appearance
     }
 

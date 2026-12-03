@@ -20,7 +20,7 @@ enum LocalStore {
     static let uiTestSavedTabsBaseKey = "xournal-open-tabs-uitest"
 
     static var isUITest: Bool {
-        ProcessInfo.processInfo.arguments.contains("-xwUITest")
+        LaunchArgs.current.contains("-xwUITest")
     }
 
     private static var applicationSupport: URL {

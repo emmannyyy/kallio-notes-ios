@@ -217,7 +217,9 @@ public protocol CloudStore: AnyObject {
     func upload(path: String, body: Data, contentType: String) throws
 }
 
-public protocol NotebookDirectory: CloudStore {
+/// Sendable so the app can hand a directory to its sync queue. Each implementation keeps its own
+/// state safe (the app's stores are only used from `SyncEngine.queue`).
+public protocol NotebookDirectory: CloudStore, Sendable {
     /// The row's current version, or nil when the row is gone.
     func getVersion(id: String) throws -> Int?
     func list() throws -> [NotebookMeta]

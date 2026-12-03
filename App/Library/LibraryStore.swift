@@ -27,7 +27,7 @@ final class LibraryStore {
     private var savingCopy = false
 
     private init() {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if args.contains("-xwUITest"), args.contains("-xwResetLibrary") {
             // A reset UI-test library starts in the default grid, whatever layout an earlier test
             // left behind (#66: a list layout has no covers).
@@ -574,7 +574,7 @@ func installPreviewLibrary() {
     if let data = try? JSONEncoder().encode(seed.folders.map(StoredFolder.init)) {
         try? data.write(to: folderURL, options: [.atomic])
     }
-    let memory = CloudSession.shared.previewStore
+    let memory = PreviewCloud.store
     for folder in seed.folders {
         memory.folders[folder.id] = folder
     }

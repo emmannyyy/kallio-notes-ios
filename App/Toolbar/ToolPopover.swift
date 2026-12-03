@@ -75,7 +75,6 @@ final class ToolPopover: UIView {
             button.tag = shapeButtons.count
             button.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
             button.layer.cornerRadius = 8
-            button.contentEdgeInsets = .init(top: 0, left: 8, bottom: 0, right: 8)
             shapeButtons.append(button)
             addSubview(button)
         }

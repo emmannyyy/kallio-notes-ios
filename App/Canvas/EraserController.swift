@@ -109,7 +109,7 @@ final class EraserController {
     }
 
     /// Whole-stroke unless the saved value is `standard`. UI tests ignore the saved value unless they ask to keep prefs.
-    static func storedMode(arguments: [String] = ProcessInfo.processInfo.arguments) -> EraserMode {
+    static func storedMode(arguments: [String] = LaunchArgs.current) -> EraserMode {
         let keep = arguments.contains("-xwKeepPrefs")
         let uiTest = arguments.contains("-xwUITest")
         var mode: EraserMode = .stroke
@@ -126,7 +126,7 @@ final class EraserController {
     }
 
     /// Off unless saved on. UI tests ignore the saved value unless they ask to keep prefs.
-    static func storedHighlighterOnly(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    static func storedHighlighterOnly(arguments: [String] = LaunchArgs.current) -> Bool {
         let keep = arguments.contains("-xwKeepPrefs")
         if arguments.contains("-xwUITest"), !keep { return false }
         return UserDefaults.standard.bool(forKey: highlighterOnlyKey)

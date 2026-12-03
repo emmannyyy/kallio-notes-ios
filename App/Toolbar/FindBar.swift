@@ -16,6 +16,11 @@ final class FindBar: UIView, UITextFieldDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (bar: FindBar, _: UITraitCollection) in
+            let line = BarChrome.line.resolvedColor(with: bar.traitCollection).cgColor
+            bar.layer.borderColor = line
+            bar.field.layer.borderColor = line
+        }
         backgroundColor = BarChrome.bar
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
@@ -82,11 +87,6 @@ final class FindBar: UIView, UITextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        layer.borderColor = BarChrome.line.cgColor
-        field.layer.borderColor = BarChrome.line.cgColor
-    }
 
     var query: String { field.text ?? "" }
 

@@ -4,7 +4,7 @@ import UIKit
 /// Kallio Stroke-1.8 library and tab-bar glyphs (UI_SPEC §4), ported from `xournal-web/src/library/icons.tsx`.
 /// They replace SF Symbols in the tab bar and Library chrome so iOS matches Web, Android and Desktop.
 enum KallioIcon: String, CaseIterable {
-    case docs, clock, star, starFilled, trash, plus, grid, list, sidebar, more, folder, folderFilled, settings, cloud, cloudUp, close, tabs, search, sort, page, pdf
+    case docs, clock, star, starFilled, trash, plus, grid, list, sidebar, more, folder, folderFilled, settings, cloud, cloudUp, close, tabs, search, sort, page, pdf, select
 
     fileprivate var ops: [IconOp] {
         switch self {
@@ -57,6 +57,8 @@ enum KallioIcon: String, CaseIterable {
             return [.move(6.5, 3.5), .line(14, 3.5), .line(18.5, 8), .line(18.5, 20.5), .line(6.5, 20.5), .close, .move(9, 12.5), .line(16, 12.5), .move(9, 16), .line(14, 16)]
         case .sort:
             return [.move(5, 7), .line(19, 7), .move(7.5, 12), .line(16.5, 12), .move(10, 17), .line(14, 17)]
+        case .select:
+            return [.circle(12, 12, 8.5), .move(8.5, 12.3), .line(11, 14.8), .line(15.8, 9.6)]
         }
     }
 

@@ -14,7 +14,7 @@ struct XournalApp: App {
         // A whiteboard is saved at its content size, which needs real text metrics.
         XoppWriter.boardTextMeasure = measureTextBox
         #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if args.contains("-xwUITest"), !args.contains("-xwKeepPrefs") {
             UserDefaults.standard.set("0", forKey: AppSettings.latencyKey)
             UserDefaults.standard.removeObject(forKey: AppSettings.appearanceKey)

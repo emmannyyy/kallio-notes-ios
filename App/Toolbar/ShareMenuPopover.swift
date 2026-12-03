@@ -109,6 +109,9 @@ private final class ShareRowButton: UIControl {
     init(item: ShareMenuItem, primary: Bool) {
         self.isPrimary = primary
         super.init(frame: .zero)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (row: ShareRowButton, _: UITraitCollection) in
+            row.updateColors()
+        }
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = "share-action-\(item.id.rawValue)"
@@ -151,10 +154,6 @@ private final class ShareRowButton: UIControl {
         didSet { updateColors() }
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        updateColors()
-    }
 
     private func updateColors() {
         if isPrimary {

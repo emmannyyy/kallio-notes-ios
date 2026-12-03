@@ -75,7 +75,7 @@ extension CanvasViewController {
         #if DEBUG
         // UI tests cannot drive the Files picker: `-xwAppendPdf <pages>` appends a generated text
         // PDF, `-xwAppendPdf same` picks the notebook's own PDF.
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if let index = args.firstIndex(of: "-xwAppendPdf"), args.indices.contains(index + 1) {
             let value = args[index + 1]
             if value == "same", let url = rasterizer.pdfDocument?.url {

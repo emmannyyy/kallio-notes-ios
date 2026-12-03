@@ -2,6 +2,7 @@ import SwiftUI
 import XoppSync
 
 struct LibrarySidebar: View {
+    static let width: CGFloat = 248
     var store: LibraryStore
     var scheme: ColorScheme
     /// True when the sidebar is a drawer over a collapsed layout: it shows the Hide sidebar toggle.
@@ -63,7 +64,7 @@ struct LibrarySidebar: View {
             .accessibilityIdentifier("open-settings")
         }
         .padding(12)
-        .frame(width: 248, alignment: .topLeading)
+        .frame(width: Self.width, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(LibraryPalette.sidebar(scheme))
         .accessibilityElement(children: .contain)

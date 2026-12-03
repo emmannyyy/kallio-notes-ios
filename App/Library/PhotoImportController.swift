@@ -25,7 +25,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
 
     func presentPhotos(from controller: UIViewController) {
         guard !gate.isBusy else { return }
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         if args.contains("-xwUITest") {
             runUITestFixtures(names: { "photo-\($0 + 1).jpg" }, title: "Photos")
             return
@@ -41,7 +41,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
 
     func presentScanner(from controller: UIViewController) {
         guard !gate.isBusy else { return }
-        if ProcessInfo.processInfo.arguments.contains("-xwUITest") {
+        if LaunchArgs.current.contains("-xwUITest") {
             runUITestFixtures(names: { "scan-\($0 + 1).jpg" }, title: "Scan")
             return
         }
@@ -199,7 +199,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
     /// UI tests: synthetic photos through the same one-at-a-time path. `-xwPhotoFixtureCount n`
     /// picks n photos (to hit the cap), `-xwPhotoLoadDelayMs ms` slows each one like an iCloud fetch.
     private func runUITestFixtures(names: @escaping (Int) -> String, title: String) {
-        let args = ProcessInfo.processInfo.arguments
+        let args = LaunchArgs.current
         let count = Self.launchInt(args, "-xwPhotoFixtureCount") ?? 3
         let delay = Double(Self.launchInt(args, "-xwPhotoLoadDelayMs") ?? 0) / 1000
         if PhotoImportLimits.isTooMany(count) {
@@ -251,7 +251,7 @@ struct FromPhotosSheet: View {
     var onCancel: () -> Void
 
     private var cameraAvailable: Bool {
-        ProcessInfo.processInfo.arguments.contains("-xwUITest") || VNDocumentCameraViewController.isSupported
+        LaunchArgs.current.contains("-xwUITest") || VNDocumentCameraViewController.isSupported
     }
 
     var body: some View {
