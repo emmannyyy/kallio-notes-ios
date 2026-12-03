@@ -26,6 +26,14 @@ enum ToolbarIcon {
     static let latex = glyph([.move(17, 5.5), .line(7, 5.5), .line(12.5, 12), .line(7, 18.5), .line(17, 18.5)])
     static let check = glyph([.move(5, 12.5), .line(10, 17.5), .line(19, 7)])
     static let close = glyph([.move(7, 7), .line(17, 17), .move(17, 7), .line(7, 17)])
+    /// Web `ReadIcon`: an open book.
+    static let read = glyph([
+        .move(12, 6.5), .curve(10, 5, 7, 4.5, 3.5, 5), .line(3.5, 18), .curve(7, 17.5, 10, 18, 12, 19.5),
+        .curve(14, 18, 17, 17.5, 20.5, 18), .line(20.5, 5), .curve(17, 4.5, 14, 5, 12, 6.5), .close,
+        .move(12, 6.5), .line(12, 19.5),
+    ])
+    /// Web `TapeIcon`: a strip of tape.
+    static let tape = glyph([.move(4, 9), .line(15, 4), .line(20, 15), .line(9, 20), .close, .move(8, 7.5), .line(13, 18.5)])
     static let chevronUp = glyph([.move(6, 14.5), .line(12, 8.5), .line(18, 14.5)])
     static let chevronRight = glyph([.move(9.5, 6), .line(15.5, 12), .line(9.5, 18)])
     static let chevronDown = glyph([.move(6, 9.5), .line(12, 15.5), .line(18, 9.5)])

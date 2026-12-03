@@ -727,8 +727,14 @@ final class EditorToolbar: UIView {
     /// The More button shows the active tool from inside it (Laser, LaTeX) with the blue chip (UI_SPEC §5).
     private func reflectMoreButton(_ current: CanvasTool? = nil) {
         let tool = current ?? tools.tool
-        let inside: CanvasTool? = (tool == .laser || tool == .latex) ? tool : nil
-        let image = inside == .laser ? ToolbarIcon.laser : inside == .latex ? ToolbarIcon.latex : ToolbarIcon.more
+        let inside: CanvasTool? = (tool == .laser || tool == .latex || tool == .read) ? tool : nil
+        let image: UIImage
+        switch inside {
+        case .laser: image = ToolbarIcon.laser
+        case .latex: image = ToolbarIcon.latex
+        case .read: image = ToolbarIcon.read
+        default: image = ToolbarIcon.more
+        }
         moreButton.setImage(image, for: .normal)
         BarChrome.chip(moreButton, on: inside != nil)
         moreButton.accessibilityValue = inside == nil ? nil : "selected"

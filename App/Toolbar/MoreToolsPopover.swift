@@ -9,6 +9,7 @@ final class MoreToolsPopover: UIView {
     private let laserButton = UIButton(type: .system)
     private let latexButton = UIButton(type: .system)
     private let rulerButton = UIButton(type: .system)
+    private let readButton = UIButton(type: .system)
     private var rulerOn = false
     private var activeTool: CanvasTool = .pen
 
@@ -27,6 +28,7 @@ final class MoreToolsPopover: UIView {
         // UI_SPEC §5: LaTeX, Laser pointer and Ruler live behind More tools.
         row(latexButton, image: ToolbarIcon.latex, title: "LaTeX formula", identifier: "more-latex", action: #selector(latexTapped))
         row(laserButton, image: ToolbarIcon.laser, title: "Laser pointer", identifier: "tool-laser", action: #selector(laserTapped))
+        row(readButton, image: ToolbarIcon.read, title: "Read", identifier: "tool-read", action: #selector(readTapped))
         row(rulerButton, image: ToolbarIcon.ruler, title: "Ruler", identifier: "tool-ruler", action: #selector(rulerTapped))
         rulerButton.accessibilityValue = "off"
         reflect(tool: .pen)
@@ -69,6 +71,10 @@ final class MoreToolsPopover: UIView {
         BarChrome.chip(laserButton, on: on)
         laserButton.configuration?.baseForegroundColor = on ? BarChrome.onAccent : BarChrome.ink
         laserButton.accessibilityValue = on ? "selected" : nil
+        let readOn = tool == .read
+        BarChrome.chip(readButton, on: readOn)
+        readButton.configuration?.baseForegroundColor = readOn ? BarChrome.onAccent : BarChrome.ink
+        readButton.accessibilityValue = readOn ? "selected" : nil
         let latexOn = tool == .latex
         BarChrome.chip(latexButton, on: latexOn)
         latexButton.configuration?.baseForegroundColor = latexOn ? BarChrome.onAccent : BarChrome.ink
@@ -76,20 +82,23 @@ final class MoreToolsPopover: UIView {
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let rows: CGFloat = 3
+        let rows = CGFloat(rowButtons.count)
         return CGSize(width: 212, height: 16 + rows * 44 + (rows - 1) * 4)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         var y: CGFloat = 8
-        for button in [latexButton, laserButton, rulerButton] {
+        for button in rowButtons {
             button.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: 44)
             y += 48
         }
     }
 
+    private var rowButtons: [UIButton] { [latexButton, laserButton, readButton, rulerButton] }
+
     @objc private func latexTapped() { onLatex?() }
+    @objc private func readTapped() { onTool?(.read) }
     @objc private func rulerTapped() { onRuler?() }
 
     @objc private func laserTapped() {
