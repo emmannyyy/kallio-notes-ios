@@ -97,6 +97,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let pageSidebar = PageSidebar()
     let findBar = FindBar()
     let bookmarks = BookmarkStore()
+    let readText = PdfTextReader()
+    var readState = ReadState()
+    let readChip = ReadChip()
+    let readCopyButton = UIButton(type: .system)
+    let readTap = UITapGestureRecognizer()
     let findIndex = FindIndex()
     var findState = FindState()
     var structureWired = false
@@ -263,6 +268,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         configureChrome()
         installFind()
+        installRead()
         loadBookmarks()
         if session != nil {
             missingPdfName = session?.missingPdf
@@ -319,7 +325,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        gestureRecognizer === dismissToolbarFocusTap
+        // The Read tap never takes a tap away from another tool's recogniser.
+        gestureRecognizer === dismissToolbarFocusTap || gestureRecognizer === readTap
     }
 
     @objc private func settingsDidChange() {
@@ -572,6 +579,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         toolbar.setPage(page: center + 1, count: document.pages.count)
         toolbar.setZoomPercent(Int((Double(scrollView.zoomScale) * 100).rounded()))
         syncFind()
+        if readMode {
+            syncReadLinks()
+            placeReadCopyButton()
+        }
         let key = FrameKey(
             mounted: mounted.sorted(),
             center: center,
@@ -1044,6 +1055,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         missingStrip.frame = CGRect(x: 0, y: stripTop, width: width, height: stripHeight)
         layoutMissingStrip()
         layoutFindBar(top: stripTop + stripHeight)
+        layoutReadChrome(top: stripTop + stripHeight)
         let bannerSize = shareBanner.sizeThatFits(view.bounds.size)
         let bannerY = stripTop + stripHeight + (toolbar.isHidden ? 10 : 8)
         shareBanner.frame = CGRect(
@@ -1480,6 +1492,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             payload["tileHashes"] = tileHashes()
         }
         payload.merge(findDebugFacts) { _, new in new }
+        payload.merge(readDebugFacts) { _, new in new }
         payload["bookmarks"] = bookmarks.indexes(in: document.pages)
         payload["bookmarkLabels"] = bookmarks.indexes(in: document.pages).map { bookmarks.label(document.pages[$0]) ?? "" }
         payload["sidebarTab"] = pageSidebar.isHidden ? "" : pageSidebar.tab.rawValue
@@ -2595,6 +2608,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         scrollView.relayout(document)
         saveBookmarkIndexes()
+        if readMode {
+            clearReadSelection()
+            syncReadLinks()
+        }
         applyWhiteboardChrome()
         lastFrameKey = nil
         cachedStrokeCounts = nil

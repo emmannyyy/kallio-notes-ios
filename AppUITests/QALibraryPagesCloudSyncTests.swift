@@ -619,9 +619,10 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testPDF11_PDF12_ReadModeAndPdfTextSelection() {
-        XCTExpectFailure("Issue #48: Read mode and PDF text selection are not implemented on iOS")
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
         XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
+        // Read lives behind More tools (UI_SPEC §5).
+        app.buttons["more-tools"].tap()
         let readBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Read' OR identifier == 'tool-hand' OR identifier == 'tool-read'")).firstMatch
         XCTAssertTrue(readBtn.waitForExistence(timeout: 3), "PDF-11 / PDF-12: Toolbar should expose Read mode / PDF text selection")
     }

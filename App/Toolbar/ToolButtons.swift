@@ -10,6 +10,8 @@ enum CanvasTool: String {
     case shape
     case latex
     case laser
+    /// PDF-11: pan, follow PDF links, select and copy PDF text; nothing draws.
+    case read
 }
 
 /// The drawing tools. Each target is 44 pt (36–40 pt on iPad mini portrait or in Split View,
