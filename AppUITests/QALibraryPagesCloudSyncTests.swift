@@ -607,7 +607,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
     }
 
     func testPDF09_PDF10_PdfOutlineAndBookmarksInSidebar() {
-        XCTExpectFailure("Issue #47: PDF Outline and Page Bookmarks missing from Page sidebar on iOS")
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
         XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
         app.buttons["toolbar-pages"].tap()

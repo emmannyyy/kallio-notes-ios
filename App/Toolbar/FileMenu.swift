@@ -12,6 +12,7 @@ enum PageCommand {
     case sidebar
     case addPage
     case paper
+    case bookmark
 }
 
 /// File actions plus the pen menu the existing tests open from `tool-options`.

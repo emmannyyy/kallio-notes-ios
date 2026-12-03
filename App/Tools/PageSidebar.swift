@@ -18,6 +18,13 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
     var onDeleteSelection: (() -> Void)?
     var onPageAction: ((Int, PageCommand) -> Void)?
     var onEndDisplaying: ((Int) -> Void)?
+    /// Bookmarks and the PDF outline (web Round 9.2 / 9.3).
+    var isBookmarked: ((Int) -> Bool)?
+    var onTab: ((SidebarTab) -> Void)?
+    private(set) var tab: SidebarTab = .pages
+    let outlinePanel = OutlinePanelView()
+    let bookmarkPanel = BookmarkPanelView()
+    private let tabs = UISegmentedControl(items: SidebarTab.allCases.map(\.title))
 
     private let header = UILabel()
     private let closeButton = UIButton(type: .system)
@@ -37,10 +44,17 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         accessibilityIdentifier = "page-sidebar"
         isHidden = true
 
-        header.text = "Pages"
-        header.font = .systemFont(ofSize: 17, weight: .semibold)
-        header.textColor = BarChrome.ink
-        addSubview(header)
+        tabs.selectedSegmentIndex = 0
+        // "Bookmarks" is the longest title: size segments to their titles so none truncates.
+        tabs.apportionsSegmentWidthsByContent = true
+        tabs.accessibilityIdentifier = "sidebar-tabs"
+        tabs.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 13, weight: .semibold)], for: .normal)
+        tabs.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
+        addSubview(tabs)
+        outlinePanel.isHidden = true
+        bookmarkPanel.isHidden = true
+        addSubview(outlinePanel)
+        addSubview(bookmarkPanel)
 
         closeButton.setTitle("Close", for: .normal)
         closeButton.accessibilityLabel = "Close pages"
@@ -107,15 +121,47 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
         cell.setImage(imageForPage?(page))
     }
 
+    static let width: CGFloat = 216
+
+    func select(_ next: SidebarTab) {
+        guard next != tab else { return }
+        tab = next
+        tabs.selectedSegmentIndex = SidebarTab.allCases.firstIndex(of: next) ?? 0
+        let pages = next == .pages
+        collection.isHidden = !pages
+        addButton.isHidden = !pages
+        selectButton.isHidden = !pages
+        if !pages, selecting {
+            selecting = false
+            selected.removeAll()
+        }
+        outlinePanel.isHidden = next != .outline
+        bookmarkPanel.isHidden = next != .bookmarks
+        reload()
+        onTab?(next)
+    }
+
+    @objc private func tabChanged() {
+        select(SidebarTab.allCases[max(0, tabs.selectedSegmentIndex)])
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        header.frame = CGRect(x: 12, y: 8, width: 80, height: 32)
-        closeButton.frame = CGRect(x: bounds.width - 72, y: 8, width: 64, height: 32)
-        addButton.frame = CGRect(x: 8, y: 44, width: 96, height: 36)
-        selectButton.frame = CGRect(x: 108, y: 44, width: 72, height: 36)
+        tabs.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: 32)
+        closeButton.frame = CGRect(x: bounds.width - 64, y: 44, width: 56, height: 36)
+        addButton.frame = CGRect(x: 8, y: 44, width: 90, height: 36)
+        selectButton.frame = CGRect(x: 100, y: 44, width: 60, height: 36)
         deleteButton.frame = CGRect(x: 8, y: 80, width: bounds.width - 16, height: selecting && !selected.isEmpty ? 36 : 0)
         let top: CGFloat = selecting && !selected.isEmpty ? 120 : 84
         collection.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+        if let layout = collection.collectionViewLayout as? UICollectionViewFlowLayout {
+            let side = max(8, (bounds.width - layout.itemSize.width) / 2)
+            if abs(layout.sectionInset.left - side) > 0.5 {
+                layout.sectionInset = UIEdgeInsets(top: 8, left: side, bottom: 8, right: side)
+            }
+        }
+        outlinePanel.frame = CGRect(x: 0, y: 84, width: bounds.width, height: max(0, bounds.height - 84))
+        bookmarkPanel.frame = outlinePanel.frame
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
@@ -131,7 +177,8 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
             image: imageForPage?(index),
             current: index == current,
             picked: selected.contains(index),
-            lifted: lifted == index
+            lifted: lifted == index,
+            bookmarked: isBookmarked?(index) ?? false
         )
         cell.menu = pageMenu(index)
         return cell
@@ -185,6 +232,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
             item("Delete page…", .delete),
             item("Add page…", .addPage),
             item("Page paper…", .paper),
+            item(isBookmarked?(index) == true ? "Remove bookmark" : "Bookmark", .bookmark),
         ])
     }
 
@@ -231,6 +279,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
 private final class PageThumbCell: UICollectionViewCell {
     private let imageView = UIImageView()
     private let caption = UILabel()
+    private let mark = UILabel()
     private let menuButton = UIButton(type: .system)
     var menu: UIMenu? {
         didSet {
@@ -251,11 +300,20 @@ private final class PageThumbCell: UICollectionViewCell {
         caption.font = .systemFont(ofSize: 13, weight: .medium)
         caption.textColor = BarChrome.ink
         caption.textAlignment = .center
+        mark.text = "Bookmarked"
+        mark.font = .systemFont(ofSize: 10, weight: .semibold)
+        mark.textColor = BarChrome.onAccent
+        mark.backgroundColor = BarChrome.accent
+        mark.textAlignment = .center
+        mark.layer.cornerRadius = 5
+        mark.clipsToBounds = true
+        mark.isHidden = true
         menuButton.setTitle("⋯", for: .normal)
         menuButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .bold)
         contentView.addSubview(imageView)
         contentView.addSubview(caption)
         contentView.addSubview(menuButton)
+        contentView.addSubview(mark)
     }
 
     @available(*, unavailable)
@@ -266,14 +324,19 @@ private final class PageThumbCell: UICollectionViewCell {
         imageView.frame = CGRect(x: 8, y: 8, width: contentView.bounds.width - 16, height: contentView.bounds.height - 52)
         caption.frame = CGRect(x: 8, y: contentView.bounds.height - 40, width: 48, height: 32)
         menuButton.frame = CGRect(x: contentView.bounds.width - 48, y: contentView.bounds.height - 44, width: 44, height: 44)
+        mark.frame = CGRect(x: 56, y: contentView.bounds.height - 34, width: max(0, contentView.bounds.width - 108), height: 20)
     }
 
     func setImage(_ image: CGImage?) {
         imageView.image = image.map { UIImage(cgImage: $0) }
     }
 
-    func fill(number: Int, image: CGImage?, current: Bool, picked: Bool, lifted: Bool) {
+    func fill(number: Int, image: CGImage?, current: Bool, picked: Bool, lifted: Bool, bookmarked: Bool) {
         caption.text = "\(number)"
+        mark.isHidden = !bookmarked
+        mark.isAccessibilityElement = bookmarked
+        mark.accessibilityLabel = "Bookmarked"
+        mark.accessibilityIdentifier = "page-bookmark-\(number)"
         imageView.image = image.map { UIImage(cgImage: $0) }
         imageView.accessibilityIdentifier = "page-thumb-\(number)"
         imageView.isAccessibilityElement = true
@@ -282,5 +345,19 @@ private final class PageThumbCell: UICollectionViewCell {
         contentView.layer.borderWidth = current || picked ? 3 : 1
         contentView.layer.borderColor = (current ? BarChrome.accent : (picked ? BarChrome.ink : BarChrome.line)).cgColor
         contentView.alpha = lifted ? 0.55 : 1
+    }
+}
+
+enum SidebarTab: String, CaseIterable {
+    case pages
+    case outline
+    case bookmarks
+
+    var title: String {
+        switch self {
+        case .pages: return "Pages"
+        case .outline: return "Outline"
+        case .bookmarks: return "Bookmarks"
+        }
     }
 }
