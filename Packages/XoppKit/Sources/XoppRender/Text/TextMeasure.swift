@@ -48,7 +48,8 @@ public struct TextEditorMetrics: Sendable {
 
 /// An empty string is measured as a single space, the same stand-in the web editor uses.
 /// Width is at least `4 × size` (the web's 64 px box at a 16 px font, scaled back to points).
-public func textEditorMetrics(font: String, size: Double, text: String) -> TextEditorMetrics {
+/// TXT-05: with a `wrap` width the box is laid out wrapped at it, as it will render.
+public func textEditorMetrics(font: String, size: Double, text: String, wrap: Double? = nil) -> TextEditorMetrics {
     let sample = text.isEmpty ? " " : text
     let box = TextBox(
         kind: .text,
@@ -56,7 +57,8 @@ public func textEditorMetrics(font: String, size: Double, text: String) -> TextE
         size: size,
         color: black,
         matrix: .identity,
-        text: sample
+        text: sample,
+        wrap: wrap
     )
     let laid = TextMeasure.layout(box)
     let measured = TextMeasure.measure(box)
@@ -70,6 +72,40 @@ public func textEditorMetrics(font: String, size: Double, text: String) -> TextE
         width: width,
         height: height
     )
+}
+
+/// TXT-05: the text with its wraps at `wrap` points written in as line breaks (port of the web's
+/// `bakeTextWraps`, Round 13d). Xournal++ 1.2.x stores no width, so a wrapped box keeps its lines
+/// only as newlines. Same greedy rule as the renderer: a line breaks before a word that would pass
+/// `wrap`, white space at a break is dropped, a word wider than `wrap` keeps its own line.
+/// Existing line breaks are kept.
+public func bakeTextWraps(font: String, size: Double, text: String, wrap: Double) -> String {
+    let ctFont = FontMap.font(spec: font, size: size)
+    return text.split(separator: "\n", omittingEmptySubsequences: false).map { paragraph -> String in
+        var lines: [String] = []
+        var current: [(text: String, space: Bool)] = []
+        var width = 0.0
+        for token in splitKeepingSpaces(String(paragraph)) where !token.isEmpty {
+            let space = token.allSatisfy(isJSWhitespace)
+            let tokenWidth = TextMeasure.measureWidth(token, font: ctFont)
+            if !current.isEmpty, !space, width + tokenWidth > wrap {
+                while let last = current.last, last.space { current.removeLast() }
+                lines.append(current.map(\.text).joined())
+                current = []
+                width = 0
+            }
+            if space, current.isEmpty { continue }
+            current.append((token, space))
+            width += tokenWidth
+        }
+        if !current.isEmpty { lines.append(current.map(\.text).joined()) }
+        return lines.joined(separator: "\n")
+    }.joined(separator: "\n")
+}
+
+/// Width in points of one line of `text`, measured as `TextPainter` lays it out (tests and debug).
+public func measureTextLine(font: String, size: Double, text: String) -> Double {
+    TextMeasure.measureWidth(text, font: FontMap.font(spec: font, size: size))
 }
 
 /// Line breaks, wrapping, tabs and the box size. Port of `layoutText` / `measureTextBox`.

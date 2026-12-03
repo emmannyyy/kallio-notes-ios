@@ -147,6 +147,7 @@ extension CanvasViewController {
         }
         holdSnap = HoldToSnapController()
         holdSnap.pipeline = pipeline
+        holdSnap.feedbackView = wetView
         shapeTool = ShapeToolController()
         shapeTool.onCommit = { [weak self] stroke, page in
             self?.pipeline.cancel()
@@ -184,6 +185,10 @@ extension CanvasViewController {
             self.shapeTool.kind = kind
         }
         toolbar.onHighlightShape = { [weak self] kind in self?.shapeTool.highlight = kind }
+        toolbar.onShapeFill = { [weak self] fill in
+            self?.shapeTool.fill = fill
+            self?.publishDebug()
+        }
         let tools = ToolState.load()
         squiggleEnabled = storedSquiggle()
         #if DEBUG
@@ -200,6 +205,7 @@ extension CanvasViewController {
         loadInk()
         shapeTool.kind = toolbar.selectedShape
         shapeTool.highlight = toolbar.selectedHighlight
+        shapeTool.fill = toolbar.shapeFill
         toolbar.setInk(color: inkColor, width: inkWidth, style: inkStyle)
 
         let finger = NSNumber(value: UITouch.TouchType.direct.rawValue)
@@ -1429,10 +1435,18 @@ extension CanvasViewController {
     private func finishInk(_ finished: InkFinish, pageIndex: Int) {
         switch finished {
         case .stroke(let stroke):
-            commit(stroke, pageIndex: pageIndex)
+            commit(snappedFill(stroke), pageIndex: pageIndex)
         case .squiggle(let stroke, let indexes):
             applySquiggle(stroke, indexes: indexes, pageIndex: pageIndex)
         }
+    }
+
+    /// PEN-06: a pen stroke that hold-to-snap turned into a closed shape takes the shape fill, as on the web.
+    private func snappedFill(_ stroke: Stroke) -> Stroke {
+        guard holdSnap.snapped, stroke.tool == DrawingTool.pen.rawValue, let kind = holdSnap.kind else { return stroke }
+        let fill = shapeFill(kind.rawValue, Double(shapeTool.fill))
+        guard fill != stroke.fill else { return stroke }
+        return withFill(stroke, fill)
     }
 
     private func applySquiggle(_ stroke: Stroke, indexes: [Int], pageIndex: Int) {
@@ -1701,8 +1715,11 @@ extension CanvasViewController {
     func runTouchCommand(_ command: TouchCommand) {
         switch command {
         case .undo:
+            // GES-11: feedback confirms a step was taken back (nothing plays on an empty history).
+            if coordinator?.canUndo == true { Haptics.fire(.undo, in: view) }
             performUndo()
         case .redo:
+            if coordinator?.canRedo == true { Haptics.fire(.redo, in: view) }
             performRedo()
         case .copy:
             selection?.copy()

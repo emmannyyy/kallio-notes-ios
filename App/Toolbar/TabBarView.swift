@@ -18,6 +18,9 @@ struct TabBarView: View {
     var onAddBlank: () -> Void
     var onAddPDF: () -> Void
     @State private var tabFrames: [String: CGRect] = [:]
+    /// Each tab's frame in the bar's own space, scrolled position included (TAB-12 middle click).
+    @State private var barFrames: [String: CGRect] = [:]
+    private static let barSpace = "tab-bar-root"
     @State private var dragging: String?
     @State private var dragOffset: CGFloat = 0
 
@@ -50,10 +53,15 @@ struct TabBarView: View {
                                     onClose: { onCloseTab(tab.id) }
                                 )
                                 .background(GeometryReader { geometry in
-                                    Color.clear.preference(
-                                        key: TabFramesKey.self,
-                                        value: [tab.id: geometry.frame(in: .named("tab-strip"))]
-                                    )
+                                    Color.clear
+                                        .preference(
+                                            key: TabFramesKey.self,
+                                            value: [tab.id: geometry.frame(in: .named("tab-strip"))]
+                                        )
+                                        .preference(
+                                            key: TabBarFramesKey.self,
+                                            value: [tab.id: geometry.frame(in: .named(Self.barSpace))]
+                                        )
                                 })
                                 .offset(x: dragging == tab.id ? dragOffset : 0)
                                 .zIndex(dragging == tab.id ? 1 : 0)
@@ -115,6 +123,13 @@ struct TabBarView: View {
             .padding(.horizontal, compact ? 6 : 10)
             .padding(.leading, controls)
             .frame(width: width, height: Self.height, alignment: .bottom)
+            .coordinateSpace(name: Self.barSpace)
+            .onPreferenceChange(TabBarFramesKey.self) { barFrames = $0 }
+            // TAB-12: a middle click on a tab closes it, by the same path as × (saves, or warns).
+            .background(MiddleClickCatcher { point in
+                guard let id = barFrames.first(where: { $0.value.contains(point) })?.key else { return }
+                onCloseTab(id)
+            })
             .background(Color(uiColor: BarChrome.bar).ignoresSafeArea(.container, edges: .top))
             .overlay(alignment: .bottom) {
                 Rectangle()
@@ -157,6 +172,94 @@ struct TabBarView: View {
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("Open another notebook")
         .accessibilityIdentifier("tab-add")
+    }
+}
+
+/// TAB-12: a middle-button click (iPad with a mouse). Needs `UIApplicationSupportsIndirectInputEvents`
+/// (Info.plist), without which iPadOS delivers only the primary button, as a touch.
+enum TabMiddleClick {
+    static func configure(_ recognizer: UITapGestureRecognizer) {
+        recognizer.buttonMaskRequired = .button(3)
+        recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        recognizer.cancelsTouchesInView = false
+        #if DEBUG || XW_TEST_HOOKS
+        // XCUITest cannot press a middle button: `-xwMiddleClickAsDoubleTap` makes the same recognizer
+        // answer a double tap, so a UI test still drives the real recognizer and close path.
+        if LaunchArgs.current.contains("-xwMiddleClickAsDoubleTap") {
+            recognizer.buttonMaskRequired = .primary
+            recognizer.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue),
+                NSNumber(value: UITouch.TouchType.indirectPointer.rawValue),
+            ]
+            recognizer.numberOfTapsRequired = 2
+        }
+        #endif
+    }
+}
+
+/// Watches the window for a middle click and reports it in this view's space. The recognizer sits on
+/// the window (not a view in the strip), so it never takes a touch from the tabs' own buttons.
+private struct MiddleClickCatcher: UIViewRepresentable {
+    var onClick: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> CatcherView {
+        let view = CatcherView()
+        view.onClick = onClick
+        return view
+    }
+
+    func updateUIView(_ view: CatcherView, context: Context) {
+        view.onClick = onClick
+    }
+
+    final class CatcherView: UIView, UIGestureRecognizerDelegate {
+        var onClick: ((CGPoint) -> Void)?
+        private let recognizer = UITapGestureRecognizer()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            TabMiddleClick.configure(recognizer)
+            recognizer.delaysTouchesBegan = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+            recognizer.addTarget(self, action: #selector(clicked(_:)))
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            super.willMove(toWindow: newWindow)
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            newWindow?.addGestureRecognizer(recognizer)
+        }
+
+        @objc private func clicked(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended else { return }
+            let point = recognizer.location(in: self)
+            guard bounds.contains(point) else { return }
+            onClick?(point)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            bounds.contains(touch.location(in: self))
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+    }
+}
+
+private struct TabBarFramesKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
     }
 }
 

@@ -186,6 +186,21 @@ public func shapeFill(_ kind: String, _ fill: Double) -> Int {
     return max(0, min(255, Int(jsRound(fill))))
 }
 
+/// The same stroke with another fill (`-1` for none). Used when hold-to-snap closes a pen stroke.
+public func withFill(_ stroke: Stroke, _ fill: Int) -> Stroke {
+    Stroke(
+        tool: stroke.tool,
+        color: stroke.color,
+        width: stroke.width,
+        points: stroke.points,
+        fill: fill,
+        cap: stroke.cap,
+        dashes: stroke.dashes,
+        fn: stroke.fn,
+        ts: stroke.ts
+    )
+}
+
 public func pathStroke(
     _ tool: DrawingTool,
     _ path: [Pt],

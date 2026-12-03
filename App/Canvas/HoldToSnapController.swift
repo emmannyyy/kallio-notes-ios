@@ -12,6 +12,8 @@ final class HoldToSnapController {
     weak var pipeline: InkInputPipeline?
     var zoom: CGFloat = 1
     var onSnap: (() -> Void)?
+    /// Where the snap's feedback plays (GES-11): the wet-ink view, in whose space `hold` is measured.
+    weak var feedbackView: UIView?
 
     private var timer: Timer?
     private var hold: CGPoint?
@@ -65,7 +67,7 @@ final class HoldToSnapController {
         kind = recognized.kind
         origin = recognized.path[0]
         pipeline.lockToPath(recognized.path)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.fire(.snap, in: feedbackView, at: hold)
         onSnap?()
     }
 }

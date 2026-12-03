@@ -257,18 +257,52 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
         }, debug.label)
     }
 
-    func testTXT05_TextBoxExposesRightEdgeWrapWidthHandle() {
-        XCTExpectFailure("Issue #51: Active text box lacks right-edge wrap-width handle on iOS")
+    func testTXT05_RightEdgeHandleWrapsLiveAndBakesLineBreaksOnCommit() {
+        let long = "Supply and demand set the market price of a good while elasticity measures how strongly the quantity responds"
         let (app, debug) = QAHelpers.launchCanvas()
         app.buttons["tool-text"].tap()
-        QAHelpers.tapPage(app, debug, x: 100, y: 110)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["tool"] as? String == "text" }, debug.label)
+        QAHelpers.tapPage(app, debug, x: 60, y: 110)
         let editor = app.textViews["text-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.typeText("Long sentence that should wrap when handle is dragged")
-        let wrapHandle = app.otherElements["text-wrap-handle"].exists
-            || app.buttons["text-wrap-handle"].exists
-            || app.descendants(matching: .any)["text-width-handle"].exists
-        XCTAssertTrue(wrapHandle, "TXT-05: Active text box must expose a right-edge wrap-width handle")
+        let handle = app.descendants(matching: .any)["text-wrap-handle"]
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "TXT-05: the open text box must show a right-edge wrap-width handle")
+        XCTAssertGreaterThanOrEqual(handle.frame.width, 24, "A finger or the Pencil must be able to hit the handle")
+        XCTAssertLessThan(abs(handle.frame.midX - editor.frame.minX - 48 * QAHelpers.number(QAHelpers.json(debug.label), "zoom")), 6,
+                          "The handle sits on the box's right edge: \(handle.frame) vs \(editor.frame)")
+        XCTAssertEqual(QAHelpers.number(QAHelpers.json(debug.label), "textWrap"), -1)
+
+        // Drag the handle out to about 200 pt.
+        let zoom = QAHelpers.number(QAHelpers.json(debug.label), "zoom")
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: (200 - 48) * zoom, dy: 0)))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) {
+            let wrap = QAHelpers.number($0, "textWrap")
+            return wrap >= 180 && wrap <= 220
+        }, debug.label)
+        let wrap = QAHelpers.number(QAHelpers.json(debug.label), "textWrap")
+        XCTAssertEqual(wrap, wrap.rounded(), "The width is whole points")
+        XCTAssertLessThan(abs(handle.frame.midX - editor.frame.minX - wrap * zoom), 6, "The handle follows the new edge")
+
+        // The editor kept focus: typing goes into the box, and it wraps while typing.
+        let heightBefore = QAHelpers.number(QAHelpers.json(debug.label), "textBoxHeight")
+        editor.typeText(long)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["textEditor"] as? String == long }, debug.label)
+        let typed = QAHelpers.json(debug.label)
+        XCTAssertEqual(QAHelpers.number(typed, "textBoxWidth"), wrap, accuracy: 0.5, "The box stays at its wrap width: \(debug.label)")
+        XCTAssertGreaterThan(QAHelpers.number(typed, "textBoxHeight"), heightBefore * 3, "The box grows several lines tall while typing")
+
+        // Commit by leaving the Text tool (a tap on the page could land on the on-screen keyboard).
+        app.buttons["tool-pen"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 8) { report in
+            QAHelpers.intValue(report, "textCount") == 1 && (report["textBody"] as? String)?.contains("\n") == true
+        }, debug.label)
+        let report = QAHelpers.json(debug.label)
+        let body = report["textBody"] as? String ?? ""
+        XCTAssertGreaterThanOrEqual(body.components(separatedBy: "\n").count, 3, body)
+        XCTAssertEqual(body.replacingOccurrences(of: "\n", with: " "), long)
+        XCTAssertLessThanOrEqual(QAHelpers.number(report, "textWidestLine"), wrap + 0.01, debug.label)
+        XCTAssertEqual(QAHelpers.number(report, "textSavedWrap"), -1, "Files without wrap widths store none (Xournal++ 1.2.x)")
     }
 
     func testTXT06_TypingToolShortcutLettersInsideTextBoxTypesTextNotToolSwitch() {
