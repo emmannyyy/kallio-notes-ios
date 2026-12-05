@@ -478,7 +478,7 @@ extension CanvasViewController {
                 side: side,
                 width: stroke.width
                ) {
-                let locked = pathStroke(stroke.tool, [ends.0, ends.1], stroke.color, stroke.width)
+                let locked = pathStroke(stroke.tool, [ends.0, ends.1], stroke.color, stroke.width, kind: "line")
                 rulerController.clearLabel()
                 commit(locked, pageIndex: anchor.pageIndex)
                 continue
@@ -521,7 +521,7 @@ extension CanvasViewController {
                 holdSnap.note(screen: InkGeometry.screenPoint(page: CGPoint(x: first.x, y: first.y), anchor: anchor))
                 for sample in samples.dropFirst() {
                     if holdSnap.snapped {
-                        if holdSnap.kind == .line {
+                        if holdSnap.kind == .line || holdSnap.kind == .curve {
                             holdSnap.follow(to: Pt(x: sample.x, y: sample.y))
                         }
                     } else {
@@ -651,6 +651,8 @@ extension CanvasViewController {
     private func inkAccepts(_ touch: UITouch, _ event: UIEvent) -> Bool {
         // ZOM-06: while Space is held every contact pans.
         if spacePanHeld { return false }
+        // SHP-17: a contact on a shape handle of a finger-tap edit drags the handle (Select recogniser).
+        if selection?.shapeEditOpen == true, selection.handleHit(screen: touch.location(in: view)) { return false }
         let pencil = touch.type == .pencil
         let mouse = touch.type == .indirectPointer
         let screen = touch.preciseLocation(in: wetView)
@@ -696,6 +698,8 @@ extension CanvasViewController {
     private func inkBegan(_ touch: UITouch, _ event: UIEvent) {
         guard !penDown else { return }
         toolbar.closePresetEditors()
+        // SHP-17: a pen down away from the handles closes the finger-tap edit and draws as usual.
+        selection?.closeShapeEdit()
         let penAt = touch.timestamp * 1000
         if touch.type == .pencil {
             palm.notePen(at: penAt)
@@ -907,7 +911,7 @@ extension CanvasViewController {
         }
         let screen = touch.preciseLocation(in: wetView)
         if holdSnap.snapped {
-            if holdSnap.kind == .line {
+            if holdSnap.kind == .line || holdSnap.kind == .curve {
                 let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
                 holdSnap.follow(to: Pt(x: point.x, y: point.y))
             }
@@ -985,7 +989,7 @@ extension CanvasViewController {
             let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
             if let ends = rulerController.lockedEnds(start: start, current: point, side: side, width: inkWidth) {
                 let tool: DrawingTool = editorTool == .highlighter ? .highlighter : .pen
-                let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth, dashes: dashesFor(inkStyle, width: inkWidth))
+                let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth, dashes: dashesFor(inkStyle, width: inkWidth), kind: "line")
                 pipeline.cancel()
                 commit(stroke, pageIndex: anchor.pageIndex)
             }
@@ -1228,7 +1232,7 @@ extension CanvasViewController {
         guard let side = edgeSide,
               let ends = rulerController.lockedEnds(start: from, current: to, side: side, width: inkWidth) else { return }
         let tool: DrawingTool = editorTool == .highlighter ? .highlighter : .pen
-        let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth, dashes: dashesFor(inkStyle, width: inkWidth))
+        let stroke = pathStroke(tool, [ends.0, ends.1], inkColor, inkWidth, dashes: dashesFor(inkStyle, width: inkWidth), kind: "line")
         pipeline.showPreview(
             stroke,
             pageWidth: anchor.pageWidth,
@@ -1439,11 +1443,14 @@ extension CanvasViewController {
     }
 
     /// PEN-06: a pen stroke that hold-to-snap turned into a closed shape takes the shape fill, as on the web.
+    /// SHP-16: every snapped shape saves its `kshape` hint, so it stays editable (pen and highlighter).
     private func snappedFill(_ stroke: Stroke) -> Stroke {
-        guard holdSnap.snapped, stroke.tool == DrawingTool.pen.rawValue, let kind = holdSnap.kind else { return stroke }
+        guard holdSnap.snapped, let kind = holdSnap.kind else { return stroke }
+        let hinted = withKShape(stroke, kshapeFor(kind.rawValue))
+        guard stroke.tool == DrawingTool.pen.rawValue else { return hinted }
         let fill = shapeFill(kind.rawValue, Double(shapeTool.fill))
-        guard fill != stroke.fill else { return stroke }
-        return withFill(stroke, fill)
+        guard fill != hinted.fill else { return hinted }
+        return withFill(hinted, fill)
     }
 
     private func applySquiggle(_ stroke: Stroke, indexes: [Int], pageIndex: Int) {
@@ -1988,6 +1995,45 @@ extension CanvasViewController {
             } onChange: { [weak self] in
                 DispatchQueue.main.async { self?.observeCloudStatus() }
             }
+        }
+    }
+}
+
+// MARK: - Shape edit (SHP-12..17)
+
+extension CanvasViewController {
+    /// SHP-17: a one-finger tap (under 300 ms and 10 pt) on an editable shape while Pen,
+    /// Highlighter or Shapes is the tool (Finger draws off) opens its Points-mode handles.
+    func installShapeTap() {
+        shapeTap.addTarget(self, action: #selector(shapeTapped(_:)))
+        shapeTap.cancelsTouchesInView = false
+        shapeTap.delaysTouchesBegan = false
+        shapeTap.delaysTouchesEnded = false
+        shapeTap.delegate = self
+        shapeTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        scrollView.addGestureRecognizer(shapeTap)
+    }
+
+    @objc private func shapeTapped(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, !penDown, !fingerDraws, selection != nil else { return }
+        guard editorTool == .pen || editorTool == .highlighter || editorTool == .shape else { return }
+        guard ProcessInfo.processInfo.systemUptime - shapeTapBeganAt < 0.3 else { return }
+        let screen = gesture.location(in: wetView)
+        guard let pageView = pageView(atScreen: screen) else {
+            selection.closeShapeEdit()
+            return
+        }
+        let point = pagePointOnPage(screen, pageView)
+        selection.openShapeEdit(page: pageView.index, x: Double(point.x), y: Double(point.y))
+        publishDebug()
+    }
+
+    /// UI tests: each page-1 stroke's `kshape` hint ("" when none), in layer order.
+    func shapeHints() -> [String] {
+        guard let page = document.pages.first else { return [] }
+        return page.layers.flatMap(\.elements).compactMap { element -> String? in
+            guard case .stroke(let stroke) = element else { return nil }
+            return stroke.kshape ?? ""
         }
     }
 }

@@ -314,6 +314,17 @@ final class DocumentSession {
         }
     }
 
+    #if DEBUG || XW_TEST_HOOKS
+    /// UI tests (SHP-13..16): the notebook as saved on disk, read back with `XoppCore`.
+    func readSaved(completion: @escaping (XoppDocument?) -> Void) {
+        let id = notebookId
+        store.writer.async { [store] in
+            let opened = (try? store.readDocument(id: id)).flatMap { try? read(data: $0) }
+            DispatchQueue.main.async { completion(opened) }
+        }
+    }
+    #endif
+
     /// Reads the file back with `XoppCore` and records whether it matches the open model.
     func verifyRoundTrip(completion: @escaping (Bool) -> Void) {
         // A whiteboard's file holds its content size, not the size the view grew it to.

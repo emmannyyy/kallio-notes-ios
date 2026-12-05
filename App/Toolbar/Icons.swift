@@ -34,6 +34,23 @@ enum ToolbarIcon {
     ])
     /// Web `TapeIcon`: a strip of tape.
     static let tape = glyph([.move(4, 9), .line(15, 4), .line(20, 15), .line(9, 20), .close, .move(8, 7.5), .line(13, 18.5)])
+    /// Web `EditPointsIcon` (SHP-12): three vertex dots on a polyline, Kallio stroke-1.8 style.
+    static let editPoints: UIImage = {
+        let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
+            stroke(IconShape(ops: [.move(5, 17.5), .line(12, 7.5), .line(19, 15.5)]), in: bounds, dashed: false)
+            UIColor.black.setFill()
+            let scale = bounds.width / 24
+            for (x, y) in [(5.0, 17.5), (12.0, 7.5), (19.0, 15.5)] {
+                let r = 2.1 * scale
+                UIBezierPath(ovalIn: CGRect(x: x * scale - r, y: y * scale - r, width: r * 2, height: r * 2)).fill()
+            }
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }()
     static let chevronUp = glyph([.move(6, 14.5), .line(12, 8.5), .line(18, 14.5)])
     static let chevronRight = glyph([.move(9.5, 6), .line(15.5, 12), .line(9.5, 18)])
     static let chevronDown = glyph([.move(6, 9.5), .line(12, 15.5), .line(18, 9.5)])

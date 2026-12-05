@@ -10,15 +10,20 @@ public enum RecognizedKind: String, Equatable, Sendable {
     case rect
     case triangle
     case polygon
+    /// SHP-15 (spec §5): a gentle quadratic curve.
+    case curve
 }
 
 public struct Recognized: Equatable, Sendable {
     public var kind: RecognizedKind
     public var path: [Pt]
+    /// A `curve` (SHP-15): its start, t = 0.5 point and end, so a held pen can keep moving the end.
+    public var curve: QuadCurve?
 
-    public init(kind: RecognizedKind, path: [Pt]) {
+    public init(kind: RecognizedKind, path: [Pt], curve: QuadCurve? = nil) {
         self.kind = kind
         self.path = path
+        self.curve = curve
     }
 }
 
@@ -387,6 +392,11 @@ public func recognizeShape(_ raw: [Pt], _ minSize: Double) -> Recognized? {
     let pts = resample(raw)
     let length = pathLength(pts)
     let gap = dist(pts[0], pts[pts.count - 1])
+    // SHP-15 (spec §5): an open stroke (end gap > 30 % of its length) is tried as a gentle
+    // quadratic curve before the line check; otherwise the shapes below are unchanged.
+    if gap > 0.3 * length, let curve = fitHoldCurve(raw) {
+        return Recognized(kind: .curve, path: curvePoints(curve), curve: curve)
+    }
     let closed = gap < max(diag * 0.2, length * 0.08) && length > diag * 1.8
     return closed ? recognizeClosed(pts, diag) : recognizeOpen(pts, diag)
 }

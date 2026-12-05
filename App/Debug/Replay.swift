@@ -126,6 +126,10 @@ enum StrokeReplay {
             return [roughCircle(restMs: 600)]
         case "hold-circle-short":
             return [roughCircle(restMs: 300)]
+        case "hold-triangle":
+            return [roughTriangle()]
+        case "hold-curve":
+            return [roughCurve()]
         case "ruler-lock":
             return [rulerWobble(offset: -5), rulerWobble(offset: -40)]
         case "highlighter-noisy":
@@ -303,6 +307,38 @@ enum StrokeReplay {
             samples: samples,
             restMs: restMs
         )
+    }
+
+    /// SHP-12/13 (spec §9.3): a hand-drawn triangle held at the end, so hold-to-snap makes a
+    /// `kshape="poly"` triangle with corners near (150, 430), (360, 470) and (295, 640).
+    private static func roughTriangle() -> ReplayStroke {
+        let corners = [(150.0, 430.0), (360.0, 470.0), (295.0, 640.0), (150.0, 430.0)]
+        var samples: [InkSample] = []
+        var time = 0.0
+        for edge in 0..<3 {
+            let (x0, y0) = corners[edge]
+            let (x1, y1) = corners[edge + 1]
+            for i in 0..<24 where edge == 0 || i > 0 {
+                let t = Double(i) / 24
+                let wobble = sin(Double(samples.count) * 1.9) * 0.7
+                samples.append(InkSample(x: x0 + (x1 - x0) * t + wobble, y: y0 + (y1 - y0) * t - wobble, time: time, pressure: 0.55))
+                time += 16
+            }
+        }
+        samples.append(InkSample(x: 150, y: 430, time: time, pressure: 0.55))
+        return ReplayStroke(tool: .pen, color: Rgba(r: 0x33, g: 0x33, b: 0xcc), width: 2.26, page: 0, samples: samples, restMs: 650)
+    }
+
+    /// SHP-15 (spec §5): a gently curved stroke held at the end snaps to a `kshape="curve"`.
+    private static func roughCurve() -> ReplayStroke {
+        var samples: [InkSample] = []
+        for i in 0...60 {
+            let t = Double(i) / 60
+            let x = 150 + 300 * t + sin(Double(i) * 1.7) * 0.6
+            let y = 600 - 320 * t * (1 - t) + cos(Double(i) * 1.3) * 0.6
+            samples.append(InkSample(x: x, y: y, time: Double(i) * 16, pressure: 0.55))
+        }
+        return ReplayStroke(tool: .pen, color: Rgba(r: 0x16, g: 0xa3, b: 0x4a), width: 2.26, page: 0, samples: samples, restMs: 650)
     }
 
     /// X values sit on a horizontal ruler. Y is filled from the live ruler at replay time.

@@ -41,7 +41,8 @@ public func formatStrokeWidth(_ stroke: Stroke) -> String {
     return parts.joined(separator: " ")
 }
 
-/// `<stroke>` in the order SaveHandler writes: tool, ts, fn, color, width, fill, capStyle, style.
+/// `<stroke>` in the order SaveHandler writes: tool, ts, fn, color, width, fill, capStyle, style
+/// (then Kallio's optional `kshape` hint).
 /// Highlighter alpha is forced to `0x7f`; other tools to `0xff`.
 public func strokeToNode(_ stroke: Stroke) -> XmlElement {
     let alpha = stroke.tool == "highlighter" ? 0x7f : 0xff
@@ -55,6 +56,8 @@ public func strokeToNode(_ stroke: Stroke) -> XmlElement {
     if let style = formatLineStyle(stroke.dashes) {
         attrs.append(XmlAttr(name: "style", value: style))
     }
+    // Shape edit hint (SHP-16): last, so Xournal++'s own attribute order is unchanged before it.
+    if let kshape = stroke.kshape, !kshape.isEmpty { attrs.append(XmlAttr(name: "kshape", value: kshape)) }
     let text = stroke.points.map { "\(formatXoppNumber($0.x)) \(formatXoppNumber($0.y))" }.joined(separator: " ")
     return XmlElement(name: "stroke", attrs: attrs, children: [.text(XmlText(text))])
 }
