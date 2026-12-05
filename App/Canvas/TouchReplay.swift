@@ -17,7 +17,8 @@ enum TouchReplay {
              "seed-external-image", "seed-external-text",
              "cloud-offline", "cloud-online", "cloud-save-now", "cloud-remote-bump", "cloud-check-now",
              "cloud-check-race", "cloud-check-then-edit",
-             "end-editing", "space-down", "space-up":
+             "end-editing", "space-down", "space-up",
+             "laser-continue-in-fade", "laser-lift":
             return true
         default:
             return false
@@ -116,6 +117,10 @@ enum TouchReplay {
                 guard let canvas else { return }
                 mouseStroke(canvas)
             }
+        case "laser-continue-in-fade":
+            laserContinueInFade(canvas)
+        case "laser-lift":
+            canvas.laserController.end()
         case "end-editing":
             canvas.view.endEditing(true)
         case "space-down":
@@ -236,6 +241,38 @@ enum TouchReplay {
             row.version = nextVersion
             row.updatedAt = SyncClock.iso(Date())
             store.notebooks[id] = row
+        }
+    }
+
+    /// TLS-01: one laser stroke, real time until the session is fading, then a pen-down that continues it.
+    /// The second stroke is left down (pen held) so the test can look at it; `laser-lift` lifts it.
+    /// Drives `LaserController` (display link, overlay drawing) directly because XCUITest cannot place a touch
+    /// inside the 500 ms fade window reliably.
+    private static func laserContinueInFade(_ canvas: CanvasViewController) {
+        let laser = canvas.laserController!
+        laser.begin(page: 0, x: 120, y: 160)
+        for i in 1...24 {
+            laser.move(x: 120 + Double(i) * 12, y: 160 + sin(Double(i) / 3) * 18)
+        }
+        spin(seconds: 0.15)
+        laser.end()
+        let deadline = Date().addingTimeInterval(3)
+        while laser.phase != "fading" && Date() < deadline {
+            spin(seconds: 0.01)
+        }
+        spin(seconds: 0.2)
+        laser.begin(page: 0, x: 120, y: 300)
+        for i in 1...24 {
+            laser.move(x: 120 + Double(i) * 12, y: 300 + cos(Double(i) / 3) * 18)
+        }
+        spin(seconds: 0.1)
+    }
+
+    /// Lets the main run loop (and the laser's display link) run for `seconds`.
+    private static func spin(seconds: TimeInterval) {
+        let until = Date().addingTimeInterval(seconds)
+        while Date() < until {
+            RunLoop.current.run(mode: .default, before: min(until, Date().addingTimeInterval(0.01)))
         }
     }
 
