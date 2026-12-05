@@ -33,7 +33,8 @@ public struct PageSnapshot: @unchecked Sendable {
         color.a = UInt8((Double(color.a) * 0.15).rounded())
         return Stroke(
             tool: stroke.tool, color: color, width: stroke.width, points: stroke.points,
-            fill: stroke.fill, cap: stroke.cap, dashes: stroke.dashes, fn: stroke.fn, ts: stroke.ts
+            fill: stroke.fill, cap: stroke.cap, dashes: stroke.dashes, fn: stroke.fn, ts: stroke.ts,
+            kshape: stroke.kshape
         )
     }
 

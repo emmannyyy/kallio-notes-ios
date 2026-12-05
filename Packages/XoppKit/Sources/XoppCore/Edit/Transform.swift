@@ -14,7 +14,8 @@ public func cloneElement(_ element: Element) -> Element {
             cap: stroke.cap,
             dashes: stroke.dashes,
             fn: stroke.fn,
-            ts: stroke.ts
+            ts: stroke.ts,
+            kshape: stroke.kshape
         ))
     case .text(let box):
         return .text(TextBox(
@@ -57,7 +58,8 @@ public func translateElement(_ element: Element, _ dx: Double, _ dy: Double) -> 
             cap: stroke.cap,
             dashes: stroke.dashes,
             fn: stroke.fn,
-            ts: stroke.ts
+            ts: stroke.ts,
+            kshape: stroke.kshape
         ))
     case .text(let box):
         var matrix = box.matrix
@@ -146,7 +148,8 @@ public func recolorElement(_ element: Element, _ color: Rgba) -> Element? {
             cap: stroke.cap,
             dashes: stroke.dashes,
             fn: stroke.fn,
-            ts: stroke.ts
+            ts: stroke.ts,
+            kshape: stroke.kshape
         ))
     case .text(let box):
         return .text(TextBox(
@@ -227,7 +230,8 @@ public func transformElement(_ element: Element, _ t: Matrix) -> Element? {
             cap: stroke.cap,
             dashes: stroke.dashes,
             fn: stroke.fn,
-            ts: stroke.ts
+            ts: stroke.ts,
+            kshape: stroke.kshape
         ))
     case .text(let box):
         return .text(TextBox(
@@ -292,7 +296,8 @@ public func setStrokeWidth(_ element: Element, _ width: Double) -> Element? {
         cap: stroke.cap,
         dashes: stroke.dashes,
         fn: stroke.fn,
-        ts: stroke.ts
+        ts: stroke.ts,
+        kshape: stroke.kshape
     ))
 }
 
@@ -351,7 +356,8 @@ public func scaleElement(
             cap: stroke.cap,
             dashes: stroke.dashes,
             fn: stroke.fn,
-            ts: stroke.ts
+            ts: stroke.ts,
+            kshape: stroke.kshape
         ))
     case .text(let box):
         var matrix = box.matrix

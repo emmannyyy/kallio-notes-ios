@@ -30,6 +30,35 @@ final class SelectionController {
     private var live: Live?
     private var renderBaseline = 0
     private let recognizer = SelectionGestureRecognizer()
+    /// Hardware keyboard modifiers held during the current drag (Alt frees snapping, Shift is strict 15°).
+    var modifiers: UIKeyModifierFlags = []
+
+    // MARK: Shape edit handles (SHP-12..17, kallio-qa specs/shape-edit-handles.md)
+
+    /// SHP-12: one editable shape shows its own handles ("Points") or the 8 resize squares ("Box").
+    private(set) var pointsMode = true
+    /// SHP-17: the handles were opened by a finger tap while Pen/Highlighter/Shapes stays the tool.
+    private(set) var tempEdit = false
+    private var handleDrag: HandleDrag?
+    /// The last stroke read as a shape, so painting a frame doesn't re-run detection.
+    private var shapeCache: (stroke: Stroke, shape: EditableShape?)?
+    /// Half of the 44 pt touch target around each shape handle (spec §4).
+    static let shapeHandleHit = 22.0
+    /// §2: a tap on the selected shape's body toggles Points/Box; moving counts past 6 screen pt.
+    static let shapeTapSlop = 6.0
+
+    /// A shape handle being dragged. The stroke is left out of the tiles once the pointer moves
+    /// and the edited shape is drawn live on the chrome; pointer-up records one in-place edit.
+    private struct HandleDrag {
+        /// The stroke and shape as they were at pointer-down: every move is computed from these.
+        var stroke: Stroke
+        var shape: EditableShape
+        var handle: ShapeHandle
+        var index: Int
+        /// The edited stroke so far (nil until the pointer moves).
+        var live: Stroke?
+        var lifted: Bool
+    }
 
     private struct Gesture {
         var page: Int
@@ -66,11 +95,13 @@ final class SelectionController {
         recognizer.onLock = { [weak canvas] down in
             canvas?.lockPage(down)
         }
-        recognizer.accepts = { [weak canvas] touch in
+        recognizer.accepts = { [weak canvas, weak self] touch in
             guard let canvas, !canvas.spacePanHeld else { return false }
             let point = touch.location(in: canvas.view)
-            guard let hit = canvas.view.hitTest(point, with: nil) else { return true }
-            return !canvas.touchIsChrome(hit)
+            if let hit = canvas.view.hitTest(point, with: nil), canvas.touchIsChrome(hit) { return false }
+            // SHP-17: while drawing, the recogniser listens only for a contact on a shape handle.
+            if canvas.editorTool != .select { return self?.handleHit(screen: point) ?? false }
+            return true
         }
         recognizer.rejects = { [weak canvas] touch in
             canvas?.palm.shouldReject(touch) ?? false
@@ -89,6 +120,7 @@ final class SelectionController {
         bar.onRotate = { [weak self] in self?.rotateBy90() }
         bar.onRecolour = { [weak self] in self?.recolour() }
         bar.onDelete = { [weak self] in self?.delete() }
+        bar.onEditPoints = { [weak self] in self?.togglePointsMode() }
         sprite.actions = NoAnimation.actions
         sprite.contentsGravity = .resize
     }
@@ -101,12 +133,201 @@ final class SelectionController {
         }
     }
 
+    // MARK: - Shape edit (SHP-12..17)
+
+    /// The selected stroke when exactly one editable shape is selected (SHP-12), else nil.
+    func editableOf(_ sel: Selection?) -> (stroke: Stroke, shape: EditableShape, index: Int)? {
+        guard let sel, sel.indexes.count == 1, let canvas,
+              let page = canvas.document.pages[safe: sel.pageIndex],
+              let layer = page.layers[safe: sel.layerIndex],
+              case .stroke(let stroke)? = layer.elements[safe: sel.indexes[0]] else { return nil }
+        let shape: EditableShape?
+        if let cached = shapeCache, cached.stroke === stroke {
+            shape = cached.shape
+        } else {
+            shape = readShape(stroke)
+            shapeCache = (stroke, shape)
+        }
+        guard let shape else { return nil }
+        return (stroke, shape, sel.indexes[0])
+    }
+
+    /// The shape whose handles show now: one editable shape in Points mode (or a finger-tap edit).
+    func activeShape(_ sel: Selection?) -> EditableShape? {
+        guard pointsMode || tempEdit else { return nil }
+        return editableOf(sel)?.shape
+    }
+
+    /// SHP-17: handles opened by a finger tap while Pen/Highlighter/Shapes stays the tool.
+    var shapeEditOpen: Bool {
+        tempEdit && selection != nil && canvas?.editorTool != .select
+    }
+
+    /// The shape handle under a page point of the selection's page (a 44 pt target), if any.
+    func shapeHandle(page: Int, x: Double, y: Double) -> ShapeHandle? {
+        guard let canvas, let sel = selection, sel.pageIndex == page, let shape = activeShape(sel) else { return nil }
+        let zoom = max(Double(canvas.scrollView.zoomScale), 0.15)
+        return handleAt(shapeHandles(shape), x, y, radius: Self.shapeHandleHit / zoom)
+    }
+
+    /// Is a shape handle under this point of the canvas view (Select tool or an open finger-tap edit)?
+    func handleHit(screen: CGPoint) -> Bool {
+        guard let canvas, canvas.editorTool == .select || shapeEditOpen,
+              let page = canvas.pageView(atScreen: screen) else { return false }
+        let point = canvas.pagePointOnPage(screen, page)
+        return shapeHandle(page: page.index, x: Double(point.x), y: Double(point.y)) != nil
+    }
+
+    /// SHP-12: Points ↔ Box (the action-bar button and a tap on the body). No undo step.
+    func togglePointsMode() {
+        guard editableOf(selection) != nil else { return }
+        pointsMode.toggle()
+        refreshChrome()
+        canvas?.publishDebug()
+    }
+
+    /// SHP-17: a finger tap while drawing. On an editable shape it opens that shape's handles and
+    /// the tool stays; elsewhere it closes an open edit. True when it opened one.
+    @discardableResult
+    func openShapeEdit(page: Int, x: Double, y: Double) -> Bool {
+        guard let canvas, canvas.editorTool != .select else { return false }
+        if let picked = tapPick(page: page, x: x, y: y), editableOf(picked) != nil {
+            tempEdit = true
+            setSelection(picked)
+            pointsMode = true
+            recognizer.isEnabled = true
+            refreshChrome()
+            canvas.publishDebug()
+            return true
+        }
+        if shapeEditOpen { clear() }
+        return false
+    }
+
+    /// Close a finger-tap edit (a pen down elsewhere, a tool change). Nothing when none is open.
+    func closeShapeEdit() {
+        guard tempEdit else { return }
+        clear()
+    }
+
+    /// Test hook: the shown shape handles (page and window points) and the mode.
+    func shapeEditFacts() -> [String: Any] {
+        let editable = editableOf(selection)
+        let shape = activeShape(selection)
+        var handles: [[String: Any]] = []
+        if let canvas, let sel = selection, let shape, let pageView = canvas.scrollView.pageViews[safe: sel.pageIndex] {
+            for handle in shapeHandles(shape) {
+                let screen = pageView.convert(CGPoint(x: handle.x, y: handle.y), to: nil)
+                handles.append([
+                    "id": handle.id, "role": handle.role.rawValue,
+                    "px": handle.x, "py": handle.y,
+                    "sx": Double(screen.x), "sy": Double(screen.y),
+                ])
+            }
+        }
+        return [
+            "mode": editable == nil ? "none" : (shape != nil ? "points" : "box"),
+            "temp": shapeEditOpen,
+            "kind": editable?.shape.kind.rawValue ?? "",
+            "handles": handles,
+            "barVisible": !bar.isHidden,
+            "barCoversHandles": barCoversHandles(handles),
+            "editPointsButton": !bar.editPointsHidden,
+        ]
+    }
+
+    private func barCoversHandles(_ handles: [[String: Any]]) -> Bool {
+        guard !bar.isHidden, let window = bar.window else { return false }
+        let frame = bar.convert(bar.bounds, to: window).insetBy(dx: -6, dy: -6)
+        return handles.contains { handle in
+            guard let x = handle["sx"] as? Double, let y = handle["sy"] as? Double else { return false }
+            return frame.contains(CGPoint(x: x, y: y))
+        }
+    }
+
+    /// Drag the grabbed shape handle to the pointer (SHP-13..15); the shape redraws live.
+    private func moveHandle(_ gesture: Gesture, page: Int, x: Double, y: Double, screen: Double) {
+        guard var drag = handleDrag, let sel = selection, let canvas, page == gesture.page else { return }
+        if !drag.lifted {
+            if screen < 1 { return }
+            hideForHandleDrag(sel, stroke: drag.stroke)
+            drag.lifted = true
+        }
+        // The handle keeps its offset from where the pointer landed, so it never jumps.
+        let to = Pt(x: drag.handle.x + x - gesture.x, y: drag.handle.y + y - gesture.y)
+        let options = ShapeDragOptions(
+            zoom: Double(canvas.scrollView.zoomScale),
+            snap: !modifiers.contains(.alternate),
+            strict: modifiers.contains(.shift)
+        )
+        let next = dragHandle(drag.shape, drag.handle.id, to: to, options)
+        let live = strokeWithShape(drag.stroke, next)
+        drag.live = live
+        handleDrag = drag
+        noteMove()
+        chrome.state.box = elementBox(.stroke(live), measure: measureTextBox) ?? chrome.state.box
+        chrome.state.shape = SelectionChromeView.ShapeChrome(
+            handles: shapeHandles(next), active: drag.handle.id, live: live, knob: false
+        )
+        bar.isHidden = true
+    }
+
+    /// Leave the stroke out of the tiles under it; the chrome draws the edited one instead.
+    private func hideForHandleDrag(_ sel: Selection, stroke: Stroke) {
+        guard let canvas, let pageView = canvas.scrollView.pageViews[safe: sel.pageIndex],
+              let box = elementBox(.stroke(stroke), measure: measureTextBox) else { return }
+        canvas.rasterizer.cancelPage(sel.pageIndex)
+        let region = expandBox(box, 12 + stroke.width)
+        let omitted = PageSnapshot(page: pageView.page, omitting: sel.layerIndex, indexes: Set(sel.indexes))
+        _ = canvas.renderTilesNow(pageIndex: sel.pageIndex, indexes: tileIndexes(pageView, intersecting: region), snapshot: omitted)
+    }
+
+    /// End a handle drag: record `result` as one in-place edit (same element, z-order, layer and
+    /// style; one undo step), or put the original back when it is nil or unchanged (§6).
+    private func endHandleDrag(_ drag: HandleDrag, result: Stroke?) {
+        guard let canvas, let sel = selection else { return }
+        let pad = drag.stroke.width + 4
+        let oldBox = elementBox(.stroke(drag.stroke), measure: measureTextBox).map { expandBox($0, pad) }
+        let before = drag.stroke.points.map { Pt(x: $0.x, y: $0.y) }
+        let current = canvas.document.pages[safe: sel.pageIndex]?.layers[safe: sel.layerIndex]?.elements[safe: drag.index]
+        let stillThere: Bool
+        if case .stroke(let stroke)? = current { stillThere = stroke === drag.stroke } else { stillThere = false }
+        if let result, stillThere, !samePoints(result.points.map { Pt(x: $0.x, y: $0.y) }, before, eps: 1e-6) {
+            do {
+                let edit = try replaceElement(
+                    canvas.document, pageIndex: sel.pageIndex, layerIndex: sel.layerIndex, index: drag.index, next: .stroke(result)
+                )
+                canvas.coordinator.push([edit])
+            } catch {}
+            let newBox = elementBox(.stroke(result), measure: measureTextBox).map { expandBox($0, pad) }
+            // The shape stays selected, handles refreshed, so several drags in a row work.
+            finishEdit(pages: [sel.pageIndex], boxes: [oldBox, newBox].compactMap { $0 })
+            cachedBox = unionBox(boxes(of: sel))
+            refreshChrome()
+            return
+        }
+        if drag.lifted {
+            finishEdit(pages: [sel.pageIndex], boxes: oldBox.map { [$0] } ?? [])
+        }
+        refreshChrome()
+    }
+
+
     func show(_ next: Selection) {
         setSelection(next)
     }
 
     func clear() {
         dropSprite()
+        if let drag = handleDrag {
+            handleDrag = nil
+            endHandleDrag(drag, result: nil)
+        }
+        if tempEdit {
+            tempEdit = false
+            recognizer.isEnabled = canvas?.editorTool == .select
+        }
+        pointsMode = true
         selection = nil
         cachedBox = nil
         gesture = nil
@@ -120,6 +341,24 @@ final class SelectionController {
         guard let canvas, canvas.document.pages.indices.contains(page) else { return }
         canvas.noteWorkingPage(page)
         if live != nil { cancel() }
+        if let stale = handleDrag {
+            handleDrag = nil
+            endHandleDrag(stale, result: nil)
+        }
+        // Shape handles first (handle > rotate > body, §4), with the Select tool or a finger-tap edit.
+        if canvas.editorTool == .select || shapeEditOpen,
+           let grabbed = shapeHandle(page: page, x: x, y: y),
+           let editable = editableOf(selection) {
+            handleDrag = HandleDrag(
+                stroke: editable.stroke, shape: editable.shape, handle: grabbed, index: editable.index, live: nil, lifted: false
+            )
+            gesture = Gesture(
+                page: page, x: x, y: y, screenX: screenX, screenY: screenY,
+                kind: "vertex", points: [Pt(x: x, y: y)], handle: nil, origin: nil, pivot: nil, startAngle: nil
+            )
+            chrome.state.shape?.active = grabbed.id
+            return
+        }
         var kind = "tap"
         var handle: String?
         var origin: Box?
@@ -162,10 +401,16 @@ final class SelectionController {
     func pointerMove(page: Int, x: Double, y: Double, screenX: Double, screenY: Double) {
         guard var gesture else { return }
         let screen = hypot(screenX - gesture.screenX, screenY - gesture.screenY)
+        if gesture.kind == "vertex" {
+            moveHandle(gesture, page: page, x: x, y: y, screen: screen)
+            return
+        }
         if gesture.kind == "move" || gesture.kind == "resize" || gesture.kind == "rotate" {
             guard let sel = selection, let origin = gesture.origin else { return }
             if live == nil {
-                if screen < 3 { return }
+                // A shape's body must travel past 6 pt before it moves, so a tap toggles Points/Box (§2).
+                let slop = gesture.kind == "move" && editableOf(sel) != nil ? Self.shapeTapSlop : 3
+                if screen < slop { return }
                 lift(sel, box: origin)
             }
             guard var live else { return }
@@ -208,6 +453,12 @@ final class SelectionController {
     }
 
     func pointerUp(cancel: Bool) {
+        if let drag = handleDrag, self.gesture?.kind == "vertex" {
+            self.gesture = nil
+            handleDrag = nil
+            endHandleDrag(drag, result: cancel ? nil : drag.live)
+            return
+        }
         let gesture = self.gesture
         let live = self.live
         self.gesture = nil
@@ -232,6 +483,11 @@ final class SelectionController {
                 let picked = tapPick(page: gesture.page, x: gesture.x, y: gesture.y)
                 if let picked, picked.layerIndex == sel.layerIndex, !sel.indexes.contains(picked.indexes[0]) {
                     setSelection(picked)
+                    return
+                }
+                // SHP-12: a tap on the selected shape's body switches Points ↔ Box (no undo step).
+                if editableOf(sel) != nil {
+                    togglePointsMode()
                     return
                 }
             }
@@ -718,6 +974,12 @@ final class SelectionController {
     }
 
     private func setSelection(_ next: Selection?) {
+        // A newly selected shape always starts in Points mode (SHP-12); a kept one keeps its mode.
+        if next != selection { pointsMode = true }
+        if next == nil, tempEdit {
+            tempEdit = false
+            recognizer.isEnabled = canvas?.editorTool == .select
+        }
         selection = next
         cachedBox = next.flatMap { unionBox(boxes(of: $0)) }
         if let page = next?.pageIndex { canvas?.noteWorkingPage(page) }
@@ -731,6 +993,7 @@ final class SelectionController {
         chrome.state.dy = 0
         chrome.state.rotation = nil
         chrome.state.scale = nil
+        chrome.state.shape = nil
         guard let canvas, let selection else {
             cachedBox = nil
             chrome.state.box = nil
@@ -749,9 +1012,16 @@ final class SelectionController {
         showChrome(on: selection.pageIndex)
         chrome.state.zoom = canvas.scrollView.zoomScale
         chrome.state.box = box
+        if let shape = activeShape(selection) {
+            chrome.state.shape = SelectionChromeView.ShapeChrome(
+                handles: shapeHandles(shape), active: handleDrag?.handle.id, live: nil, knob: !shapeEditOpen
+            )
+        }
+        bar.setEditPoints(visible: editableOf(selection) != nil, active: pointsMode)
         placeBar(page: selection.pageIndex, box: box)
         bar.setPasteEnabled(!board.isEmpty || ClipboardService.shared.hasExternalPasteContent)
-        bar.isHidden = false
+        // A finger-tap edit while drawing shows only the handles (the tool stays Pen).
+        bar.isHidden = shapeEditOpen
     }
 
     private func showChrome(on page: Int) {
@@ -769,9 +1039,16 @@ final class SelectionController {
         guard let canvas, let pageView = canvas.scrollView.pageViews[safe: page] else { return }
         let size = bar.sizeThatFits(.zero)
         let anchor = pageView.convert(CGPoint(x: box.minX, y: box.minY), to: canvas.view)
-        var frame = CGRect(x: anchor.x, y: anchor.y - size.height - 6, width: min(size.width, canvas.view.bounds.width - 16), height: size.height)
+        var frame = CGRect(x: anchor.x, y: anchor.y - size.height - 10, width: min(size.width, canvas.view.bounds.width - 16), height: size.height)
         frame.origin.x = min(max(8, frame.origin.x), canvas.view.bounds.width - frame.width - 8)
-        frame.origin.y = max(canvas.view.safeAreaInsets.top + EditorToolbar.barHeight + 4, frame.origin.y)
+        let top = canvas.view.safeAreaInsets.top + EditorToolbar.barHeight + 4
+        if frame.origin.y < top {
+            // Never cover the selection (SHP-12: its shape handles). Above would leave the visible
+            // area, so sit below it, clear of the rotate handle.
+            let bottom = pageView.convert(CGPoint(x: box.minX, y: box.maxY), to: canvas.view)
+            let below = bottom.y + 52
+            frame.origin.y = below + size.height <= canvas.view.bounds.height - canvas.view.safeAreaInsets.bottom - 4 ? below : top
+        }
         bar.frame = frame
         canvas.view.bringSubviewToFront(bar)
     }
@@ -803,7 +1080,9 @@ final class SelectionController {
         let inner = min(radius, min(box.maxX - box.minX, box.maxY - box.minY) / 4)
         var best: String?
         var bestD = Double.infinity
-        for handle in selectionHandles(box, zoom: z) {
+        // Points mode shows the shape's own handles instead of the resize squares.
+        let squares = activeShape(sel) == nil ? selectionHandles(box, zoom: z) : []
+        for handle in squares {
             let d = hypot(handle.x - x, handle.y - y)
             let limit = inside ? inner : radius
             if d <= limit && d < bestD {
@@ -814,7 +1093,6 @@ final class SelectionController {
         let knob = Pt(x: (box.minX + box.maxX) / 2, y: box.maxY + 34 / z)
         let d = hypot(knob.x - x, knob.y - y)
         if d <= radius && d < bestD { best = "rotate" }
-        _ = sel
         return best
     }
 
@@ -1065,7 +1343,10 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
     }
 
     private func send(_ touch: UITouch, down: Bool) {
-        let screen = touch.location(in: view)
+        // The down lands where the contact began (a finger arms only after it has moved a little),
+        // so a grabbed shape handle follows the whole drag (SHP-13).
+        let screen = down ? beganPoint : touch.location(in: view)
+        controller?.modifiers = modifierFlags
         guard let located = locate?(screen) else { return }
         if down {
             controller?.pointerDown(page: located.0, x: located.1, y: located.2, screenX: screen.x, screenY: screen.y)

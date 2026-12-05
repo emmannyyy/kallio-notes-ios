@@ -64,20 +64,26 @@ public func constrainEnd(_ kind: ShapeKind, _ a: Pt, _ b: Pt) -> Pt {
     return Pt(x: a.x + cos(angle) * len, y: a.y + sin(angle) * len)
 }
 
-private func arrowHead(_ tip: Pt, _ from: Pt, _ width: Double) -> (Pt, Pt) {
-    let len = hypot(tip.x - from.x, tip.y - from.y)
-    let head = min(max(7 + width * 3, len * 0.18), len * 0.45)
+/// The two wings of an arrow head at `tip` for a shaft coming from `from`: `head` long, each
+/// `alpha` radians off the shaft. Also used to regenerate a head after an endpoint drag (SHP-13).
+public func arrowWings(_ tip: Pt, _ from: Pt, _ head: Double, _ alpha: Double) -> (Pt, Pt) {
     let angle = atan2(tip.y - from.y, tip.x - from.x)
     return (
         Pt(
-            x: tip.x - head * cos(angle - headAngle),
-            y: tip.y - head * sin(angle - headAngle)
+            x: tip.x - head * cos(angle - alpha),
+            y: tip.y - head * sin(angle - alpha)
         ),
         Pt(
-            x: tip.x - head * cos(angle + headAngle),
-            y: tip.y - head * sin(angle + headAngle)
+            x: tip.x - head * cos(angle + alpha),
+            y: tip.y - head * sin(angle + alpha)
         )
     )
+}
+
+private func arrowHead(_ tip: Pt, _ from: Pt, _ width: Double) -> (Pt, Pt) {
+    let len = hypot(tip.x - from.x, tip.y - from.y)
+    let head = min(max(7 + width * 3, len * 0.18), len * 0.45)
+    return arrowWings(tip, from, head, headAngle)
 }
 
 public func shapePath(_ kind: ShapeKind, _ a: Pt, _ b: Pt, _ width: Double) -> [Pt] {
@@ -181,6 +187,42 @@ private func plainStroke(
 
 public let closedShapes: Set<String> = ["rect", "circle", "ellipse", "triangle", "polygon"]
 
+/// The `kshape` hint (SHP-16) a drawing tool's shape saves with, so it can be edited later
+/// (kallio-qa specs/shape-edit-handles.md §1.1). Axes and splines are not editable in v1: no hint.
+/// `kind` is a `ShapeKind` or `RecognizedKind` raw value.
+public func kshapeFor(_ kind: String) -> String? {
+    switch kind {
+    case "line": return "line"
+    case "arrow": return "arrow"
+    case "doubleArrow": return "darrow"
+    case "rect", "triangle", "polygon": return "poly"
+    case "ellipse", "circle": return "ellipse"
+    case "curve": return "curve"
+    default: return nil
+    }
+}
+
+/// The same stroke with another `kshape` hint (nil removes it).
+public func withKShape(_ stroke: Stroke, _ kshape: String?) -> Stroke {
+    Stroke(
+        tool: stroke.tool,
+        color: stroke.color,
+        width: stroke.width,
+        points: stroke.points,
+        fill: stroke.fill,
+        cap: stroke.cap,
+        dashes: stroke.dashes,
+        fn: stroke.fn,
+        ts: stroke.ts,
+        kshape: kshape
+    )
+}
+
+private func withHint(_ stroke: Stroke, _ kind: String) -> Stroke {
+    guard let hint = kshapeFor(kind) else { return stroke }
+    return withKShape(stroke, hint)
+}
+
 public func shapeFill(_ kind: String, _ fill: Double) -> Int {
     guard closedShapes.contains(kind), fill.isFinite, fill >= 0 else { return -1 }
     return max(0, min(255, Int(jsRound(fill))))
@@ -197,19 +239,24 @@ public func withFill(_ stroke: Stroke, _ fill: Int) -> Stroke {
         cap: stroke.cap,
         dashes: stroke.dashes,
         fn: stroke.fn,
-        ts: stroke.ts
+        ts: stroke.ts,
+        kshape: stroke.kshape
     )
 }
 
+/// A no-pressure stroke along `path` (hold-to-shape results); `kind` is the recognised shape, for its `kshape` hint.
 public func pathStroke(
     _ tool: DrawingTool,
     _ path: [Pt],
     _ color: Rgba,
     _ width: Double,
     _ fill: Int = -1,
-    dashes: [Double] = []
+    dashes: [Double] = [],
+    kind: String? = nil
 ) -> Stroke {
-    plainStroke(tool.rawValue, path, color, width, fill, dashes: dashes)
+    let stroke = plainStroke(tool.rawValue, path, color, width, fill, dashes: dashes)
+    guard let kind else { return stroke }
+    return withHint(stroke, kind)
 }
 
 public func splineStroke(_ points: [Pt], _ color: Rgba, _ width: Double, dashes: [Double] = []) -> Stroke {
@@ -224,8 +271,8 @@ public func highlightStroke(
     _ width: Double,
     dashes: [Double] = []
 ) -> Stroke {
-    if kind == .line { return plainStroke("highlighter", [a, b], color, width, dashes: dashes) }
-    return plainStroke("highlighter", shapePath(.rect, a, b, width), color, 0.5, highlightFill)
+    if kind == .line { return withHint(plainStroke("highlighter", [a, b], color, width, dashes: dashes), "line") }
+    return withHint(plainStroke("highlighter", shapePath(.rect, a, b, width), color, 0.5, highlightFill), "rect")
 }
 
 public func shapeStroke(
@@ -237,7 +284,10 @@ public func shapeStroke(
     _ fill: Double = -1,
     dashes: [Double] = []
 ) -> Stroke {
-    plainStroke("pen", shapePath(kind, a, b, width), color, width, shapeFill(kind.rawValue, fill), dashes: dashes)
+    withHint(
+        plainStroke("pen", shapePath(kind, a, b, width), color, width, shapeFill(kind.rawValue, fill), dashes: dashes),
+        kind.rawValue
+    )
 }
 
 public func isShapeLargeEnough(_ a: Pt, _ b: Pt) -> Bool {

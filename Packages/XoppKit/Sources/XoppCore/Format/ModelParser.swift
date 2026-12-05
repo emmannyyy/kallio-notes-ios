@@ -132,7 +132,8 @@ public func parseStroke(_ el: XmlElement) throws -> Stroke {
         cap: parseCap(el.value(forAttribute: "capStyle")),
         dashes: parseLineStyle(el.value(forAttribute: "style")),
         fn: el.value(forAttribute: "fn"),
-        ts: el.value(forAttribute: "ts")
+        ts: el.value(forAttribute: "ts"),
+        kshape: el.value(forAttribute: "kshape")
     )
 }
 

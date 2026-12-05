@@ -112,6 +112,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     /// When the ink path last handled a contact on tape (the finger tap recogniser then skips it).
     var tapeInkTouchAt: CFTimeInterval = 0
     let tapeTap = UITapGestureRecognizer()
+    /// SHP-17: a one-finger tap on a shape while drawing opens its handles (the tool stays).
+    let shapeTap = UITapGestureRecognizer()
+    var shapeTapBeganAt: TimeInterval = 0
+    /// UI tests: the saved file's page-1 strokes, read back after `debug-save-read`.
+    var savedShapeFacts: [[String: Any]] = []
+    var savedShapeReads = 0
     var lastAppendMessage = ""
     let findIndex = FindIndex()
     var findState = FindState()
@@ -155,6 +161,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     private let exportButton = UIButton(type: .system)
     private let printButton = UIButton(type: .system)
     private let debugDrawButton = UIButton(type: .system)
+    #if DEBUG || XW_TEST_HOOKS
+    private let saveReadButton = UIButton(type: .system)
+    #endif
     private let shareButton = UIButton(type: .system)
     private let missingLabel = UILabel()
     /// Own strip under the toolbar for the missing-PDF reminder. The canvas is inset below it.
@@ -285,6 +294,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         installFind()
         installRead()
         installTape()
+        installShapeTap()
         loadBookmarks()
         if session != nil {
             missingPdfName = session?.missingPdf
@@ -328,6 +338,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === shapeTap {
+            shapeTapBeganAt = touch.timestamp
+            return true
+        }
         guard gestureRecognizer === dismissToolbarFocusTap else { return true }
         if findBar.field.isFirstResponder {
             return !findBar.point(inside: touch.location(in: findBar), with: nil)
@@ -343,6 +357,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     ) -> Bool {
         // The Read tap never takes a tap away from another tool's recogniser.
         gestureRecognizer === dismissToolbarFocusTap || gestureRecognizer === readTap || gestureRecognizer === tapeTap
+            || gestureRecognizer === shapeTap
     }
 
     @objc private func settingsDidChange() {
@@ -1094,6 +1109,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         forceRerenderButton.frame = CGRect(x: 446, y: chromeY, width: 108, height: 32)
         ghostButton.frame = CGRect(x: 560, y: chromeY, width: 72, height: 32)
         memoryButton.frame = CGRect(x: 640, y: chromeY, width: 88, height: 32)
+        #if DEBUG || XW_TEST_HOOKS
+        saveReadButton.frame = CGRect(x: 736, y: chromeY, width: 96, height: 32)
+        #endif
         hud.label.frame = CGRect(x: 12, y: chromeY + 40, width: min(460, width - 24), height: 62)
         let rightChromeY = width < 980 ? chromeY + 40 : chromeY
         exportButton.frame = CGRect(x: width - 250, y: rightChromeY, width: 112, height: 32)
@@ -1358,6 +1376,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "highlighterWidth": highlighterWidth,
             "highlighterStyle": highlighterStyle.rawValue,
             "strokeFacts": strokeFacts(),
+            "shapeEdit": selection?.shapeEditFacts() ?? [:],
+            "shapeHints": shapeHints(),
+            "savedShapes": savedShapeFacts,
+            "savedReads": savedShapeReads,
             "rulerOn": rulerController?.isOn ?? false,
             "rulerX": rulerController?.model?.x ?? -1,
             "rulerY": rulerController?.model?.y ?? -1,
@@ -1587,6 +1609,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         style(shareButton, title: "Share", identifier: "share-xopp", action: #selector(shareNotebook))
         style(debugDrawButton, title: "Draw", identifier: "debug-draw", action: #selector(debugDraw))
         debugDrawButton.isHidden = !debug.uiTest
+        #if DEBUG || XW_TEST_HOOKS
+        style(saveReadButton, title: "Save+read", identifier: "debug-save-read", action: #selector(debugSaveRead))
+        saveReadButton.isHidden = !debug.uiTest || LaunchArgs.current.contains("-xwHideDebugChrome")
+        view.addSubview(saveReadButton)
+        #endif
         missingLabel.accessibilityIdentifier = "missing-pdf"
         missingLabel.font = .systemFont(ofSize: 13)
         missingLabel.textColor = .label
@@ -2442,6 +2469,33 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
     }
 
+    #if DEBUG || XW_TEST_HOOKS
+    /// UI tests (SHP-13..16): save now, read the file back from disk, and publish its page-1
+    /// strokes (points and `kshape`) as `savedShapes`.
+    @objc private func debugSaveRead() {
+        Task { @MainActor in
+            await self.ensureSession()
+            self.session?.noteEdit()
+            _ = await self.session?.saveAndWait()
+            self.session?.readSaved { opened in
+                var rows: [[String: Any]] = []
+                for layer in opened?.pages.first?.layers ?? [] {
+                    for element in layer.elements {
+                        guard case .stroke(let stroke) = element else { continue }
+                        rows.append([
+                            "kshape": stroke.kshape ?? "",
+                            "points": stroke.points.flatMap { [$0.x, $0.y] },
+                        ])
+                    }
+                }
+                self.savedShapeFacts = rows
+                self.savedShapeReads += 1
+                self.publishDebug()
+            }
+        }
+    }
+    #endif
+
     @objc private func debugDraw() {
         let pageIndex = min(1, document.pages.count - 1)
         let stroke = Stroke(
@@ -2688,6 +2742,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if args.contains("-xwWhiteboard") {
             return whiteboardDocument()
         }
+        if let index = args.firstIndex(of: "-xwShapeFixture"), args.indices.contains(index + 1) {
+            return shapeFixtureDocument(args[index + 1])
+        }
         if args.contains("-xwBlank") {
             return blankLinedDocument()
         }
@@ -2712,6 +2769,30 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         #endif
         return milestoneLinedDocument()
+    }
+
+    /// UI tests and screenshots (SHP-12..16): editable shapes on a blank lined page.
+    /// `legacy-rect` is a Shapes-tool rectangle saved before the `kshape` hint existed (no hint);
+    /// `shots` holds a hinted triangle, an ellipse and a curve for the Points-mode screenshots.
+    static func shapeFixtureDocument(_ name: String) -> XoppDocument {
+        let doc = blankLinedDocument()
+        let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        var elements: [Element] = []
+        switch name {
+        case "legacy-rect":
+            elements.append(.stroke(withKShape(shapeStroke(.rect, Pt(x: 160, y: 420), Pt(x: 360, y: 540), ink, 2.26), nil)))
+        case "shots":
+            // High on the page, so all three fit on screen at fit-width zoom in landscape too.
+            let tri = [Pt(x: 60, y: 200), Pt(x: 220, y: 90), Pt(x: 250, y: 260), Pt(x: 60, y: 200)]
+            elements.append(.stroke(pathStroke(.pen, tri, ink, 2.26, kind: "triangle")))
+            elements.append(.stroke(shapeStroke(.ellipse, Pt(x: 290, y: 100), Pt(x: 500, y: 240), Rgba(r: 0xdc, g: 0x26, b: 0x26), 2.26)))
+            let curve = curvePoints(Pt(x: 80, y: 380), Pt(x: 260, y: 300), Pt(x: 470, y: 380))
+            elements.append(.stroke(pathStroke(.pen, curve, Rgba(r: 0x16, g: 0xa3, b: 0x4a), 2.26, kind: "curve")))
+        default:
+            break
+        }
+        if !elements.isEmpty { _ = try? insertElements(doc, pageIndex: 0, elements: elements) }
+        return doc
     }
 
     /// UI tests and screenshots: a small mind map near the start and one idea far out.

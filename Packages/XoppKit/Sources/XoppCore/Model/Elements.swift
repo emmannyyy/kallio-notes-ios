@@ -66,6 +66,9 @@ public final class Stroke: Equatable, Sendable {
     public let dashes: [Double]
     public let fn: String?
     public let ts: String?
+    /// Shape edit hint (SHP-16): `line|arrow|darrow|poly|ellipse|curve`, written as the optional
+    /// `kshape` attribute. Xournal++ ignores it; kept as read (unknown values too) and written back.
+    public let kshape: String?
     /// Point box, computed once in `init`. Empty strokes have none.
     public let bounds: StrokeBounds?
 
@@ -78,7 +81,8 @@ public final class Stroke: Equatable, Sendable {
         cap: CapStyle = .round,
         dashes: [Double] = [],
         fn: String? = nil,
-        ts: String? = nil
+        ts: String? = nil,
+        kshape: String? = nil
     ) {
         self.tool = tool
         self.color = color
@@ -89,6 +93,7 @@ public final class Stroke: Equatable, Sendable {
         self.dashes = dashes
         self.fn = fn
         self.ts = ts
+        self.kshape = kshape
         let box: StrokeBounds?
         if let first = points.first {
             var minX = first.x
@@ -122,6 +127,7 @@ public final class Stroke: Equatable, Sendable {
                 && lhs.dashes == rhs.dashes
                 && lhs.fn == rhs.fn
                 && lhs.ts == rhs.ts
+                && lhs.kshape == rhs.kshape
         )
     }
 }

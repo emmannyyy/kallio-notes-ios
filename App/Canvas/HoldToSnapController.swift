@@ -20,6 +20,8 @@ final class HoldToSnapController {
     private(set) var snapped = false
     private(set) var kind: RecognizedKind?
     private var origin: Pt?
+    /// SHP-15: a snapped curve, whose end keeps following the held pen.
+    private var curve: QuadCurve?
 
     func reset() {
         timer?.invalidate()
@@ -28,6 +30,7 @@ final class HoldToSnapController {
         snapped = false
         kind = nil
         origin = nil
+        curve = nil
     }
 
     /// Drop a timer that has not fired. A shape that already snapped stays snapped.
@@ -50,9 +53,16 @@ final class HoldToSnapController {
         self.timer = timer
     }
 
-    /// After a snap, only a line keeps following the pen.
+    /// After a snap, a line keeps following the pen; so does a curve's end, keeping its bend
+    /// relative to the chord (SHP-15, spec §5).
     func follow(to point: Pt) {
-        guard snapped, kind == .line, let origin else { return }
+        guard snapped else { return }
+        if kind == .curve, let curve {
+            guard hypot(point.x - curve.p0.x, point.y - curve.p0.y) > 1e-6 else { return }
+            pipeline?.lockToPath(curvePoints(curveWithEnds(curve, curve.p0, point)))
+            return
+        }
+        guard kind == .line, let origin else { return }
         let line = snappedLine(origin, point)
         pipeline?.lockToPath([line.0, line.1])
     }
@@ -66,6 +76,7 @@ final class HoldToSnapController {
         snapped = true
         kind = recognized.kind
         origin = recognized.path[0]
+        curve = recognized.curve
         pipeline.lockToPath(recognized.path)
         Haptics.fire(.snap, in: feedbackView, at: hold)
         onSnap?()
