@@ -1040,11 +1040,8 @@ extension CanvasViewController {
             eraser.cancel()
         }
         if inkGesture == .laser {
-            if penDown {
-                laserController.end()
-            } else {
-                laserController.cancelActive()
-            }
+            // TLS-01 rule 7: drop only the cancelled stroke; the rest of the session starts its grace now.
+            laserController.cancelActive()
         }
         if inkGesture == .ruler { rulerController.endDrag() }
         if inkGesture == .read { readCancelled() }
