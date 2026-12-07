@@ -573,7 +573,7 @@ final class LatexController: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let canvas, dialog.isHidden else { return false }
+        guard let canvas, dialog.isHidden, canvas.ribbons.claims(touch) == nil else { return false }
         let point = touch.location(in: canvas.view)
         guard let hit = canvas.view.hitTest(point, with: nil) else { return true }
         return !canvas.touchIsChrome(hit)

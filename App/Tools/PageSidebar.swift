@@ -285,7 +285,7 @@ final class PageSidebar: UIView, UICollectionViewDataSource, UICollectionViewDel
 private final class PageThumbCell: UICollectionViewCell {
     private let imageView = UIImageView()
     private let caption = UILabel()
-    private let mark = UILabel()
+    private let mark = HangingRibbon()
     private let menuButton = UIButton(type: .system)
     var menu: UIMenu? {
         didSet {
@@ -306,13 +306,6 @@ private final class PageThumbCell: UICollectionViewCell {
         caption.font = .systemFont(ofSize: 13, weight: .medium)
         caption.textColor = BarChrome.ink
         caption.textAlignment = .center
-        mark.text = "Bookmarked"
-        mark.font = .systemFont(ofSize: 10, weight: .semibold)
-        mark.textColor = BarChrome.onAccent
-        mark.backgroundColor = BarChrome.accent
-        mark.textAlignment = .center
-        mark.layer.cornerRadius = 5
-        mark.clipsToBounds = true
         mark.isHidden = true
         menuButton.setTitle("⋯", for: .normal)
         menuButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .bold)
@@ -330,7 +323,8 @@ private final class PageThumbCell: UICollectionViewCell {
         imageView.frame = CGRect(x: 8, y: 8, width: contentView.bounds.width - 16, height: contentView.bounds.height - 52)
         caption.frame = CGRect(x: 8, y: contentView.bounds.height - 40, width: 48, height: 32)
         menuButton.frame = CGRect(x: contentView.bounds.width - 48, y: contentView.bounds.height - 44, width: 44, height: 44)
-        mark.frame = CGRect(x: 56, y: contentView.bounds.height - 34, width: max(0, contentView.bounds.width - 108), height: 20)
+        // Hangs from the thumbnail's top-right corner.
+        mark.frame = CGRect(x: imageView.frame.maxX - 24, y: imageView.frame.minY, width: 16, height: 26)
     }
 
     func setImage(_ image: CGImage?) {
@@ -354,6 +348,35 @@ private final class PageThumbCell: UICollectionViewCell {
     }
 }
 
+/// A filled red ribbon with a notched end: "this page is bookmarked".
+private final class HangingRibbon: UIView {
+    private let shape = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        shape.fillColor = PageRibbonController.red.cgColor
+        shape.strokeColor = UIColor.white.cgColor
+        shape.lineWidth = 1
+        layer.addSublayer(shape)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let path = UIBezierPath()
+        path.move(to: .zero)
+        path.addLine(to: CGPoint(x: bounds.width, y: 0))
+        path.addLine(to: CGPoint(x: bounds.width, y: bounds.height))
+        path.addLine(to: CGPoint(x: bounds.width / 2, y: bounds.height - 6))
+        path.addLine(to: CGPoint(x: 0, y: bounds.height))
+        path.close()
+        shape.path = path.cgPath
+    }
+}
+
 enum SidebarTab: String, CaseIterable {
     case pages
     case outline
@@ -362,7 +385,8 @@ enum SidebarTab: String, CaseIterable {
     var title: String {
         switch self {
         case .pages: return "Pages"
-        case .outline: return "Outline"
+        // PDF-09: "Contents" on screen; the raw value and identifiers keep "outline".
+        case .outline: return "Contents"
         case .bookmarks: return "Bookmarks"
         }
     }

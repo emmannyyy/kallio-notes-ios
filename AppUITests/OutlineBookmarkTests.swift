@@ -1,6 +1,8 @@
 import XCTest
 
-/// PDF-09 (PDF outline) and PDF-10 (page bookmarks) in the Pages sidebar (web Round 9.2 / 9.3).
+/// PDF-09 (Contents: the PDF's table of contents) and PDF-10 (page bookmarks): the Pages sidebar and
+/// the bookmark ribbon on each page. A pencil on the ribbon cannot be synthesised here; that it never
+/// toggles is covered by `PageRibbonTests` (XoppCore).
 final class OutlineBookmarkTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -20,10 +22,13 @@ final class OutlineBookmarkTests: XCTestCase {
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
         XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
         app.buttons["toolbar-pages"].tap()
-        app.buttons["Outline"].tap()
+        app.buttons["Contents"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
             report["sidebarTab"] as? String == "outline" && (report["outlineRows"] as? [String]) == ["Chapter 1", "Chapter 2"]
         }, debug.label)
+        XCTAssertTrue(app.staticTexts["The PDF's own table of contents. Tap a heading to go there."].exists)
+        XCTAssertEqual(app.cells["outline-1"].value as? String, "p. 2")
+        XCTAssertEqual(QAHelpers.json(debug.label)["outlineCurrent"] as? String, "Chapter 1")
 
         // Chapter 3 is nested under Chapter 1.
         app.buttons["Expand Chapter 1"].tap()
@@ -39,7 +44,7 @@ final class OutlineBookmarkTests: XCTestCase {
         app.segmentedControls["sidebar-tabs"].buttons["Pages"].tap()
         QAHelpers.openFileMenuItem(app, "Move page up")
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "page") == 1 }, debug.label)
-        app.buttons["Outline"].tap()
+        app.buttons["Contents"].tap()
         app.cells["outline-0"].tap()
         // Chapter 1 is PDF page 1, now model page 2.
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "page") == 2 }, debug.label)
@@ -48,9 +53,85 @@ final class OutlineBookmarkTests: XCTestCase {
     func testPDF09_NotebookWithoutPdfSaysSo() {
         let (app, debug) = QAHelpers.launchCanvas(blank: true)
         app.buttons["toolbar-pages"].tap()
-        app.buttons["Outline"].tap()
+        app.buttons["Contents"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["sidebarTab"] as? String == "outline" }, debug.label)
-        XCTAssertTrue(app.staticTexts["Only PDFs have an outline."].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["No contents"].waitForExistence(timeout: 3))
+        XCTAssertEqual(
+            app.staticTexts["outline-empty"].label,
+            "Contents come from a PDF's built-in table of contents. This notebook has no PDF. To mark pages yourself, use Bookmarks."
+        )
+        app.buttons["Go to Bookmarks"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["sidebarTab"] as? String == "bookmarks" }, debug.label)
+        XCTAssertTrue(app.staticTexts["No bookmarks yet"].waitForExistence(timeout: 3))
+        XCTAssertEqual(
+            app.staticTexts["bookmark-empty"].label,
+            "Tap the ribbon at the top-right corner of any page to bookmark it. Bookmarked pages show up here."
+        )
+    }
+
+    func testPDF09_PdfWithoutContentsSaysSo() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3"])
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["pdfAttached"] as? Bool) == true }, debug.label)
+        app.buttons["toolbar-pages"].tap()
+        app.buttons["Contents"].tap()
+        XCTAssertTrue(app.staticTexts["This PDF has no table of contents"].waitForExistence(timeout: 3))
+        XCTAssertEqual(
+            app.staticTexts["outline-empty"].label,
+            "Contents come from a PDF's built-in table of contents. To mark pages yourself, use Bookmarks."
+        )
+        XCTAssertTrue(app.buttons["Go to Bookmarks"].exists)
+    }
+
+    func testPDF10_RibbonTapTogglesAndMarksTheThumbnail() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: true)
+        let ribbon = app.descendants(matching: .any)["page-ribbon-1"]
+        XCTAssertTrue(ribbon.waitForExistence(timeout: 5), debug.label)
+        XCTAssertEqual(ribbon.label, "Bookmark page 1")
+        XCTAssertEqual(ribbon.value as? String, "off")
+        let centre = ribbon.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        centre.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            (report["bookmarks"] as? [Int]) == [0] && report["bookmarkToast"] as? String == "Page 1 bookmarked"
+        }, debug.label)
+        XCTAssertEqual(ribbon.label, "Remove bookmark from page 1")
+        XCTAssertEqual(ribbon.value as? String, "on")
+        app.buttons["toolbar-pages"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["page-bookmark-1"].waitForExistence(timeout: 3))
+        app.buttons["toolbar-pages"].tap()
+        centre.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            (report["bookmarks"] as? [Int]) == [] && report["bookmarkToast"] as? String == "Bookmark removed"
+        }, debug.label)
+        // The message leaves on its own.
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["bookmarkToast"] as? String == "" }, debug.label)
+    }
+
+    func testPDF10_RibbonTapWithFingerDrawsLeavesNoInk() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: true)
+        QAHelpers.setFingerDraws(app, debug: debug, on: true)
+        let before = QAHelpers.json(debug.label)["documentXMLHash"] as? String
+        XCTAssertNotNil(before)
+        app.descendants(matching: .any)["page-ribbon-1"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["bookmarks"] as? [Int]) == [0] }, debug.label)
+        XCTAssertEqual(QAHelpers.json(debug.label)["documentXMLHash"] as? String, before)
+    }
+
+    func testPDF10_CommandDAndFileMenuToggleThePageInView() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: true)
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["bookmarks"] as? [Int]) == [0] }, debug.label)
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["bookmarks"] as? [Int]) == [] }, debug.label)
+        QAHelpers.openFileMenuItem(app, "Bookmark this page")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["bookmarks"] as? [Int]) == [0] }, debug.label)
+        QAHelpers.openFileMenuItem(app, "Remove bookmark")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["bookmarks"] as? [Int]) == [] }, debug.label)
+    }
+
+    func testPDF10_NoRibbonOnAWhiteboard() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwWhiteboard", "1"])
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { ($0["ribbons"] as? [Int]) == [] }, debug.label)
+        XCTAssertFalse(app.descendants(matching: .any)["page-ribbon-1"].exists)
     }
 
     func testPDF10_BookmarksFollowPagesAndSurviveReload() {
@@ -76,7 +157,7 @@ final class OutlineBookmarkTests: XCTestCase {
         XCTAssertEqual(toggle.label, "Bookmark page 1")
         toggle.tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { _ in self.marks(debug) == [0, 2] }, debug.label)
-        XCTAssertEqual(toggle.label, "Remove bookmark on page 1")
+        XCTAssertEqual(toggle.label, "Remove bookmark from page 1")
         let label = app.textFields["bookmark-label-3"]
         XCTAssertTrue(label.waitForExistence(timeout: 3))
         label.tap()

@@ -163,7 +163,7 @@ final class TextToolController: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let canvas else { return false }
+        guard let canvas, canvas.ribbons.claims(touch) == nil else { return false }
         let point = touch.location(in: canvas.view)
         guard let hit = canvas.view.hitTest(point, with: nil) else { return true }
         if hit is UITextView || hit === overlay || hit === wrapHandle { return false }

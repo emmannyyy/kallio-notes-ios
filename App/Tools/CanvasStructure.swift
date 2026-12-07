@@ -35,6 +35,10 @@ extension CanvasViewController {
             return self.currentPageIndex < self.document.pages.count - 1
         }
         FileMenu.isWhiteboard = { [weak self] in self?.document.isWhiteboard == true }
+        FileMenu.isCurrentBookmarked = { [weak self] in
+            guard let self, self.document.pages.indices.contains(self.currentPageIndex) else { return false }
+            return self.bookmarks.has(self.document.pages[self.currentPageIndex])
+        }
         if let button = toolbar.subviews.compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "toolbar-pages" }),
            button.allTargets.isEmpty {
             button.addTarget(self, action: #selector(togglePageSidebar), for: .touchUpInside)
@@ -65,11 +69,14 @@ extension CanvasViewController {
         }
         pageSidebar.outlinePanel.onJump = { [weak self] index in self?.jumpToPage(index) }
         pageSidebar.outlinePanel.onChanged = { [weak self] in self?.publishDebug() }
+        pageSidebar.outlinePanel.onBookmarks = { [weak self] in self?.pageSidebar.select(.bookmarks) }
         pageSidebar.outlinePanel.modelPage = { [weak self] pdfPage in
             guard let self else { return nil }
             return PdfOutline.modelPage(self.document.pages, pdfPage: pdfPage)
         }
         pageSidebar.bookmarkPanel.onJump = { [weak self] index in self?.jumpToPage(index) }
+        pageSidebar.bookmarkPanel.imageForPage = { [weak self] page in self?.thumbnail(page) }
+        pageSidebar.bookmarkPanel.onNeedImage = { [weak self] page in self?.requestThumbnail(page) }
         pageSidebar.bookmarkPanel.onToggle = { [weak self] index in self?.toggleBookmark(index) }
         pageSidebar.bookmarkPanel.onLabel = { [weak self] index, label in
             guard let self, self.document.pages.indices.contains(index) else { return }
@@ -81,6 +88,7 @@ extension CanvasViewController {
         onPreviewStored = { [weak self] page, _ in
             self?.pageSidebar.noteImage(page)
             self?.findResults.noteImage(page)
+            self?.pageSidebar.bookmarkPanel.noteImage(page)
         }
     }
 
@@ -126,7 +134,7 @@ extension CanvasViewController {
             case .pages:
                 pageSidebar.reload()
             case .outline:
-                pageSidebar.outlinePanel.load(pdfURL: rasterizer.pdfDocument?.url)
+                pageSidebar.outlinePanel.load(pdfURL: rasterizer.pdfDocument?.url, current: currentPageIndex)
             case .bookmarks:
                 reloadBookmarkPanel()
             }
@@ -164,7 +172,8 @@ extension CanvasViewController {
         case .paper:
             presentPaperPicker(for: page)
         case .bookmark:
-            toggleBookmark(page)
+            // From the File menu (no page given) the change may be off screen: say what happened.
+            toggleBookmark(page, announce: explicit == nil)
         case .appendPdf:
             presentAppendPdf()
         }
@@ -187,9 +196,14 @@ extension CanvasViewController {
         bookmarks.save(pages: document.pages, key: bookmarkKey)
     }
 
-    func toggleBookmark(_ index: Int) {
+    /// `announce`: show the short message at the bottom of the canvas.
+    func toggleBookmark(_ index: Int, announce: Bool = false) {
         guard document.pages.indices.contains(index) else { return }
         bookmarks.toggle(document.pages[index], pages: document.pages)
+        ribbons.update()
+        if announce {
+            showBookmarkToast(bookmarks.has(document.pages[index]) ? "Page \(index + 1) bookmarked" : "Bookmark removed")
+        }
         if !pageSidebar.isHidden {
             pageSidebar.reload()
             if pageSidebar.tab == .bookmarks { reloadBookmarkPanel() }
@@ -197,9 +211,25 @@ extension CanvasViewController {
         publishDebug()
     }
 
+    func showBookmarkToast(_ message: String, hold: Bool = false) {
+        // Above the floating page number, which stands in while the toolbar is hidden.
+        let lift: CGFloat = toolbar.isHidden ? 60 : 16
+        bookmarkToast.show(message, in: view, bottom: view.safeAreaInsets.bottom + lift, hold: hold)
+        // The message leaves on its own: publish again so the debug state follows.
+        DispatchQueue.main.asyncAfter(deadline: .now() + BookmarkToast.seconds + 0.3) { [weak self] in
+            self?.publishDebug()
+        }
+    }
+
     func reloadBookmarkPanel() {
         let pages = document.pages
-        let marks = bookmarks.indexes(in: pages).map { ($0, bookmarks.label(pages[$0]) ?? "") }
+        let marks = bookmarks.indexes(in: pages).map { index in
+            BookmarkPanelView.Mark(
+                page: index,
+                name: bookmarks.label(pages[index]) ?? "",
+                paper: CGSize(width: pages[index].width, height: pages[index].height)
+            )
+        }
         let current = currentPageIndex
         let marked = pages.indices.contains(current) && bookmarks.has(pages[current])
         pageSidebar.bookmarkPanel.reload(current: current, currentMarked: marked, marks: marks)

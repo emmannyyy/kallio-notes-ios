@@ -59,6 +59,32 @@ enum ToolbarIcon {
         }
         return image.withRenderingMode(.alwaysTemplate)
     }()
+    /// PDF-10: the bookmark ribbon, outlined and filled.
+    static let bookmark = glyph(ribbonIcon)
+    static let bookmarkFilled = filledGlyph(ribbonIcon)
+    /// PDF-09: a table of contents (empty state of the Contents tab).
+    static let contents = glyph([
+        .move(9, 6.5), .line(19.5, 6.5), .move(9, 12), .line(19.5, 12), .move(9, 17.5), .line(19.5, 17.5),
+        .circle(5, 6.5, 0.6), .circle(5, 12, 0.6), .circle(5, 17.5, 0.6),
+    ])
+    private static let ribbonIcon: [IconOp] = [
+        .move(6.5, 5.2), .curve(6.5, 4.3, 7.3, 3.5, 8.2, 3.5), .line(15.8, 3.5),
+        .curve(16.7, 3.5, 17.5, 4.3, 17.5, 5.2), .line(17.5, 20.5), .line(12, 16.5), .line(6.5, 20.5), .close,
+    ]
+
+    private static func filledGlyph(_ ops: [IconOp]) -> UIImage {
+        let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
+            UIColor.black.setFill()
+            UIBezierPath(cgPath: IconShape(ops: ops).path(in: bounds).cgPath).fill()
+            stroke(IconShape(ops: ops), in: bounds)
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+
     static let chevronUp = glyph([.move(6, 14.5), .line(12, 8.5), .line(18, 14.5)])
     static let chevronRight = glyph([.move(9.5, 6), .line(15.5, 12), .line(9.5, 18)])
     static let chevronDown = glyph([.move(6, 9.5), .line(12, 15.5), .line(18, 9.5)])
