@@ -66,6 +66,10 @@ targets:
         "CODE_SIGN_STYLE[sdk=iphonesimulator*]": Manual
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         "CODE_SIGNING_REQUIRED[sdk=iphonesimulator*]": NO
+      configs:
+        Release:
+          # doc.xopp is a Xournal++ test file that only UI tests load (NOTICE.md): never ship it.
+          EXCLUDED_SOURCE_FILE_NAMES: doc.xopp
     entitlements:
       path: App/Xournal.entitlements
       properties:

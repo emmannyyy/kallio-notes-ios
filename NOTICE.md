@@ -23,42 +23,61 @@ The full text of version 2 is in [LICENSE](LICENSE).
 ## Xournal++
 
 Portions of this program are derived from Xournal++ (<https://github.com/xournalpp/xournalpp>),
-Copyright (C) the Xournal++ authors, licensed GPL-2.0-or-later. See the upstream
-[`AUTHORS`](https://github.com/xournalpp/xournalpp/blob/master/AUTHORS) and
-[`copyright.txt`](https://github.com/xournalpp/xournalpp/blob/master/copyright.txt) files.
+Copyright (C) the Xournal++ authors, licensed GPL-2.0-or-later.
 
-Some of these ports reached Swift by way of the TypeScript code in the Kallio Notes web app, which
-ported them from Xournal++ first. Upstream paths below are relative to the Xournal++ repository.
+The authors found for the code translated here are Benjamin Hennion, Fabian Keßler,
+Roland Lötscher, Jo. Adly, Jakob Hilmer, Andreas Butti, Edwin Kofler, Frédéric Simonis,
+Michael J Gruber, and the other Xournal++ contributors
+(<https://github.com/xournalpp/xournalpp/blob/master/AUTHORS>). This list is taken from the
+version history and may be incomplete.
 
-| File here | Derived from (Xournal++) |
+### Code translated from Xournal++
+
+These files contain C++ code translated to Swift and changed in 2026, some of it by way of the
+TypeScript code in the Kallio Notes web app. Upstream paths are relative to the Xournal++
+repository. Files under `Packages/XoppKit/Sources/`:
+
+| File here | Translated from |
 |---|---|
-| `Packages/XoppKit/Sources/XoppRender/Stroke/StrokeContour.swift` | `src/core/model/StrokeContour.h`, `StrokeContour.cpp` (`StrokeContour::addToCairo`, `StrokeContourDashes::addToCairo`) |
-| `Packages/XoppKit/Sources/XoppRender/Stroke/StrokePainter.swift` | `src/core/control/xojfile/LoadHandler.cpp` (`fixNullPressureValues`) |
-| `Packages/XoppKit/Sources/XoppCore/Ink/LineStyle.swift` | `src/core/model/StrokeStyle.cpp` |
-| `Packages/XoppKit/Sources/XoppCore/Ink/Stabilizer.swift` | `src/core/control/tools/StrokeStabilizer.h`, `StrokeStabilizer.cpp` (Arithmetic and ArithmeticInertia stabilisers) |
-| `Packages/XoppKit/Sources/XoppCore/Ink/Eraser.swift` | `src/core/model/Stroke.cpp`, `src/core/model/eraser/ErasableStroke.cpp`, `src/core/control/tools/EraseHandler.cpp` |
-| `Packages/XoppKit/Sources/XoppCore/Ink/StrokeBuilder.swift` | `src/core/control/tools/StrokeHandler.cpp` (`StrokeHandler::paintTo`), `InputHandler.h` constants |
-| `Packages/XoppKit/Sources/XoppCore/Format/ElementXml.swift` | `src/core/control/xojfile/SaveHandler.cpp` |
-| `Packages/XoppKit/Sources/XoppCore/Format/StrokeXml.swift` | `src/core/control/xojfile/SaveHandler.cpp` (stroke attributes and their order) |
-| `Packages/XoppKit/Sources/XoppCore/Format/Color.swift` | `src/util/include/util/Color.h` (named colours) |
+| `XoppRender/Stroke/StrokeContour.swift` | `src/core/model/StrokeContour.cpp` |
+| `XoppCore/Ink/Eraser.swift` | `src/core/model/Stroke.cpp` (`intersects`, `intersectWithPaddedBox`, `cloneSection` and helpers), `src/core/control/tools/EraseHandler.h`, `src/core/model/eraser/ErasableStroke.{h,cpp}` |
+| `XoppCore/Ink/Stabilizer.swift` | `src/core/control/tools/StrokeStabilizer.cpp` |
+| `XoppCore/Ink/StrokeBuilder.swift` (`extendStroke`) | `src/core/control/tools/StrokeHandler.cpp` (`paintTo`), `StrokeHandler.h` |
+| `XoppRender/Background/PaperPainter.swift` | `src/core/view/background/`: `BaseIsometricBackgroundView.cpp`, `DottedBackgroundView.cpp`, `GraphBackgroundView.cpp`, `IsoDottedBackgroundView.cpp`, `IsoGraphBackgroundView.cpp`, `LinedBackgroundView.cpp`, `OneColorBackgroundView.cpp`, `RuledBackgroundView.cpp`, `StavesBackgroundView.cpp` |
+| `XoppCore/Format/StrokeXml.swift` (`formatLineStyle`) | `src/core/model/StrokeStyle.cpp` |
+| `XoppCore/Format/ElementXml.swift` (matrix predicates) | `src/core/control/xojfile/SaveHandler.cpp` |
+| `XoppRender/Stroke/StrokePainter.swift` | `src/core/view/StrokeView.{h,cpp}`, `src/core/view/StrokeViewHelper.cpp`, `src/core/control/xojfile/LoadHandler.cpp` (`fixNullPressureValues`). Its structure follows these; treated as derived. |
 
-Other files follow Xournal++'s behaviour so that `.xopp` notebooks open the same way in both. The
-whole program is GPL-2.0-or-later, so those are under the same terms.
+### File-format values from Xournal++
+
+| File here | Values |
+|---|---|
+| `XoppCore/Ink/LineStyle.swift` | Named dash patterns (`src/core/model/StrokeStyle.cpp`) |
+| `XoppCore/Format/Color.swift` | Named background and ink colours accepted in `.xopp` files |
+
+Other files follow Xournal++'s behaviour and file format so that `.xopp` notebooks open the same
+way in both. The whole program is GPL-2.0-or-later.
 
 Kallio Notes is not affiliated with or endorsed by the Xournal++ project.
 
 ### Test files and reference renders from Xournal++
 
+Paths are under `Packages/XoppKit/Tests/`.
+
 | Here | Origin |
 |---|---|
-| `Packages/XoppKit/Tests/Fixtures/public/{image-fileversion-4, image-fileversion-5, latex-fileversion-4, latex-fileversion-5, layers, linebreaksLatex, links-fileversion-5, pages, relativePaths, strokes, text-fileversion-4, text-fileversion-5}/doc.xopp` | Byte-identical copies of `test/files/load/<name>.xopp` |
-| `Packages/XoppKit/Tests/Fixtures/public/pages/pages.xopp.bg_1.png` | Byte-identical copy of `test/files/load/pages.xopp.bg_1.png` |
-| `Packages/XoppKit/Tests/Fixtures/goldens/expected/*.xml` | The same twelve test files, decompressed |
-| `Packages/XoppKit/Tests/Fixtures/public/*/ref/*.png` | Pages of those test files rendered by desktop Xournal++ 1.2.7 |
-| `Packages/XoppKit/Tests/XoppRenderTests/Reference/*.png` | Rendered by desktop Xournal++ 1.2.7 from files written for these tests |
+| `Fixtures/public/{image-fileversion-4, image-fileversion-5, latex-fileversion-4, latex-fileversion-5, layers, linebreaksLatex, links-fileversion-5, pages, relativePaths, strokes, text-fileversion-4, text-fileversion-5}/doc.xopp` | Byte-identical copies of `test/files/load/<name>.xopp` |
+| `Fixtures/public/pages/pages.xopp.bg_1.png` | Byte-identical copy of `test/files/load/pages.xopp.bg_1.png` |
+| `Fixtures/public/*/ref/*.png` | Pages of those test files rendered by desktop Xournal++ 1.2.7 |
+| `Fixtures/goldens/expected/*.xml` | The same twelve test files, decompressed |
+| `Fixtures/goldens/m2a.json`, `m2b.json` | Model data derived from the same twelve test files |
+| `XoppRenderTests/Reference/*.png` | Rendered by desktop Xournal++ 1.2.7 from pages written for these tests |
 
-The app bundle also contains `Fixtures/public/strokes/doc.xopp` (added by `project.yml`), which is
-one of the Xournal++ test files above.
+The other fixtures (`line-styles-web/`, `goldens/edits/`, `goldens/whiteboard/`, `goldens/m1a.json`,
+`goldens/m4.json`) were made for Kallio Notes.
+
+Debug builds of the app also bundle `Fixtures/public/strokes/doc.xopp` for UI tests. Release builds
+exclude it (`project.yml`).
 
 ## Third-party components
 
@@ -111,11 +130,12 @@ SwiftMath ships all of these inside the app.
 ### Licence compatibility
 
 - MIT and Zlib code can be combined with GPL-2.0-or-later code.
-- **Apache-2.0 is compatible with GPL version 3 but not with GPL version 2.** The app links
-  Apache-2.0 libraries (swift-crypto, swift-http-types). Because this program is licensed
-  "version 2 or any later version", the combined app is distributed under the terms of GPL version
-  3 as far as those parts are concerned. The source files written for this project stay
-  GPL-2.0-or-later. The GPL version 3 text ships inside the app next to version 2.
+- **Apache-2.0 is compatible with GPL version 3 but not with GPL version 2.** swift-crypto,
+  swift-http-types and swift-asn1 are Apache-2.0 (the first two are linked into the app;
+  swift-asn1 is only fetched). The combined binary is therefore effectively distributed under the
+  terms of GPL version 3, which the "or any later version" wording allows. The source files of
+  this project stay GPL-2.0-or-later. The GPL version 3 text ships inside the app next to
+  version 2.
 - The OFL-1.1 and GUST fonts are separate data files that the app loads at run time. They keep
   their own licences and are not covered by the GPL.
 
