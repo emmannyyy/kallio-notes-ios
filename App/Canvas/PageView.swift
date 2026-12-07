@@ -8,6 +8,8 @@ import XoppRender
 final class PageView: UIView {
     let index: Int
     let page: Page
+    /// The PDF page whose link places are on this view (set by the Select tool), if any.
+    var linkedPdfPage: Int?
     private(set) var tiles: TileLayerController!
     private let previewLayer = CALayer()
 

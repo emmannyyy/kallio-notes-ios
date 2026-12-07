@@ -880,3 +880,7 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 - 100-page PDF on this Mac: first query 0.14 s, next 0.004 s; typed text on 100 pages 14 ms.
 - `FindTests` (3 new) compile but could not run: Xcode 26.3 cannot start its simulator service on macOS 27.2.1. Checked with the harness screens `find-results` and `find-empty` instead.
 
+## Phase 7: Read mode merged into Select (PDF-11 / PDF-12)
+
+- No Read tool. With Select, holding 0.45 s on PDF text selects the word (drag on to extend; Copy bar, Cmd+C, Esc), and a tap on a link with no ink under it follows it. A drag is always an ink selection (`XoppCore/Gesture/SelectPress.swift`). `R` picks Select. As before, a finger in Select acts on the page even with Finger draws off (two fingers scroll).
+- Screenshot harness surface `pdf-select`.

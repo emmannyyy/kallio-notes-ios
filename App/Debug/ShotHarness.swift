@@ -33,6 +33,7 @@ enum ShotHarness {
         case text
         case select
         case selection
+        case pdfSelect = "pdf-select"
         case colorEditor = "color-editor"
         case sizeEditor = "size-editor"
         case penPalette = "pen-palette"
@@ -174,8 +175,9 @@ enum ShotHarness {
         let model = AppModel.shared
         let searching = surface == .findResults || surface == .findEmpty
         let outlined: [Surface] = [.sidebarPages, .sidebarBookmarks, .sidebarBookmarksEmpty, .sidebarContents, .ribbons, .bookmarkToast]
+        let needsText = searching || surface == .pdfSelect
         let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board"
-            : searching ? "textpdf" : outlined.contains(surface) ? "outline"
+            : needsText ? "textpdf" : outlined.contains(surface) ? "outline"
             : surface == .samePdf ? "pdf" : "blank")
         let count = surface == .tabs ? 9 : surface == .libraryItems ? 4 : 1
         for _ in 0..<count {
@@ -276,6 +278,15 @@ enum ShotHarness {
             let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
             let box = shapeStroke(.rect, Pt(x: 150, y: 150), Pt(x: 330, y: 260), ink, 2.26)
             canvas.selection.paste(elements: [.stroke(box)])
+        case .pdfSelect:
+            // The Select tool after a hold on "Momentum" and a drag along the line (`TextPdf`).
+            canvas.setEditorTool(.select)
+            guard await wait(for: { canvas.hasPdfText(page: 0, x: 90, y: 155) }) else {
+                return problems.append("no PDF text")
+            }
+            canvas.beginPdfSelection(page: 0, x: 90, y: 155)
+            canvas.extendPdfSelection(page: 0, x: 250, y: 155)
+            canvas.endPdfSelection(cancelled: false)
         case .colorEditor:
             await openPresetEditor("preset-color-0", ColorPopover.self)
         case .sizeEditor:

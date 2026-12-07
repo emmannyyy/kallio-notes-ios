@@ -2,7 +2,7 @@ import PDFKit
 import UIKit
 import XoppCore
 
-/// Read mode's PDF access (web `src/search/readText.ts`): hit-testing text and links, and
+/// The Select tool's PDF access (web `src/search/readText.ts`): hit-testing text and links, and
 /// selecting text, in model page points. Uses the renderer's own mapping (crop box drawn into
 /// its rotated size, then stretched onto the model page), so boxes sit exactly over the text.
 final class PdfTextReader {
@@ -63,7 +63,7 @@ final class PdfTextReader {
     }
 
     /// True when a model point is on (or within `grab` PDF points of) a character.
-    func hasText(_ placement: Placement, x: Double, y: Double, grab: CGFloat = 3) -> Bool {
+    private func hasText(_ placement: Placement, x: Double, y: Double, grab: CGFloat = 3) -> Bool {
         // `characterIndex(at:)` answers with the nearest character even far from any text:
         // the point must be inside that character's box.
         let point = placement.pdfPoint(x, y)
@@ -71,6 +71,14 @@ final class PdfTextReader {
         guard index >= 0 else { return false }
         let box = placement.pdfPage.characterBounds(at: index)
         return !box.isEmpty && box.insetBy(dx: -grab, dy: -grab).contains(point)
+    }
+
+    /// The word under a model point, when the point is on text.
+    func word(_ placement: Placement, x: Double, y: Double) -> PDFSelection? {
+        guard hasText(placement, x: x, y: y),
+              let word = placement.pdfPage.selectionForWord(at: placement.pdfPoint(x, y)),
+              !(word.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return word
     }
 
     /// The text between two model points on one page.

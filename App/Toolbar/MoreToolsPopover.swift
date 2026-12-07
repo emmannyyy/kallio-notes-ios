@@ -9,7 +9,6 @@ final class MoreToolsPopover: UIView {
     private let laserButton = UIButton(type: .system)
     private let latexButton = UIButton(type: .system)
     private let rulerButton = UIButton(type: .system)
-    private let readButton = UIButton(type: .system)
     private var rulerOn = false
     private var activeTool: CanvasTool = .pen
     /// #82: toolbar controls folded in here when the window is too narrow for one row.
@@ -35,7 +34,6 @@ final class MoreToolsPopover: UIView {
         // UI_SPEC §5: LaTeX, Laser pointer and Ruler live behind More tools.
         row(latexButton, image: ToolbarIcon.latex, title: "LaTeX formula", identifier: "more-latex", action: #selector(latexTapped))
         row(laserButton, image: ToolbarIcon.laser, title: "Laser pointer", identifier: "tool-laser", action: #selector(laserTapped))
-        row(readButton, image: ToolbarIcon.read, title: "Read", identifier: "tool-read", action: #selector(readTapped))
         row(rulerButton, image: ToolbarIcon.ruler, title: "Ruler", identifier: "tool-ruler", action: #selector(rulerTapped))
         rulerButton.accessibilityValue = "off"
         divider.backgroundColor = BarChrome.line
@@ -135,10 +133,6 @@ final class MoreToolsPopover: UIView {
         BarChrome.chip(laserButton, on: on)
         laserButton.configuration?.baseForegroundColor = on ? BarChrome.onAccent : BarChrome.ink
         laserButton.accessibilityValue = on ? "selected" : nil
-        let readOn = tool == .read
-        BarChrome.chip(readButton, on: readOn)
-        readButton.configuration?.baseForegroundColor = readOn ? BarChrome.onAccent : BarChrome.ink
-        readButton.accessibilityValue = readOn ? "selected" : nil
         for (item, button) in overflowButtons {
             let on = item == tool
             BarChrome.chip(button, on: on)
@@ -190,10 +184,9 @@ final class MoreToolsPopover: UIView {
         }
     }
 
-    private var rowButtons: [UIButton] { [latexButton, laserButton, readButton, rulerButton] }
+    private var rowButtons: [UIButton] { [latexButton, laserButton, rulerButton] }
 
     @objc private func latexTapped() { onLatex?() }
-    @objc private func readTapped() { onTool?(.read) }
     @objc private func rulerTapped() { onRuler?() }
 
     @objc private func laserTapped() {
