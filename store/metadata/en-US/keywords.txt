@@ -1,0 +1,1 @@
+handwriting,xopp,annotate,stylus,notebook,study,lecture,highlighter,whiteboard,offline,latex

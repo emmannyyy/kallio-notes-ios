@@ -1,0 +1,33 @@
+Write by hand on your iPad with Apple Pencil, mark up PDFs and keep everything in notebooks you can open elsewhere. Kallio Notes works offline and needs no account.
+
+WRITE AND DRAW
+• Ball and fountain pens, highlighter and a stabiliser for steadier lines
+• Erase, or scribble over something to remove it
+• Hold at the end of a stroke to snap it into a shape, or use the shape tool and the on-page ruler
+• Select with a rectangle or lasso, then move, copy or delete
+• Add typed text, LaTeX formulas, photos and images
+• Plain, lined, grid or dotted paper, and a whiteboard
+• Layers, a page sidebar and a laser pointer for explaining
+
+MARK UP PDFs
+• Open a PDF and write straight on it
+• Select and copy PDF text, follow links and search the text
+• Share your annotated pages as a PDF, or print them
+
+OPEN FILE FORMAT
+Kallio Notes opens and saves Xournal++ .xopp files, so you can move a notebook between your iPad and a computer. Export a copy at any time.
+
+ORGANISE
+• Folders, recents and a trash
+• Several notebooks open in tabs
+• Start a notebook from photos or by scanning pages with the camera
+• Keyboard shortcuts if you use a keyboard
+
+PRIVATE BY DEFAULT
+Without an account, your notebooks stay on your iPad. There are no ads and no analytics.
+
+ABOUT CLOUD SYNC
+Cloud sync is optional and is only available to approved StudySzn students and teachers. Everything else in the app works without signing in.
+
+FREE AND OPEN SOURCE
+Kallio Notes is free software under the GNU General Public License, version 2 or later. Parts are derived from Xournal++. The source code and licences are linked in Settings.

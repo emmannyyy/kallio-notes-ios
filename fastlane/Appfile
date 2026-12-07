@@ -1,0 +1,3 @@
+# Read by fastlane actions that look for defaults. The real config is ../store/ship.json; keep the two in step.
+app_identifier('com.studyszn.xournal')
+team_id('VCHP3V7CQM')
