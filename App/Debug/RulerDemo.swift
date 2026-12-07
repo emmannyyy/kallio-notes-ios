@@ -10,9 +10,17 @@ enum RulerDemo {
     private static var started = false
 
     static func startIfRequested(_ canvas: CanvasViewController) {
-        guard !started, LaunchArgs.current.contains("-xwRulerDemo"), canvas.view.window != nil else { return }
+        let args = LaunchArgs.current
+        let check = args.contains("-xwRulerCheck")
+        guard !started, check || args.contains("-xwRulerDemo"), canvas.view.window != nil else { return }
         started = true
-        Task { @MainActor in await run(canvas) }
+        Task { @MainActor in
+            if check {
+                await RulerCheck.run(canvas)
+            } else {
+                await run(canvas)
+            }
+        }
     }
 
     @MainActor
