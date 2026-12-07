@@ -311,11 +311,13 @@ final class AppModel {
     /// same-PDF check ("Continue your notes" / "Start a fresh copy"). Never attaches the PDF to the
     /// open notebook, even when that one's PDF is missing.
     func newFromPDF() {
+        #if DEBUG || XW_TEST_HOOKS
         if LaunchArgs.current.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
             newNotebookFromPickedPDF(url)
             return
         }
+        #endif
         guard let controller = topController() else { return }
         importer.presentPDF(from: controller)
     }
@@ -337,6 +339,7 @@ final class AppModel {
     }
 
     func importFile() {
+        #if DEBUG || XW_TEST_HOOKS
         if LaunchArgs.current.contains("-xwUITest"),
            let url = Bundle.main.url(forResource: "doc", withExtension: "xopp") {
             Task { @MainActor in
@@ -344,11 +347,13 @@ final class AppModel {
             }
             return
         }
+        #endif
         guard let controller = topController() else { return }
         importer.presentNotebooks(from: controller)
     }
 
     func importXournalFilesPicker() {
+        #if DEBUG || XW_TEST_HOOKS
         let args = LaunchArgs.current
         if args.contains("-xwUITest") {
             let mode = Self.launchValue(args, "-xwImportTestMode") ?? "blank"
@@ -358,6 +363,7 @@ final class AppModel {
             }
             return
         }
+        #endif
         guard let controller = topController() else { return }
         importer.presentXournalImport(from: controller)
     }
@@ -1936,6 +1942,7 @@ final class AppModel {
         return args[args.index(after: index)]
     }
 
+    #if DEBUG || XW_TEST_HOOKS
     /// Deterministic fixture files for UI testing "Import from Xournal++" without a system picker.
     private static func uiTestXournalImportFiles(mode: String) -> [URL] {
         let tmp = FileManager.default.temporaryDirectory
@@ -1970,6 +1977,7 @@ final class AppModel {
         }
         return [xoppURL]
     }
+    #endif
 
     func topController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first

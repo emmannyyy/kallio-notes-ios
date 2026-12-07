@@ -25,11 +25,12 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
 
     func presentPhotos(from controller: UIViewController) {
         guard !gate.isBusy else { return }
-        let args = LaunchArgs.current
-        if args.contains("-xwUITest") {
+        #if DEBUG || XW_TEST_HOOKS
+        if LaunchArgs.current.contains("-xwUITest") {
             runUITestFixtures(names: { "photo-\($0 + 1).jpg" }, title: "Photos")
             return
         }
+        #endif
         var config = PHPickerConfiguration()
         config.filter = .images
         config.selectionLimit = PhotoImportLimits.maxPhotos
@@ -41,10 +42,12 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
 
     func presentScanner(from controller: UIViewController) {
         guard !gate.isBusy else { return }
+        #if DEBUG || XW_TEST_HOOKS
         if LaunchArgs.current.contains("-xwUITest") {
             runUITestFixtures(names: { "scan-\($0 + 1).jpg" }, title: "Scan")
             return
         }
+        #endif
         guard VNDocumentCameraViewController.isSupported else {
             onError?("Camera scanning is not available on this device.")
             return
@@ -196,6 +199,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         }
     }
 
+    #if DEBUG || XW_TEST_HOOKS
     /// UI tests: synthetic photos through the same one-at-a-time path. `-xwPhotoFixtureCount n`
     /// picks n photos (to hit the cap), `-xwPhotoLoadDelayMs ms` slows each one like an iCloud fetch.
     private func runUITestFixtures(names: @escaping (Int) -> String, title: String) {
@@ -242,6 +246,7 @@ final class PhotoNotebookController: NSObject, PHPickerViewControllerDelegate, V
         }
         return image.jpegData(compressionQuality: 0.9) ?? Data()
     }
+    #endif
 }
 
 /// Small modal dialog letting the student pick photos or scan pages with the camera.

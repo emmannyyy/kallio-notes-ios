@@ -92,20 +92,43 @@ public enum PdfLookup {
     }
 
     /// The same order on disk, beside a `.xopp`: attach sidecar, then the basename.
+    /// `filename` comes from the untrusted notebook: the result is always a regular file
+    /// inside the notebook's own folder, also after symlinks are resolved.
     public static func fileURL(beside xoppURL: URL, filename: String?, domain: String?) -> URL? {
         guard let filename, !filename.isEmpty else { return nil }
         let directory = xoppURL.deletingLastPathComponent()
         let base = basename(filename)
+        guard isPlainFileName(base) else { return nil }
         var candidates: [URL] = []
         if domain == "attach" {
             let xoppName = xoppURL.lastPathComponent
             candidates.append(directory.appendingPathComponent("\(xoppName).\(base)"))
         }
         candidates.append(directory.appendingPathComponent(base))
-        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
-            return url
+        for url in candidates {
+            if let found = regularFile(url, inside: directory) { return found }
         }
         return nil
+    }
+
+    private static func isPlainFileName(_ name: String) -> Bool {
+        if name.isEmpty || name == "." || name == ".." { return false }
+        return !name.unicodeScalars.contains {
+            $0 == "/" || $0.properties.generalCategory == .control
+        }
+    }
+
+    /// `url` itself, or its target when it is a symlink that stays inside `directory`.
+    private static func regularFile(_ url: URL, inside directory: URL) -> URL? {
+        let resolved = url.resolvingSymlinksInPath()
+        let root = directory.resolvingSymlinksInPath().path
+        guard resolved.path.hasPrefix(root.hasSuffix("/") ? root : root + "/"),
+              (try? resolved.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else {
+            return nil
+        }
+        // Copying a symlink would copy the link, not the PDF, so hand back the target.
+        let isLink = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+        return isLink ? resolved : url
     }
 
     /// Highest 1-based PDF page number referenced by any PDF background page in `document`.

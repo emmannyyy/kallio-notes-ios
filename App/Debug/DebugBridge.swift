@@ -3,7 +3,8 @@ import Foundation
 import UIKit
 
 /// The `xw-debug` accessibility element. UI tests read its label as JSON.
-/// Present whenever the canvas is up; `-xwUITest` is what tells a test launch to draw with a finger later.
+/// Added to the canvas only in a build with test hooks (`DEBUG` or `XW_TEST_HOOKS`); a Release build
+/// neither adds the view nor builds the JSON. `-xwUITest` is what tells a test launch to draw with a finger later.
 final class DebugBridge {
     let view = UILabel(frame: CGRect(x: 0, y: 0, width: 4, height: 4))
     let uiTest: Bool

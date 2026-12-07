@@ -22,12 +22,13 @@ enum LaunchTiming {
         if first {
             frameSeconds = CACurrentMediaTime() - processStart
         }
-        let seconds = frameSeconds ?? 0
         let work = pending
         pending.removeAll()
         lock.unlock()
         guard first else { return }
-        print(String(format: "launch-to-first-frame %.3f s", seconds))
+        #if DEBUG || XW_TEST_HOOKS
+        print(String(format: "launch-to-first-frame %.3f s", secondsToFirstFrame ?? 0))
+        #endif
         for item in work {
             item()
         }

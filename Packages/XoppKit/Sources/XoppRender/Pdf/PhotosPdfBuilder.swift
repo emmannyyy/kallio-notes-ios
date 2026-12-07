@@ -193,6 +193,7 @@ public enum PhotosPdfBuilder {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let rawW = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let rawH = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        guard isDecodableImageSize(width: Double(rawW), height: Double(rawH)) else { return nil }
         let naturalLong = max(rawW, rawH)
         let targetMax = naturalLong > 0 ? min(max(1, maxLongSide), naturalLong) : max(1, maxLongSide)
         let options: [CFString: Any] = [
