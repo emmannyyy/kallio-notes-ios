@@ -12,7 +12,10 @@ enum ToolbarIcon {
     static let eraser = glyph(eraserIcon)
     static let shapes = glyph(arrow)
     static let text = glyph(textIcon)
-    static let select = glyph(selectCorners, dash: selectDash)
+    /// Select is the rope lasso on every app (UI_SPEC §4); also the freeform choice in its options.
+    static let select = glyph(lassoIcon)
+    /// The rectangle choice in the Select options: a dashed marquee.
+    static let selectRect = glyph(marqueeIcon)
     static let ruler = glyph(rulerIcon)
     static let laser = glyph(laserIcon)
     static let more = glyph(moreIcon)
@@ -39,7 +42,7 @@ enum ToolbarIcon {
         format.scale = 3
         format.opaque = false
         let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
-            stroke(IconShape(ops: [.move(5, 17.5), .line(12, 7.5), .line(19, 15.5)]), in: bounds, dashed: false)
+            stroke(IconShape(ops: [.move(5, 17.5), .line(12, 7.5), .line(19, 15.5)]), in: bounds)
             UIColor.black.setFill()
             let scale = bounds.width / 24
             for (x, y) in [(5.0, 17.5), (12.0, 7.5), (19.0, 15.5)] {
@@ -92,29 +95,22 @@ enum ToolbarIcon {
         return image.withRenderingMode(.alwaysTemplate)
     }
 
-    private static func glyph(_ ops: [IconOp], dash: [IconOp] = []) -> UIImage {
+    private static func glyph(_ ops: [IconOp]) -> UIImage {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = false
         let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
-            stroke(IconShape(ops: ops), in: bounds, dashed: false)
-            if !dash.isEmpty {
-                stroke(IconShape(ops: dash), in: bounds, dashed: true)
-            }
+            stroke(IconShape(ops: ops), in: bounds)
         }
         return image.withRenderingMode(.alwaysTemplate)
     }
 
-    private static func stroke(_ shape: IconShape, in bounds: CGRect, dashed: Bool) {
+    private static func stroke(_ shape: IconShape, in bounds: CGRect) {
         let path = UIBezierPath(cgPath: shape.path(in: bounds).cgPath)
         path.lineWidth = 1.8 * 22 / 24
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
-        if dashed {
-            let scale = bounds.width / 24
-            path.setLineDash([2.2 * scale, 2 * scale], count: 2, phase: 0)
-        }
         UIColor.black.setStroke()
         path.stroke()
     }
@@ -273,21 +269,37 @@ private let eraserIcon: [IconOp] = [
     .move(7.5, 18), .line(18.5, 18),
 ]
 private let textIcon: [IconOp] = [.move(5, 6), .line(19, 6), .move(12, 6), .line(12, 19)]
-private let selectCorners: [IconOp] = [
-    .move(8, 4.5), .line(6, 4.5),
-    .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 4.5, y: 6, relative: false),
-    .line(4.5, 8),
-    .move(16, 4.5), .line(18, 4.5),
-    .arc(rx: 1.5, ry: 1.5, large: false, sweep: true, x: 19.5, y: 6, relative: false),
-    .line(19.5, 8),
-    .move(19.5, 16), .line(19.5, 18),
-    .arc(rx: 1.5, ry: 1.5, large: false, sweep: true, x: 18, y: 19.5, relative: false),
-    .line(16, 19.5),
-    .move(8, 19.5), .line(6, 19.5),
-    .arc(rx: 1.5, ry: 1.5, large: false, sweep: false, x: 4.5, y: 18, relative: false),
-    .line(4.5, 16),
+/// A dashed rectangle drawn dash by dash (four corners, four sides), so the gaps stay open at 22 pt.
+private let marqueeIcon: [IconOp] = [
+    .move(3.5, 7.5), .line(3.5, 6),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: true, x: 5, y: 4.5, relative: false),
+    .line(6.5, 4.5),
+    .move(10.5, 4.5), .line(13.5, 4.5),
+    .move(17.5, 4.5), .line(19, 4.5),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: true, x: 20.5, y: 6, relative: false),
+    .line(20.5, 7.5),
+    .move(20.5, 11), .line(20.5, 13),
+    .move(20.5, 16.5), .line(20.5, 18),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: true, x: 19, y: 19.5, relative: false),
+    .line(17.5, 19.5),
+    .move(13.5, 19.5), .line(10.5, 19.5),
+    .move(6.5, 19.5), .line(5, 19.5),
+    .arc(rx: 1.5, ry: 1.5, large: false, sweep: true, x: 3.5, y: 18, relative: false),
+    .line(3.5, 16.5),
+    .move(3.5, 13), .line(3.5, 11),
 ]
-private let selectDash: [IconOp] = [.move(9, 12), .line(15, 12)]
+/// Rope lasso: open loop, knot and tail. The Lucide "lasso" shape (ISC), as in the Android app.
+private let lassoIcon: [IconOp] = [
+    .move(3.3, 14),
+    .arc(rx: 6.8, ry: 6.8, large: false, sweep: true, x: 2, y: 10, relative: false),
+    .curve(2, 5.6, 6.5, 2, 12, 2),
+    .curve(17.5, 2, 22, 5.6, 22, 10),
+    .curve(22, 14.4, 17.5, 18, 12, 18),
+    .arc(rx: 12, ry: 12, large: false, sweep: true, x: -5, y: -1, relative: true),
+    .circle(5, 16, 2),
+    .move(7, 22),
+    .arc(rx: 5, ry: 5, large: false, sweep: true, x: -2, y: -4, relative: true),
+]
 private let arrow: [IconOp] = [.move(5, 19), .line(19, 5), .move(11, 5), .line(19, 5), .line(19, 13)]
 private let undoIcon: [IconOp] = [
     .move(8, 8), .line(4.5, 8), .line(4.5, 4.5),

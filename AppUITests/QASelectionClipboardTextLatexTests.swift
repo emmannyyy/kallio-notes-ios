@@ -13,6 +13,28 @@ final class QASelectionClipboardTextLatexTests: XCTestCase {
         XCTAssertTrue(app.buttons["selection-copy"].waitForExistence(timeout: 5), "SEL-03: selection action bar should appear")
     }
 
+    func testSEL02_SelectOptionsAreTwoIconButtonsWithRectangleFirst() {
+        let (app, _) = QAHelpers.launchCanvas()
+        app.buttons["tool-select"].tap()
+        let rect = app.buttons["select-rect"]
+        if !rect.waitForExistence(timeout: 2) { app.buttons["tool-select"].tap() }
+        XCTAssertTrue(rect.waitForExistence(timeout: 3))
+        let lasso = app.buttons["select-lasso"]
+        XCTAssertEqual(rect.label, "Rectangle select")
+        XCTAssertEqual(lasso.label, "Lasso select")
+        XCTAssertTrue(rect.isSelected, "Rectangle is the default shape")
+        XCTAssertFalse(lasso.isSelected)
+        for button in [rect, lasso] {
+            XCTAssertGreaterThanOrEqual(button.frame.width, 43.5)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
+        }
+        lasso.tap()
+        if !lasso.waitForExistence(timeout: 2) { app.buttons["tool-select"].tap() }
+        XCTAssertTrue(lasso.waitForExistence(timeout: 3))
+        XCTAssertTrue(lasso.isSelected)
+        XCTAssertFalse(rect.isSelected)
+    }
+
     func testSEL02_LassoEnclosesOnlyTargetStroke() {
         let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "select-lasso"])
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
