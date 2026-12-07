@@ -1,0 +1,380 @@
+#if DEBUG
+import SwiftUI
+import UIKit
+import XoppCore
+
+/// Screenshot harness that needs no XCUITest (`scripts/p7-shots.sh`). DEBUG builds only.
+///
+/// Launch arguments:
+/// - `-xwShow <surface>`: open one UI surface (see `Surface`; `-xwShow list` prints the names).
+/// - `-xwTool <name>`: pick a tool first (`CanvasTool` raw values).
+/// - `-xwOrient portrait|landscape`: ask for that interface orientation.
+/// - `-xwSplitWidth <points>`: lay the app out in a narrow, compact window, as in Split View.
+/// - `-xwDoc blank|pdf|board`: the notebook to open (default `blank`).
+///
+/// Use with `-xwUITest -xwResetLibrary -xwLibrary -xwHideDebugChrome`. When the screen is ready the
+/// harness writes `Library/Caches/xw-shot-ready.txt`, which the script waits for.
+@MainActor
+enum ShotHarness {
+    static let sheetNotification = Notification.Name("xw-shot-sheet")
+
+    enum Surface: String, CaseIterable {
+        case editor
+        case pen
+        case highlighter
+        case eraser
+        case shapes
+        case text
+        case select
+        case selection
+        case colorEditor = "color-editor"
+        case sizeEditor = "size-editor"
+        case stabiliserMenu = "stabiliser-menu"
+        case more
+        case ruler
+        case zoom
+        case share
+        case fileMenu = "file-menu"
+        case sidebarPages = "sidebar-pages"
+        case sidebarOutline = "sidebar-outline"
+        case sidebarBookmarks = "sidebar-bookmarks"
+        case layers
+        case find
+        case latex
+        case settings
+        case shortcuts
+        case addPage = "add-page"
+        case pagePaper = "page-paper"
+        case deletePage = "delete-page"
+        case tabs
+        case blankSheet = "blank-sheet"
+        case tips
+        case whiteboard
+        case library
+    }
+
+    private static var backdrop: UIWindow?
+    private static var problems: [String] = []
+
+    private static func value(_ name: String) -> String? {
+        let args = LaunchArgs.current
+        guard let index = args.firstIndex(of: name), args.indices.contains(index + 1) else { return nil }
+        return args[index + 1]
+    }
+
+    static func startIfRequested() {
+        let names = ["-xwShow", "-xwOrient", "-xwSplitWidth"]
+        guard LaunchArgs.current.contains(where: names.contains) else { return }
+        try? FileManager.default.removeItem(at: readyFile)
+        if value("-xwShow") == "list" {
+            let list = Surface.allCases.map(\.rawValue).joined(separator: " ")
+            print("xw-shot surfaces: \(list)")
+            write(["status=ok", "surfaces=\(list)"])
+            return
+        }
+        UIView.setAnimationsEnabled(false)
+        Task { @MainActor in await run() }
+    }
+
+    // MARK: - Run
+
+    private static func run() async {
+        guard await wait(for: { window != nil }), let window else { return finish("no window") }
+        if let orientation = value("-xwOrient") {
+            await rotate(window, to: orientation)
+        }
+        if let raw = value("-xwSplitWidth"), let width = Double(raw) {
+            split(window, width: width)
+            await pause(0.5)
+        }
+        let name = value("-xwShow") ?? "editor"
+        guard let surface = Surface(rawValue: name) else { return finish("unknown surface \(name)") }
+        if surface != .library {
+            guard await openDocument(for: surface) else { return finish("editor did not open") }
+        }
+        if let raw = value("-xwTool") {
+            if let tool = CanvasTool(rawValue: raw), let canvas {
+                canvas.setEditorTool(tool)
+                await pause(0.3)
+            } else {
+                problems.append("unknown tool \(raw)")
+            }
+        }
+        await show(surface)
+        await pause(1.0)
+        if let raw = value("-xwSplitWidth"), let width = Double(raw) {
+            split(window, width: width) // The scene may have laid the window out again.
+            await pause(0.3)
+        }
+        finish(nil)
+    }
+
+    private static func openDocument(for surface: Surface) async -> Bool {
+        let model = AppModel.shared
+        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board" : "blank")
+        let count = surface == .tabs ? 9 : 1
+        for _ in 0..<count {
+            let before = model.tabs.count
+            switch kind {
+            case "pdf": model.newFromPDF()
+            case "board": model.newWhiteboard()
+            default: model.newBlank()
+            }
+            guard await wait(for: { model.tabs.count > before && model.openingText == nil }) else { return false }
+        }
+        guard await wait(for: { canvas?.view.window != nil && (canvas?.toolbar.bounds.width ?? 0) > 0 }) else {
+            return false
+        }
+        await pause(1.0)
+        return true
+    }
+
+    // MARK: - Surfaces
+
+    private static func show(_ surface: Surface) async {
+        if surface == .library { return }
+        guard let canvas else { return problems.append("no canvas") }
+        let toolbar = canvas.toolbar
+        switch surface {
+        case .editor, .whiteboard, .tabs, .library:
+            break
+        case .pen:
+            await openOptions(.pen)
+        case .highlighter:
+            await openOptions(.highlighter)
+        case .eraser:
+            await openOptions(.eraser)
+        case .shapes:
+            await openOptions(.shape)
+        case .text:
+            await openOptions(.text)
+        case .select:
+            await openOptions(.select)
+        case .selection:
+            let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+            let box = shapeStroke(.rect, Pt(x: 150, y: 150), Pt(x: 330, y: 260), ink, 2.26)
+            canvas.selection.paste(elements: [.stroke(box)])
+        case .colorEditor:
+            await openPresetEditor("preset-color-0", ColorPopover.self)
+        case .sizeEditor:
+            await openPresetEditor("preset-size-1", SizeControl.self)
+        case .stabiliserMenu:
+            await openOptions(.pen)
+            openMenu(toolbar.popover.stabilizer)
+        case .more:
+            tap("more-tools")
+        case .ruler:
+            tap("more-tools")
+            await pause(0.2)
+            tap("tool-ruler")
+        case .zoom:
+            tap("zoom")
+        case .share:
+            tap("toolbar-share")
+        case .fileMenu:
+            if let button = control("tool-options") as? UIButton {
+                openMenu(button)
+            } else {
+                problems.append("no File button")
+            }
+        case .sidebarPages, .sidebarOutline, .sidebarBookmarks:
+            canvas.runPageCommand(.sidebar)
+            await pause(0.3)
+            if surface == .sidebarOutline { canvas.pageSidebar.select(.outline) }
+            if surface == .sidebarBookmarks {
+                canvas.toggleBookmark(0)
+                canvas.pageSidebar.select(.bookmarks)
+            }
+        case .layers:
+            canvas.runPageCommand(.layers)
+        case .find:
+            canvas.openFind()
+        case .latex:
+            canvas.setEditorTool(.latex)
+            if let dialog = canvas.view.subviews.compactMap({ $0 as? LatexDialog }).first {
+                canvas.view.bringSubviewToFront(dialog)
+                dialog.present(source: "E = mc^2", updating: false, color: canvas.formulaColor)
+            } else {
+                problems.append("no LaTeX dialog")
+            }
+        case .settings:
+            NotificationCenter.default.post(name: AppSettings.openNotification, object: nil)
+        case .shortcuts:
+            canvas.keyShortcuts()
+        case .addPage:
+            canvas.presentTemplatePicker(after: 0)
+        case .pagePaper:
+            canvas.presentPaperPicker(for: 0)
+        case .deletePage:
+            canvas.runPageCommand(.insertAfter)
+            await pause(0.5)
+            canvas.askDeletePage(0)
+        case .blankSheet, .tips:
+            NotificationCenter.default.post(name: sheetNotification, object: surface.rawValue)
+        }
+    }
+
+    /// Selects `tool` and leaves its options showing, as a first and second tap would.
+    private static func openOptions(_ tool: CanvasTool) async {
+        guard let canvas else { return }
+        let toolbar = canvas.toolbar
+        var open: Bool { !toolbar.popover.isHidden || !toolbar.pill.isHidden }
+        if toolbar.tools.tool != tool {
+            canvas.setEditorTool(tool)
+            await pause(0.3)
+        }
+        if !open {
+            let identifier = tool == .shape ? "tool-shapes" : "tool-\(tool.rawValue)"
+            tap(identifier)
+            await pause(0.3)
+        }
+        if !open { problems.append("options did not open for \(tool.rawValue)") }
+    }
+
+    /// A favourite slot opens its editor when tapped while already in use.
+    private static func openPresetEditor<T: UIView>(_ identifier: String, _ type: T.Type) async {
+        guard let canvas else { return }
+        // Narrow bars keep the favourites inside the Pen options.
+        if canvas.toolbar.bounds.width < EditorToolbar.widePresets {
+            await openOptions(.pen)
+        }
+        for _ in 0..<2 {
+            if visible(type) { return }
+            tap(identifier)
+            await pause(0.4)
+        }
+        if !visible(type) { problems.append("editor did not open for \(identifier)") }
+    }
+
+    private static func openMenu(_ button: UIButton) {
+        if #available(iOS 17.4, *) {
+            button.performPrimaryAction()
+        } else {
+            problems.append("menus need iOS 17.4")
+        }
+    }
+
+    private static func tap(_ identifier: String) {
+        guard let button = control(identifier) else {
+            problems.append("no control \(identifier)")
+            return
+        }
+        button.sendActions(for: .touchUpInside)
+    }
+
+    /// The control with this identifier, on the bar or folded away in one of its popovers.
+    private static func control(_ identifier: String) -> UIControl? {
+        guard let canvas else { return nil }
+        func search(_ view: UIView) -> UIControl? {
+            if let control = view as? UIControl, control.accessibilityIdentifier == identifier { return control }
+            for child in view.subviews {
+                if let found = search(child) { return found }
+            }
+            return nil
+        }
+        return search(canvas.toolbar)
+    }
+
+    private static func visible<T: UIView>(_ type: T.Type) -> Bool {
+        guard let window else { return false }
+        func search(_ view: UIView) -> Bool {
+            if view.isHidden { return false }
+            if view is T { return true }
+            return view.subviews.contains(where: search)
+        }
+        return search(window)
+    }
+
+    // MARK: - Window
+
+    private static var scene: UIWindowScene? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    }
+
+    private static var window: UIWindow? {
+        scene?.windows.first { $0 !== backdrop && $0.rootViewController != nil }
+    }
+
+    private static var canvas: CanvasViewController? {
+        guard let id = AppModel.shared.activeTabId else { return nil }
+        return AppModel.shared.canvasController(for: id)
+    }
+
+    private static func rotate(_ window: UIWindow, to name: String) async {
+        guard let scene = window.windowScene else { return problems.append("no scene") }
+        let landscape = name == "landscape"
+        if scene.interfaceOrientation.isLandscape == landscape { return }
+        let mask: UIInterfaceOrientationMask = landscape ? .landscapeRight : .portrait
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+            print("xw-shot rotate failed: \(error.localizedDescription)")
+        }
+        window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        if !(await wait(seconds: 4, for: { scene.interfaceOrientation.isLandscape == landscape })) {
+            problems.append("did not rotate to \(name)")
+        }
+        await pause(0.8)
+    }
+
+    /// The app's window narrowed to `width` at the leading edge, grey beside it.
+    private static func split(_ window: UIWindow, width: Double) {
+        guard let scene = window.windowScene else { return }
+        let full = scene.coordinateSpace.bounds
+        if backdrop == nil {
+            let grey = UIWindow(windowScene: scene)
+            grey.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+            grey.backgroundColor = UIColor(white: 0.5, alpha: 1)
+            grey.rootViewController = UIViewController()
+            grey.rootViewController?.view.backgroundColor = grey.backgroundColor
+            grey.isUserInteractionEnabled = false
+            grey.isHidden = false
+            backdrop = grey
+        }
+        backdrop?.frame = full
+        window.traitOverrides.horizontalSizeClass = .compact
+        window.frame = CGRect(x: 0, y: 0, width: width, height: full.height)
+        window.clipsToBounds = true
+        window.layoutIfNeeded()
+    }
+
+    // MARK: - Ready file
+
+    private static var readyFile: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("xw-shot-ready.txt")
+    }
+
+    private static func finish(_ failure: String?) {
+        if let failure { problems.append(failure) }
+        let bounds = window?.bounds.size ?? .zero
+        let landscape = scene?.interfaceOrientation.isLandscape == true
+        write([
+            "status=\(problems.isEmpty ? "ok" : "problem")",
+            "problems=\(problems.joined(separator: "; "))",
+            "window=\(Int(bounds.width))x\(Int(bounds.height))",
+            "orientation=\(landscape ? "landscape" : "portrait")",
+            "style=\(window?.traitCollection.userInterfaceStyle == .dark ? "dark" : "light")",
+            "contentSize=\(UIApplication.shared.preferredContentSizeCategory.rawValue)",
+        ])
+    }
+
+    private static func write(_ lines: [String]) {
+        try? (lines.joined(separator: "\n") + "\n").write(to: readyFile, atomically: true, encoding: .utf8)
+    }
+
+    // MARK: - Waiting
+
+    private static func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    @discardableResult
+    private static func wait(seconds: Double = 10, for condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition() {
+            if Date() > end { return false }
+            await pause(0.1)
+        }
+        return true
+    }
+}
+#endif

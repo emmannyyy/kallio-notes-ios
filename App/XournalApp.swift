@@ -23,6 +23,7 @@ struct XournalApp: App {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
+        ShotHarness.startIfRequested()
         #endif
     }
 

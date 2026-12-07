@@ -97,6 +97,16 @@ struct RootView: View {
         .sheet(isPresented: $showTips, onDismiss: { GestureTips.markSeen() }) {
             GestureTipsSheet { showTips = false }
         }
+        #if DEBUG
+        // Screenshot harness: the two sheets that only this view's state can open.
+        .onReceive(NotificationCenter.default.publisher(for: ShotHarness.sheetNotification)) { note in
+            if note.object as? String == ShotHarness.Surface.tips.rawValue {
+                showTips = true
+            } else {
+                showBlankSheet = true
+            }
+        }
+        #endif
     }
 
     private var libraryOrEditor: some View {
