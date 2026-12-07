@@ -17,34 +17,47 @@ public struct InkMatch: Equatable, Sendable {
 }
 
 /// Matches a query against recognised lines (spec §5): substring over each line's top readings,
-/// ignoring case and accents; queries of 5+ letters also accept words one edit away.
+/// ignoring case and accents. With `typoTolerance` (handwriting, not scans), queries of 5+ letters
+/// also accept words one edit away.
 public enum InkMatcher {
     public static let padding = 2.0
     static let minimumLength = 2
     static let typoLetters = 5
 
     /// Exact hits first, then near hits; each group in the order of `pages`, then top to bottom.
-    public static func matches(query: String, pages: [(key: String, entry: InkPageEntry)]) -> [InkMatch] {
-        guard let query = Query(query) else { return [] }
+    public static func matches(
+        query: String,
+        pages: [(key: String, entry: InkPageEntry)],
+        typoTolerance: Bool = true
+    ) -> [InkMatch] {
+        guard let query = Query(query, typoTolerance: typoTolerance) else { return [] }
         let all = pages.flatMap { page in pageMatches(query, key: page.key, entry: page.entry) }
         return all.filter(\.exact) + all.filter { !$0.exact }
     }
 
-    public static func matches(query: String, key: String, entry: InkPageEntry) -> [InkMatch] {
-        matches(query: query, pages: [(key: key, entry: entry)])
+    public static func matches(
+        query: String,
+        key: String,
+        entry: InkPageEntry,
+        typoTolerance: Bool = true
+    ) -> [InkMatch] {
+        matches(query: query, pages: [(key: key, entry: entry)], typoTolerance: typoTolerance)
     }
 
     private struct Query {
         let text: String
+        let firstWord: String
         let wordCount: Int
         let allowsTypo: Bool
 
-        init?(_ raw: String) {
+        init?(_ raw: String, typoTolerance: Bool) {
             let text = InkMatcher.fold(FindQuery.normalize(raw))
             guard text.count >= InkMatcher.minimumLength else { return nil }
             self.text = text
-            wordCount = InkLine.words(of: text).count
-            allowsTypo = text.filter(\.isLetter).count >= InkMatcher.typoLetters
+            let words = InkLine.words(of: text)
+            firstWord = words.first.map(String.init) ?? text
+            wordCount = words.count
+            allowsTypo = typoTolerance && text.filter(\.isLetter).count >= InkMatcher.typoLetters
         }
     }
 
@@ -63,6 +76,12 @@ public enum InkMatcher {
 
     /// One match per occurrence, all from the reading that matches best.
     private static func lineMatches(_ query: Query, key: String, line: InkLine) -> [InkMatch] {
+        // Exact only: a reading without the first word cannot match, and splitting into words is
+        // the slow part. This matters for scans, with thousands of printed lines.
+        if !query.allowsTypo,
+           !line.candidates.contains(where: { fold($0.text).range(of: query.firstWord, options: .literal) != nil }) {
+            return []
+        }
         let readings = line.candidates.map { InkLine.words(of: $0.text) }
         let folded = readings.map { words in words.map { fold(String($0)) } }
         var best: (reading: Int, spans: [ClosedRange<Int>]) = (0, [])
