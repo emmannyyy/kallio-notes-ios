@@ -1,17 +1,10 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import SwiftMath
 import UniformTypeIdentifiers
 import XoppCore
 
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
-
-/// A formula raster. `pointWidth` / `pointHeight` are the page box: pixel size ÷ `renderScale`.
+/// A formula raster. `pointWidth` / `pointHeight` are the page box; the same at every raster scale.
 public struct LatexRaster: Sendable {
     public var png: Data
     public var pixelWidth: Int
@@ -28,7 +21,7 @@ public struct LatexRaster: Sendable {
     }
 }
 
-/// SwiftMath display → a 3× PNG. A bad formula returns an error string and does not trap.
+/// SwiftMath display list → vectors or a PNG. A bad formula returns an error string and does not trap.
 public enum LatexRenderResult {
     case image(LatexRaster)
     case failure(String)
@@ -50,36 +43,46 @@ public enum LatexRenderer {
         return text
     }
 
-    public static func render(_ source: String, color ink: Rgba = Rgba(r: 0, g: 0, b: 0)) -> LatexRenderResult {
+    /// The page box of a typeset formula: the SwiftMath box rounded up to whole pixels of the
+    /// stored 3× PNG. It does not depend on the scale a raster is drawn at.
+    public static func pageBox(_ layout: LatexLayout) -> (width: Double, height: Double) {
+        (
+            max(1, (layout.width * renderScale - 1e-6).rounded(.up)) / renderScale,
+            max(1, (layout.height * renderScale - 1e-6).rounded(.up)) / renderScale
+        )
+    }
+
+    /// The formula as vectors, for drawing straight into a context at any scale.
+    public static func layout(_ source: String, color ink: Rgba = Rgba(r: 0, g: 0, b: 0)) -> LatexLayoutResult {
         if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .failure("Type a formula")
         }
-        let prepared = prepare(source)
-        let color = MTColor(
-            red: CGFloat(ink.r) / 255,
-            green: CGFloat(ink.g) / 255,
-            blue: CGFloat(ink.b) / 255,
-            alpha: CGFloat(ink.a) / 255
-        )
-        let math = MTMathImage(
-            latex: prepared,
-            fontSize: fontSize,
-            textColor: color,
-            labelMode: .display,
-            textAlignment: .left
-        )
-        let (error, image) = math.asImage()
-        if let error {
-            return .failure(error.localizedDescription)
+        return LatexTypesetter.typeset(prepared: prepare(source), ink: ink)
+            ?? .failure("Could not render that formula")
+    }
+
+    public static func render(_ source: String, color ink: Rgba = Rgba(r: 0, g: 0, b: 0)) -> LatexRenderResult {
+        render(source, color: ink, scale: renderScale)
+    }
+
+    /// A PNG with `scale` pixels per page point, drawn from the glyphs (nothing is upsampled).
+    public static func render(_ source: String, color ink: Rgba, scale: Double) -> LatexRenderResult {
+        let formula: LatexLayout
+        switch layout(source, color: ink) {
+        case .failure(let message):
+            return .failure(message)
+        case .layout(let typeset):
+            formula = typeset
         }
-        guard let image else { return .failure("Could not render that formula") }
-        let points = image.size
-        if points.width < 1 || points.height < 1 {
-            return .failure("Could not render that formula")
+        guard scale > 0, scale.isFinite else { return .failure("Could not render that formula") }
+        let box = pageBox(formula)
+        let wide = (box.width * scale - 1e-6).rounded(.up)
+        let high = (box.height * scale - 1e-6).rounded(.up)
+        // A runaway formula must not ask for gigabytes.
+        guard wide >= 1, high >= 1, wide <= 16_000, high <= 16_000, wide * high <= 40_000_000 else {
+            return .failure("That formula is too big to draw")
         }
-        let pixelsW = max(1, Int((Double(points.width) * renderScale).rounded(.up)))
-        let pixelsH = max(1, Int((Double(points.height) * renderScale).rounded(.up)))
-        guard let cg = scale(image, width: pixelsW, height: pixelsH), hasInk(cg) else {
+        guard let cg = rasterise(formula, width: Int(wide), height: Int(high), scale: scale), hasInk(cg) else {
             return .failure("Could not render that formula")
         }
         guard let png = pngData(cg), png.count > 8, png[1] == 0x50 else {
@@ -89,8 +92,8 @@ public enum LatexRenderer {
             png: png,
             pixelWidth: cg.width,
             pixelHeight: cg.height,
-            pointWidth: Double(cg.width) / renderScale,
-            pointHeight: Double(cg.height) / renderScale
+            pointWidth: box.width,
+            pointHeight: box.height
         ))
     }
 
@@ -114,8 +117,7 @@ public enum LatexRenderer {
         return output
     }
 
-    private static func scale(_ image: MTImage, width: Int, height: Int) -> CGImage? {
-        guard let source = platformImage(image) else { return nil }
+    private static func rasterise(_ formula: LatexLayout, width: Int, height: Int, scale: Double) -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         guard let context = CGContext(
             data: nil,
@@ -126,18 +128,11 @@ public enum LatexRenderer {
             space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // y-down, top-left aligned, `scale` pixels per point.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        formula.draw(in: context)
         return context.makeImage()
-    }
-
-    private static func platformImage(_ image: MTImage) -> CGImage? {
-        #if canImport(UIKit)
-        return image.cgImage
-        #else
-        var rect = NSRect(origin: .zero, size: image.size)
-        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-        #endif
     }
 
     private static func hasInk(_ image: CGImage) -> Bool {

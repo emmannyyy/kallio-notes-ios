@@ -19,6 +19,7 @@ extension CanvasViewController {
         view.bringSubviewToFront(layerPanel)
         view.bringSubviewToFront(pageSidebar)
         view.bringSubviewToFront(toolbar)
+        latex?.keepOnTop()
     }
 
     func wireStructureChrome() {

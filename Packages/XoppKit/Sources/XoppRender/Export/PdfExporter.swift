@@ -101,7 +101,7 @@ public enum PdfExporter {
                 case .text(let box):
                     TextPainter.draw(box, in: context)
                 case .image(let box):
-                    ImagePainter.draw(box, in: context, cache: cache)
+                    ImagePainter.draw(box, in: context, cache: cache, vectorFormulas: true)
                 case .unknown:
                     break
                 }
