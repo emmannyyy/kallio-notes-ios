@@ -2913,3 +2913,26 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 }
 
+
+#if DEBUG
+extension CanvasViewController {
+    /// Screenshot harness (`-xwShow`): notices that only appear when something has gone wrong.
+    func debugShowNotice(_ name: String) {
+        let file = "H2 Economics Prelim 2025 Paper 2 (answers).pdf"
+        switch name {
+        case "missing-strip":
+            missingPdfName = file
+            missingDialogDeferred = true
+            updateMissingBanner()
+        case "missing-dialog":
+            missingPdfName = file
+            updateMissingBanner()
+        case "share-error":
+            showShareError("Couldn’t make the PDF. Check there is free space on this iPad and try again.")
+        default:
+            break
+        }
+        view.setNeedsLayout()
+    }
+}
+#endif
