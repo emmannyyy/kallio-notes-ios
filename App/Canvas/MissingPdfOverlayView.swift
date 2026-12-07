@@ -60,15 +60,12 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
 
         var secondaryConfig = UIButton.Configuration.gray()
         secondaryConfig.cornerStyle = .medium
-        // One line, so the button reports its real width and `layoutSubviews` can stack them.
-        secondaryConfig.titleLineBreakMode = .byTruncatingTail
         secondaryConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
         secondaryButton.configuration = secondaryConfig
         secondaryButton.addTarget(self, action: #selector(secondaryTapped), for: .touchUpInside)
 
         var primaryConfig = UIButton.Configuration.filled()
         primaryConfig.cornerStyle = .medium
-        primaryConfig.titleLineBreakMode = .byTruncatingTail
         primaryConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
         primaryButton.configuration = primaryConfig
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
@@ -109,11 +106,10 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Side by side while both titles fit on one line; otherwise one above the other, full width.
+    /// Side by side in a wide window (the card is then 480 pt); otherwise one above the other, full
+    /// width, so a long title or large text has the whole card to itself.
     override func layoutSubviews() {
-        let room = min(480, bounds.width - 48) - 48
-        let needed = secondaryButton.intrinsicContentSize.width + 12 + primaryButton.intrinsicContentSize.width
-        let stacked = bounds.width > 0 && needed > room
+        let stacked = bounds.width > 0 && bounds.width < 560
         if buttonSpacer.isHidden != stacked {
             buttonSpacer.isHidden = stacked
             buttonStack.axis = stacked ? .vertical : .horizontal
