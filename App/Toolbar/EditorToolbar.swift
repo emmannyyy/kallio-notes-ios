@@ -28,6 +28,7 @@ final class EditorToolbar: UIView {
     var onFingerDrawsMenu: ((Bool) -> Void)?
     var onLatency: ((Bool) -> Void)?
     var onExport: (() -> Void)?
+    var onFind: (() -> Void)?
     var onShare: (() -> Void)?
     var onShareAction: ((ShareAction) -> Void)?
     var hasPdfProvider: (() -> Bool)?
@@ -75,6 +76,8 @@ final class EditorToolbar: UIView {
     private var cloudTappable = true
     var onCloud: (() -> Void)?
     private let shareButton = UIButton(type: .system)
+    /// FND-04: right zone, left of Share; folds away first (Find stays in File → Find…).
+    private let findButton = UIButton(type: .system)
     private var shareBusy = false
     private var penType = defaultPenType
     private var stabilizer: StabilizerLevel = .light
@@ -126,9 +129,11 @@ final class EditorToolbar: UIView {
         fitContentButton.addTarget(self, action: #selector(fitContentTapped), for: .touchUpInside)
         configureCloudButton()
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
+        icon(findButton, ToolbarIcon.search, "Find", "toolbar-find")
+        findButton.addTarget(self, action: #selector(findTapped), for: .touchUpInside)
         undoButton.isEnabled = false
         redoButton.isEnabled = false
-        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, undoButton, redoButton, pages, fitContentButton, zoom, cloudButton, shareButton] {
+        for view in [documents, pagesButton, fileButton, tools, moreButton, presets, undoButton, redoButton, pages, fitContentButton, zoom, cloudButton, findButton, shareButton] {
             addSubview(view)
         }
         addSubview(pill)
@@ -317,9 +322,11 @@ final class EditorToolbar: UIView {
     private var inkToolActive: Bool { tools.tool == .pen || tools.tool == .highlighter }
 
     /// #82: what folds into More tools when one row at the smallest slot is still too wide.
-    /// Each step folds a little more, least used first: Undo/Redo (two- and three-finger taps
-    /// still work), Select, Text, Shapes, the cloud chip, the page jump, Eraser, Highlighter.
+    /// Each step folds a little more, least used first: Find (it stays in the File menu),
+    /// Undo/Redo (two- and three-finger taps still work), Select, Text, Shapes, the cloud chip,
+    /// the page jump, Eraser, Highlighter.
     private struct Fold: Equatable {
+        var find = false
         var history = false
         var tools: Set<CanvasTool> = []
         var cloud = false
@@ -329,6 +336,8 @@ final class EditorToolbar: UIView {
     private static let foldSteps: [Fold] = {
         var steps: [Fold] = [Fold()]
         var fold = Fold()
+        fold.find = true
+        steps.append(fold)
         fold.history = true
         steps.append(fold)
         for tool in [CanvasTool.select, .text, .shape] {
@@ -400,6 +409,7 @@ final class EditorToolbar: UIView {
             var right = shareWidth + gap + zoomWidth + undoGap
             if !(fold.page && !whiteboard) { right += pageWidth + gap }
             if !fold.cloud { right += cloudWidth + gap }
+            if !fold.find { right += 44 + gap }
             let visibleTools = CGFloat(tools.toolCount - fold.tools.count)
             var cluster = visibleTools * (s + 2) - 2 + 2 + s + (wide ? 4 + presetsWidth : 0)
             if !fold.history { cluster += undoGap + s + 2 + s }
@@ -437,6 +447,11 @@ final class EditorToolbar: UIView {
         let shareWidth: CGFloat = showShareWord ? shareWidthFull : slot
         shareButton.frame = CGRect(x: bounds.width - trailing - shareWidth, y: y, width: shareWidth, height: 44)
         var edge = shareButton.frame.minX
+        findButton.isHidden = fold.find
+        if !fold.find {
+            findButton.frame = CGRect(x: edge - gap - 44, y: y, width: 44, height: 44)
+            edge = findButton.frame.minX
+        }
         let zoomWidth: CGFloat = wide ? 64 : 56
         zoom.frame = CGRect(x: edge - gap - zoomWidth, y: y, width: zoomWidth, height: 44)
         edge = zoom.frame.minX
@@ -515,7 +530,7 @@ final class EditorToolbar: UIView {
 
     /// Moves controls between the bar and the More tools list (#82).
     private func applyFold(_ next: Fold) {
-        let effective = Fold(history: next.history, tools: next.tools, cloud: next.cloud, page: next.page && !whiteboard)
+        let effective = Fold(find: next.find, history: next.history, tools: next.tools, cloud: next.cloud, page: next.page && !whiteboard)
         guard effective != fold else { return }
         fold = effective
         tools.folded = effective.tools
@@ -986,6 +1001,8 @@ final class EditorToolbar: UIView {
     }
     @objc private func undoTapped() { onUndo?() }
     @objc private func redoTapped() { onRedo?() }
+    @objc private func findTapped() { onFind?() }
+
     @objc private func fitContentTapped() {
         closeShareMenu()
         onFitContent?()

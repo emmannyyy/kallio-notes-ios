@@ -1,13 +1,20 @@
 import UIKit
 import XoppCore
+import XoppFind
 
 /// Find state for one canvas (web `FindBar`'s hooks).
 struct FindState {
     var open = false
     var query = ""
     var searching = false
-    var pdfHits: [Int: FindIndex.PdfHits] = [:]
+    var pdfHits: [Int: FindPdf.PageHits] = [:]
     var matches: [FindMatch] = []
+    /// One per page with matches, for the results list.
+    var rows: [FindResultRow] = []
+    var filter: FindFilter = .all
+    var resultsOpen = false
+    /// Shown on the status line under the field while a background job runs (stage 2).
+    var progress = ""
     var current = -1
     /// The current match's page and first box corner, so it survives a rebuild (text typed, page moved).
     var currentKey: (page: Int, x: Double, y: Double)?
@@ -26,7 +33,22 @@ extension CanvasViewController {
         findBar.onQuery = { [weak self] text in self?.findQueryChanged(text) }
         findBar.onStep = { [weak self] direction in self?.stepFind(direction) }
         findBar.onClose = { [weak self] in self?.closeFind() }
+        findBar.onToggleResults = { [weak self] in self?.toggleFindResults() }
+        findBar.onMoveRow = { [weak self] direction in self?.moveFindRow(direction) }
+        view.addSubview(findResults)
+        findResults.onFilter = { [weak self] filter in self?.findFilterChanged(filter) }
+        findResults.onSelect = { [weak self] row in self?.selectFindRow(row) }
+        findResults.imageForPage = { [weak self] page in self?.thumbnail(page) }
+        findResults.onNeedImage = { [weak self] page in self?.requestThumbnail(page) }
+        // The keyboard covers the foot of the list: size it again as the keyboard comes and goes.
+        for name in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(findKeyboardChanged), name: name, object: nil)
+        }
         FileMenu.onFind = { [weak self] in self?.openFind() }
+    }
+
+    @objc private func findKeyboardChanged() {
+        if findState.resultsOpen { view.setNeedsLayout() }
     }
 
     /// Cmd+F or File → Find…: open the bar, or focus and select its field again.
@@ -45,10 +67,17 @@ extension CanvasViewController {
     }
 
     func openFind() {
+        // The toolbar's own popovers and the find bar share the same corner.
+        _ = toolbar.dismissOverlays()
         if !findState.open {
             findState.open = true
+            findState.filter = FindResultsPanel.storedFilter()
+            findResults.filter = findState.filter
+            findResults.whiteboard = document.isWhiteboard
             findBar.isHidden = false
-            view.bringSubviewToFront(findBar)
+            // Above the canvas and its panels, below the toolbar and the popovers it opens.
+            view.insertSubview(findResults, belowSubview: toolbar)
+            view.insertSubview(findBar, belowSubview: toolbar)
             view.setNeedsLayout()
             view.layoutIfNeeded()
         }
@@ -61,6 +90,9 @@ extension CanvasViewController {
         guard findState.open else { return }
         findState = FindState()
         findBar.isHidden = true
+        findBar.setResultsOpen(false)
+        findResults.isHidden = true
+        findResults.show(rows: [], currentPage: nil, emptyText: "")
         findBar.field.text = ""
         if findBar.field.isFirstResponder {
             findBar.field.resignFirstResponder()
@@ -73,11 +105,83 @@ extension CanvasViewController {
     func layoutFindBar(top: CGFloat) {
         guard !findBar.isHidden else { return }
         let size = findBar.sizeThatFits(view.bounds.size)
-        findBar.frame = CGRect(x: view.bounds.width - size.width - 12, y: top + 8, width: size.width, height: size.height)
+        let side: CGFloat = view.bounds.width < 500 ? 16 : 12
+        // With the toolbar hidden, its Show button has this corner: sit below it.
+        let y = top + (toolbar.isHidden ? 60 : 8)
+        findBar.frame = CGRect(x: view.bounds.width - size.width - side, y: y, width: size.width, height: size.height)
+        layoutFindResults()
+    }
+
+    /// Under the bar, as wide as the bar, at most 60% of the canvas and clear of the keyboard.
+    private func layoutFindResults() {
+        guard !findResults.isHidden else { return }
+        let top = findBar.frame.maxY + 6
+        let canvas = view.bounds.height - (toolbar.isHidden ? view.safeAreaInsets.top : toolbar.frame.maxY)
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        let room = min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop > 0 ? keyboardTop : view.bounds.height) - top - 8
+        let height = findResults.height(maxHeight: min(canvas * 0.6, room))
+        findResults.frame = CGRect(x: findBar.frame.minX, y: top, width: findBar.frame.width, height: height)
+    }
+
+    func toggleFindResults() {
+        guard findState.open else { return }
+        findState.resultsOpen.toggle()
+        findResults.isHidden = !findState.resultsOpen
+        findBar.setResultsOpen(findState.resultsOpen)
+        refreshFindResults()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        // The list may now lie over the current match.
+        if findState.resultsOpen, findState.matches.indices.contains(findState.current) {
+            revealFindMatch(findState.matches[findState.current])
+        }
+        publishDebug()
+    }
+
+    private func findFilterChanged(_ filter: FindFilter) {
+        guard filter != findState.filter else { return }
+        findState.filter = filter
+        findState.current = -1
+        rebuildFindMatches(jump: true)
+    }
+
+    /// A tap on a result: that page's first match becomes the current one; the list stays.
+    private func selectFindRow(_ row: FindResultRow) {
+        if findBar.field.isFirstResponder {
+            findBar.field.resignFirstResponder()
+            becomeFirstResponder()
+            view.layoutIfNeeded()
+        }
+        goToFindMatch(row.firstMatch)
+    }
+
+    private func moveFindRow(_ direction: Int) {
+        let rows = findState.rows
+        guard !rows.isEmpty, findState.matches.indices.contains(findState.current) else { return }
+        let page = findState.matches[findState.current].page
+        let here = rows.firstIndex { $0.page == page } ?? 0
+        goToFindMatch(rows[(here + direction + rows.count) % rows.count].firstMatch)
+    }
+
+    private func refreshFindResults() {
+        guard findState.resultsOpen else { return }
+        let page = findState.matches.indices.contains(findState.current) ? findState.matches[findState.current].page : nil
+        let empty: String
+        if findState.query.isEmpty {
+            empty = "Type a word to search"
+        } else {
+            empty = findState.searching ? "Searching…" : "No matches"
+        }
+        findResults.show(
+            rows: findState.rows,
+            currentPage: page,
+            emptyText: empty,
+            version: document.structureGeneration
+        )
     }
 
     private func findQueryChanged(_ text: String) {
-        let query = FindIndex.normalize(text)
+        let query = FindQuery.normalize(text)
         guard query != findState.query else { return }
         findState.query = query
         findState.current = -1
@@ -102,8 +206,14 @@ extension CanvasViewController {
     /// Recompute matches; keep the current one when it is still there. A new query (`jump`)
     /// goes to its first match at or after the page in view.
     private func rebuildFindMatches(jump: Bool) {
-        let matches = FindIndex.matches(pages: document.pages, pdf: findState.pdfHits, query: findState.query)
+        let matches = FindMerge.matches(
+            pages: document.pages,
+            pdf: findState.pdfHits,
+            query: findState.query,
+            filter: findState.filter
+        )
         findState.matches = matches
+        findState.rows = FindMerge.rows(matches)
         findState.builtGeneration = document.generation
         findState.builtStructure = document.structureGeneration
         if matches.isEmpty {
@@ -171,6 +281,16 @@ extension CanvasViewController {
             target.x = rect.midX - scrollView.bounds.width / 2
         }
         target = scrollView.clampedContentOffset(target)
+        if !findResults.isHidden {
+            // The results list must not cover the match: if it would, bring the match below it.
+            let list = findResults.convert(findResults.bounds, to: scrollView).offsetBy(dx: -offset.x, dy: -offset.y)
+            let shown = rect.offsetBy(dx: -target.x, dy: -target.y)
+            if list.intersects(shown) {
+                let below = scrollView.bounds.height - 24 - list.maxY
+                target.y = rect.midY - list.maxY - max(rect.height / 2 + 8, below / 3)
+                target = scrollView.clampedContentOffset(target)
+            }
+        }
         if target != offset {
             scrollView.setContentOffset(target, animated: false)
             sync(.settled)
@@ -179,6 +299,7 @@ extension CanvasViewController {
 
     func refreshFindStatus() {
         guard findState.open else { return }
+        refreshFindResults()
         let count = findState.matches.count
         var status = ""
         if !findState.query.isEmpty {
@@ -189,9 +310,10 @@ extension CanvasViewController {
             }
         }
         let scan = rasterizer.pdfDocument != nil && findIndex.pdfIsScan
+        let scanHint = scan ? "This PDF is a scan; only typed notes can be searched." : ""
         findBar.setStatus(
             status,
-            hint: scan ? "This PDF is a scan; only typed notes can be searched." : "",
+            hint: findState.progress.isEmpty ? scanHint : findState.progress,
             canStep: count > 0
         )
     }
@@ -274,6 +396,7 @@ extension CanvasViewController {
             let top = toolbar.isHidden ? view.safeAreaInsets.top : toolbar.frame.maxY
             visible = rect.minY >= top && rect.maxY <= view.bounds.height && rect.minX >= 0 && rect.maxX <= view.bounds.width
                 && !rect.intersects(findBar.frame)
+                && (findResults.isHidden || !rect.intersects(findResults.frame))
         }
         return [
             "findCurrentVisible": visible,
@@ -287,6 +410,11 @@ extension CanvasViewController {
             "findSearching": findState.searching,
             "findPainted": findState.painted,
             "findScan": findIndex.pdfIsScan,
+            "findFieldFocused": findBar.field.isFirstResponder,
+            "findSource": findState.filter.rawValue,
+            "findResultsOpen": findState.resultsOpen,
+            "findRowPages": findState.rows.map(\.page),
+            "findRowCounts": findState.rows.map(\.count),
         ]
     }
 }

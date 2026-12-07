@@ -80,6 +80,7 @@ extension CanvasViewController {
         }
         onPreviewStored = { [weak self] page, _ in
             self?.pageSidebar.noteImage(page)
+            self?.findResults.noteImage(page)
         }
     }
 

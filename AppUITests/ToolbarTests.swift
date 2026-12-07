@@ -216,7 +216,7 @@ final class ToolbarTests: XCTestCase {
         let identifiers = [
             "toolbar-documents", "tool-options", "tool-pen", "tool-highlighter", "tool-eraser",
             "tool-shapes", "tool-text", "tool-select", "more-tools", "undo", "redo",
-            "cloud-status", "zoom", "toolbar-share",
+            "cloud-status", "zoom", "toolbar-find", "toolbar-share",
         ]
         // Every control must be there and must not overlap (Ruler is behind More, Hide in File).
         let optional: Set<String> = []

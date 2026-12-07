@@ -11,9 +11,10 @@ import XoppSync
 /// - `-xwTool <name>`: pick a tool first (`CanvasTool` raw values).
 /// - `-xwOrient portrait|landscape`: ask for that interface orientation.
 /// - `-xwSplitWidth <points>`: lay the app out in a narrow, compact window, as in Split View.
-/// - `-xwDoc blank|pdf|board`: the notebook to open (default `blank`).
 /// - `-xwFakeAccount signed-out|member|denied`: a cloud account look with no network (the account
 ///   surfaces pick their own). `-xwFakeDeletion staff|offline` picks how a deletion ends.
+/// - `-xwDoc blank|pdf|board|textpdf`: the notebook to open (default `blank`; the Find screens
+///   use `textpdf`, a PDF with a text layer, and check the find state as they go).
 ///
 /// Use with `-xwUITest -xwResetLibrary -xwLibrary -xwHideDebugChrome`. When the screen is ready the
 /// harness writes `Library/Caches/xw-shot-ready.txt`, which the script waits for.
@@ -49,6 +50,8 @@ enum ShotHarness {
         case sidebarBookmarks = "sidebar-bookmarks"
         case layers
         case find
+        case findResults = "find-results"
+        case findEmpty = "find-empty"
         case latex
         case settings
         case shortcuts
@@ -151,13 +154,19 @@ enum ShotHarness {
 
     private static func openDocument(for surface: Surface) async -> Bool {
         let model = AppModel.shared
-        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board" : "blank")
+        let searching = surface == .findResults || surface == .findEmpty
+        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board" : searching ? "textpdf" : "blank")
         let count = surface == .tabs ? 9 : 1
         for _ in 0..<count {
             let before = model.tabs.count
             switch kind {
             case "pdf": model.newFromPDF()
             case "board": model.newWhiteboard()
+            case "textpdf":
+                // Four pages of real, searchable text (the `-xwPdfText` fixture).
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("find-shot.pdf")
+                guard (try? TextPdf.write(pageCount: 4, to: url)) != nil else { return false }
+                model.importExternal(url)
             default: model.newBlank()
             }
             guard await wait(for: { model.tabs.count > before && model.openingText == nil }) else { return false }
@@ -266,6 +275,8 @@ enum ShotHarness {
             canvas.runPageCommand(.layers)
         case .find:
             canvas.openFind()
+        case .findResults, .findEmpty:
+            await showFind(surface)
         case .latex:
             canvas.setEditorTool(.latex)
             if let dialog = canvas.view.subviews.compactMap({ $0 as? LatexDialog }).first {
@@ -302,6 +313,83 @@ enum ShotHarness {
         var top = window?.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top as? ColorPickerController
+    }
+
+    /// FND-04..06 through the real controls, checking the find state on the way: the toolbar
+    /// button, typing, the results toggle, the source filter and a tap on a row.
+    private static func showFind(_ surface: Surface) async {
+        guard let canvas else { return }
+        // A typed note above the PDF's own text on page 1, so one row is a Typed one.
+        let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        let note = createText(x: 72, y: 40, text: "Revise momentum before Friday", font: "Sans", size: 14, color: ink)
+        _ = try? insertElements(canvas.document, pageIndex: 0, elements: [note])
+        // Not `redraw`: that turns on the debug bridge's tile hashing, far too slow on a 13-inch.
+        canvas.invalidatePageTiles(0)
+        canvas.markFrameDirty()
+        canvas.sync(.settled)
+        // The button folds away on a narrow bar; File → Find… opens the same bar.
+        if let button = control("toolbar-find"), !button.isHidden {
+            button.sendActions(for: .touchUpInside)
+        } else {
+            canvas.openFind()
+        }
+        await pause(0.8)
+        let field = canvas.findBar.field
+        expect(field.isFirstResponder, "find field not focused")
+        field.text = surface == .findEmpty ? "zebra" : "momentum"
+        field.sendActions(for: .editingChanged)
+        let toggle = descendants(of: canvas.findBar, UIButton.self)
+            .first { $0.accessibilityIdentifier == "find-results-toggle" }
+        toggle?.sendActions(for: .touchUpInside)
+        expect(toggle != nil, "no results toggle")
+
+        func fact(_ key: String) -> Any? { canvas.findDebugFacts[key] }
+        await wait(for: { fact("findSearching") as? Bool == false })
+        await pause(0.5)
+        expect(fact("findResultsOpen") as? Bool == true, "results not open")
+        guard surface == .findResults else {
+            expect(fact("findCount") as? Int == 0, "matches for a word that is not there")
+            let empty = descendants(of: canvas.findResults, UILabel.self)
+                .first { $0.accessibilityIdentifier == "find-results-empty" }
+            expect(empty?.isHidden == false && empty?.text == "No matches", "no empty state")
+            return
+        }
+        expect(fact("findCount") as? Int == 5, "count \(String(describing: fact("findCount")))")
+        expect(fact("findRowPages") as? [Int] == [0, 1, 2, 3], "row pages \(String(describing: fact("findRowPages")))")
+        expect(fact("findRowCounts") as? [Int] == [2, 1, 1, 1], "row counts \(String(describing: fact("findRowCounts")))")
+
+        guard let filter = descendants(of: canvas.findResults, UISegmentedControl.self).first,
+              let table = descendants(of: canvas.findResults, UITableView.self).first else {
+            return expect(false, "no filter or list")
+        }
+        expect(filter.numberOfSegments == 2, "segments \(filter.numberOfSegments)")
+        filter.selectedSegmentIndex = 1
+        filter.sendActions(for: .valueChanged)
+        await pause(0.3)
+        expect(fact("findSource") as? String == "text" && fact("findCount") as? Int == 5, "Text filter lost hits")
+        expect(UserDefaults.standard.string(forKey: FindResultsPanel.defaultsKey) == "text", "filter not stored")
+        filter.selectedSegmentIndex = 0
+        filter.sendActions(for: .valueChanged)
+        await pause(0.3)
+
+        table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 1, section: 0))
+        await pause(1.5)
+        expect(fact("findCurrentPage") as? Int == 1, "row tap did not go to page 2")
+        expect(fact("findCurrentVisible") as? Bool == true, "current match is hidden")
+        expect(fact("findResultsOpen") as? Bool == true, "row tap closed the list")
+        expect(!field.isFirstResponder, "keyboard still up after a row tap")
+        let ids = table.visibleCells.compactMap(\.accessibilityIdentifier)
+        expect(ids.contains("find-result-2"), "row ids \(ids)")
+    }
+
+    private static func expect(_ condition: Bool, _ problem: String) {
+        if !condition { problems.append(problem) }
+    }
+
+    private static func descendants<T: UIView>(of view: UIView, _ type: T.Type) -> [T] {
+        view.subviews.flatMap { child in
+            (child as? T).map { [$0] } ?? descendants(of: child, type)
+        }
     }
 
     /// Selects `tool` and leaves its options showing, as a first and second tap would.

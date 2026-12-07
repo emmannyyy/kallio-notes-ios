@@ -681,7 +681,7 @@ extension CanvasViewController {
     private func isChrome(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let item = current {
-            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is MoreToolsPopover || item is SelectionActionBar || item is LatexDialog || item is SplineFinishBar { return true }
+            if item is UIControl || item is EditorToolbar || item is OptionsPill || item is ToolPopover || item is MoreToolsPopover || item is SelectionActionBar || item is LatexDialog || item is SplineFinishBar || item is FindBar || item is FindResultsPanel { return true }
             if item === self.view { break }
             current = item.superview
         }

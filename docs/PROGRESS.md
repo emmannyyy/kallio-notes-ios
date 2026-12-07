@@ -872,3 +872,11 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 ## Phase 7: Select icon and shapes (SEL-02)
 
 - Select shows the rope lasso (UI_SPEC §4). Its options are two 44 pt icon buttons, rectangle (default on every launch, not persisted) and lasso. The pill is 370 pt wide, and wraps "Keep width" to its own row in a narrower window.
+
+## Phase 7: Find stage 1 (FND-04..06)
+
+- Toolbar Find button left of Share (`toolbar-find`; first control to fold on a narrow bar, File → Find… stays). Results list under the find bar: one row per page with the Pages-sidebar thumbnail, count, snippet and source. Source filter All | Text, kept in `xournal-find-source`; Handwriting stays hidden until `FindResultsPanel.handwritingSearchAvailable` is on.
+- Matching moved to `XoppFind` (PDF, typed text, ordering, de-duplication, rows, filter). A phrase that wraps onto the next PDF line is now found; a hyphenated word split over two lines still is not.
+- 100-page PDF on this Mac: first query 0.14 s, next 0.004 s; typed text on 100 pages 14 ms.
+- `FindTests` (3 new) compile but could not run: Xcode 26.3 cannot start its simulator service on macOS 27.2.1. Checked with the harness screens `find-results` and `find-empty` instead.
+

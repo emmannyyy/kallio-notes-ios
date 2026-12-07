@@ -1,7 +1,8 @@
 import XCTest
 
-/// FND-01..03: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
-/// highlights that stay while inking, Esc / ✕ closes.
+/// FND-01..06: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
+/// highlights that stay while inking, Esc / ✕ closes; the toolbar button, the results list and
+/// the source filter.
 final class FindTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -122,5 +123,101 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("kinetic")
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 0 }, debug.label)
+    }
+
+    private func row(_ app: XCUIApplication, _ page: Int) -> XCUIElement {
+        app.descendants(matching: .any)["find-result-\(page)"].firstMatch
+    }
+
+    func testFND04_ToolbarButtonOpensAndFocuses() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
+        let button = app.buttons["toolbar-find"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertEqual(button.label, "Find")
+        XCTAssertGreaterThanOrEqual(button.frame.width, 43.5, "\(button.frame)")
+        XCTAssertGreaterThanOrEqual(button.frame.height, 43.5, "\(button.frame)")
+        // Immediately left of Share.
+        let share = app.buttons["toolbar-share"]
+        XCTAssertLessThanOrEqual(button.frame.maxX, share.frame.minX + 0.5, "\(button.frame) \(share.frame)")
+        XCTAssertLessThan(share.frame.minX - button.frame.maxX, 12, "\(button.frame) \(share.frame)")
+
+        button.tap()
+        XCTAssertTrue(app.textFields["find-field"].waitForExistence(timeout: 5))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            report["findOpen"] as? Bool == true && report["findFieldFocused"] as? Bool == true
+        }, debug.label)
+        // A second tap keeps the bar open and its field focused.
+        app.textFields["find-field"].typeText("momentum")
+        button.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            report["findOpen"] as? Bool == true && report["findFieldFocused"] as? Bool == true
+                && QAHelpers.intValue(report, "findCount") == 3
+        }, debug.label)
+    }
+
+    func testFND05_ResultsListShowsPagesAndTapJumps() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
+        app.buttons["toolbar-find"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("momentum")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 3 }, debug.label)
+
+        let toggle = app.buttons["find-results-toggle"]
+        XCTAssertEqual(toggle.label, "Results")
+        toggle.tap()
+        XCTAssertTrue(row(app, 1).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row(app, 2).exists)
+        XCTAssertTrue(row(app, 3).exists)
+        XCTAssertEqual(QAHelpers.json(debug.label)["findRowPages"] as? [Int], [0, 1, 2], debug.label)
+        XCTAssertEqual(QAHelpers.json(debug.label)["findRowCounts"] as? [Int], [1, 1, 1], debug.label)
+        XCTAssertTrue(row(app, 2).label.hasPrefix("Page 2, 1 match, PDF."), row(app, 2).label)
+        XCTAssertTrue(row(app, 2).label.contains("Momentum is conserved"), row(app, 2).label)
+
+        // A row goes to that page's first match, which stays clear of the list; the list stays.
+        row(app, 3).tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCurrentPage") == 2
+                && report["findCurrentVisible"] as? Bool == true
+                && report["findResultsOpen"] as? Bool == true
+        }, debug.label)
+        XCTAssertEqual(status(app), "3 of 3")
+        XCTAssertTrue(row(app, 3).isSelected, "current row is not marked")
+        row(app, 1).tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCurrentPage") == 0 }, debug.label)
+
+        // No matches, then the toggle closes the list.
+        field.tap()
+        field.typeText("zzzz")
+        let empty = app.staticTexts["find-results-empty"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 0 }, debug.label)
+        XCTAssertEqual(empty.label, "No matches")
+        toggle.tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["findResultsOpen"] as? Bool == false }, debug.label)
+    }
+
+    func testFND06_SourceFilterKeepsPdfHitsAndIsRemembered() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
+        app.buttons["toolbar-find"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("momentum")
+        app.buttons["find-results-toggle"].tap()
+        let filter = app.segmentedControls["find-source"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(filter.buttons["All"].isSelected)
+        // Handwriting search is not here yet.
+        XCTAssertFalse(filter.buttons["Handwriting"].exists)
+        filter.buttons["Text"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            report["findSource"] as? String == "text" && QAHelpers.intValue(report, "findCount") == 3
+                && QAHelpers.intValue(report, "findPainted") >= 1
+        }, debug.label)
+        XCTAssertEqual(QAHelpers.json(debug.label)["findRowPages"] as? [Int], [0, 1, 2], debug.label)
+
+        app.buttons["find-close"].tap()
+        app.buttons["toolbar-find"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["findSource"] as? String == "text" }, debug.label)
     }
 }

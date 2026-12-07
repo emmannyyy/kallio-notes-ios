@@ -15,7 +15,7 @@ final class ZZWindowLayoutTests: XCTestCase {
     private let toolbarIds = [
         "toolbar-documents", "toolbar-pages", "tool-options", "tool-pen", "tool-highlighter", "tool-eraser",
         "tool-shapes", "tool-text", "tool-select", "more-tools", "undo", "redo", "cloud-status", "zoom",
-        "toolbar-share",
+        "toolbar-find", "toolbar-share",
     ]
     private let tools = ["pen", "highlighter", "eraser", "shape", "text", "select"]
     private let toolBarIds = ["pen": "tool-pen", "highlighter": "tool-highlighter", "eraser": "tool-eraser",
