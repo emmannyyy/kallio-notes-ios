@@ -13,9 +13,10 @@ final class ChromeTests: XCTestCase {
         }
         flip(finger)
         XCTAssertTrue(waitForValue(finger, "1"), "Finger draws did not turn on")
-        let ball = app.buttons["Ball"]
-        XCTAssertTrue(ball.waitForExistence(timeout: 5))
-        ball.tap()
+        // Ball is the default (PEN-03), so persist the other choice.
+        let fountain = app.buttons["Fountain pen"]
+        XCTAssertTrue(fountain.waitForExistence(timeout: 5))
+        fountain.tap()
         app.buttons["settings-done"].tap()
 
         app.terminate()
@@ -24,8 +25,9 @@ final class ChromeTests: XCTestCase {
         let fingerAgain = again.switches["settings-finger-draws"]
         XCTAssertTrue(fingerAgain.waitForExistence(timeout: 10))
         XCTAssertEqual(fingerAgain.value as? String, "1")
-        let ballAgain = again.buttons["Ball"]
-        XCTAssertTrue(ballAgain.waitForExistence(timeout: 5) && ballAgain.isSelected, "Pen type Ball should persist")
+        let fountainAgain = again.buttons["Fountain pen"]
+        XCTAssertTrue(fountainAgain.waitForExistence(timeout: 5) && fountainAgain.isSelected, "Pen type Fountain should persist")
+        again.buttons["Ball pen"].tap()
         let version = again.descendants(matching: .any).matching(identifier: "settings-version").firstMatch
         XCTAssertTrue(reveal(version, in: again))
     }

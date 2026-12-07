@@ -52,7 +52,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var squiggleEnabled = true
     var eraser: EraserController!
     var pencil: PencilInteractionController!
-    var penType: PenType = .fountain
+    var penType = defaultPenType
     var stabilizerLevel: StabilizerLevel = .light
     var penSeen = false
     var fingerDrawsChosen = false

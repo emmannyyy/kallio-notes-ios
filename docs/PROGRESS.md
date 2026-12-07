@@ -864,3 +864,7 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 ## Phase 7: Tape tool removed (TLS-02)
 
 - The iPad app no longer has the Study Tape tool. Strips already in a notebook (strokes on a layer named "Tape") still draw and a finger tap still peeks (not in Read or Select). Select and Eraser remove them (`XoppCore/Edit/TapeLayer.swift`). A page with no chosen layer now edits the layer under a top "Tape" layer.
+
+## Phase 7: Ball pen is the default (PEN-03)
+
+- With no saved `xournal-pen-type`, the pen is Ball (even width). That key was only ever written by a user choice (popover chips, File menu, Settings picker), so there is no migration. Ball is listed first everywhere.

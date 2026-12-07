@@ -24,7 +24,7 @@ struct AppSettings: Equatable {
     static func load() -> AppSettings {
         let defaults = UserDefaults.standard
         return AppSettings(
-            penType: PenType(rawValue: defaults.string(forKey: PrefKeys.penType) ?? "") ?? .fountain,
+            penType: storedPenType(defaults.string(forKey: PrefKeys.penType)),
             stabilizer: storedStabilizer(defaults.string(forKey: PrefKeys.stabilizer) ?? ""),
             fingerDraws: defaults.bool(forKey: PrefKeys.fingerDraws),
             latencyHUD: defaults.string(forKey: latencyKey) == "1",

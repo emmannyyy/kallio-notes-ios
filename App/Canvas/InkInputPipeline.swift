@@ -140,7 +140,7 @@ final class InkInputPipeline {
         sample: InkSample,
         view: InkView,
         clip: CGRect? = nil,
-        penType: PenType = .fountain,
+        penType: PenType = defaultPenType,
         stabilizer: StabilizerLevel = .off,
         pointer: String = "mouse"
     ) {

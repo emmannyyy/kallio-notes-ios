@@ -13,7 +13,7 @@ struct ToolState {
         let defaults = UserDefaults.standard
         let keep = arguments.contains("-xwKeepPrefs")
         let uiTest = arguments.contains("-xwUITest")
-        var penType = PenType(rawValue: defaults.string(forKey: PrefKeys.penType) ?? "") ?? .fountain
+        var penType = storedPenType(defaults.string(forKey: PrefKeys.penType))
         var stabilizer = storedStabilizer(defaults.string(forKey: PrefKeys.stabilizer) ?? "")
         var finger = defaults.bool(forKey: PrefKeys.fingerDraws)
         var seen = defaults.bool(forKey: PrefKeys.penSeen)
@@ -32,7 +32,7 @@ struct ToolState {
             seen = arguments.contains("-xwPenSeen")
             chosen = false
             stabilizer = .light
-            penType = .fountain
+            penType = defaultPenType
         }
         if let value = argument("-xwPenType", arguments) {
             penType = PenType(rawValue: value) ?? penType

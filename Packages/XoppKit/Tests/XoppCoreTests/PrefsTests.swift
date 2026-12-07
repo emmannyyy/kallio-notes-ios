@@ -41,13 +41,23 @@ final class PrefsTests: XCTestCase {
         XCTAssertNil(store.values["x"])
     }
 
+    func testBallIsThePenUntilTheUserPicksOne() {
+        XCTAssertEqual(defaultPenType, .ball)
+        XCTAssertEqual(storedPenType(nil), .ball)
+        XCTAssertEqual(storedPenType(""), .ball)
+        XCTAssertEqual(storedPenType("brush"), .ball)
+    }
+
+    func testAChosenPenIsKept() {
+        XCTAssertEqual(storedPenType("fountain"), .fountain)
+        XCTAssertEqual(storedPenType("ball"), .ball)
+    }
+
     func testPenPresetPrefsRoundTripSlotBySlot() {
         XCTAssertEqual(colorToHex(Rgba(r: 255, g: 0, b: 16)), "#ff0010")
         XCTAssertEqual(hexToColor("#ff0010"), Rgba(r: 255, g: 0, b: 16, a: 255))
         XCTAssertNil(hexToColor("red"))
         XCTAssertEqual(storedColor("", fallback: defaultPenPresets.colors[0]), defaultPenPresets.colors[0])
-        XCTAssertEqual(storedPenType("ball", fallback: "fountain"), "ball")
-        XCTAssertEqual(storedPenType("", fallback: "fountain"), "fountain")
         var edited = defaultPenPresets
         edited.colors[1] = Rgba(r: 255, g: 0, b: 0, a: 255)
         edited.sizes[1] = 1.4
