@@ -36,6 +36,9 @@ public final class InkIndexer {
 
     public var isPaused: Bool { queue.isPaused }
 
+    /// A debounced edit gave a page a new key (read already, or about to be).
+    public var onPageReindexed: ((Int) -> Void)?
+
     private let recognizer: InkRecognizer
     private let scheduler: InkScheduler
     private let debounce: TimeInterval
@@ -43,10 +46,12 @@ public final class InkIndexer {
     private var pages: [Int: Page] = [:]
     private var debounces: [Int: () -> Void] = [:]
 
-    /// Loads the stored index, if it was built by the same engine and languages.
+    /// Loads the stored index, if it was built by the same engine and languages. `preloaded` is
+    /// that index already read from `store` on another queue, so the caller's thread is not held.
     public init(
         recognizer: InkRecognizer,
         store: InkIndexStore?,
+        preloaded: InkIndex? = nil,
         scheduler: InkScheduler = InkMainScheduler(),
         debounce: TimeInterval = 1.5,
         saveInterval: TimeInterval = 5
@@ -54,8 +59,10 @@ public final class InkIndexer {
         self.recognizer = recognizer
         self.scheduler = scheduler
         self.debounce = debounce
+        let usable = preloaded.flatMap { $0.matches(engine: recognizer.engine, langs: recognizer.languages) ? $0 : nil }
         queue = InkWorkQueue(
-            index: store?.load(engine: recognizer.engine, langs: recognizer.languages)
+            index: usable
+                ?? store?.load(engine: recognizer.engine, langs: recognizer.languages)
                 ?? InkIndex(engine: recognizer.engine, langs: recognizer.languages),
             store: store,
             saving: .pruneUnused,
@@ -97,6 +104,11 @@ public final class InkIndexer {
         }
     }
 
+    /// The page on screen changed: read near there next.
+    public func setVisible(_ pageIndex: Int) {
+        queue.visible = pageIndex
+    }
+
     /// No new page is started while paused (pen down, app in the background). A page already
     /// being read finishes.
     public func pause() {
@@ -130,6 +142,7 @@ public final class InkIndexer {
         let key = InkContentKey.key(for: snapshot)
         guard key != queue.key(at: pageIndex) else { return }
         queue.update(pageIndex, key: key, read: read(snapshot))
+        onPageReindexed?(pageIndex)
     }
 
     /// `nil` for a page with no ink.

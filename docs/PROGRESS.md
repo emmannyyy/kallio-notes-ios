@@ -884,3 +884,10 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 
 - No Read tool. With Select, holding 0.45 s on PDF text selects the word (drag on to extend; Copy bar, Cmd+C, Esc), and a tap on a link with no ink under it follows it. A drag is always an ink selection (`XoppCore/Gesture/SelectPress.swift`). `R` picks Select. As before, a finger in Select acts on the page even with Finger draws off (two fingers scroll).
 - Screenshot harness surface `pdf-select`.
+
+## Phase 7: Find stage 2b, handwriting (FND-06..08)
+
+- Every open notebook has a `FindInkSession` (one `InkIndexer`): it starts on open, reads on the shared `.utility` queue nearest the page in view, re-reads edited pages after 1.5 s, pauses while the pen is down and in the background, and saves to `Library/Caches/FindIndex/<space>/<notebook>.json` (UI tests use `uitest-<space>`). Deleting a notebook or an account removes its sidecars.
+- Find: handwriting matches (matched off the main thread) with the `Handwriting` filter, "Reading handwriting… N of M pages", and live updates at most twice a second.
+- `-xwHandwriting 2|50` opens the synthetic handwriting notebook (Debug only; `handwriting.xopp` is excluded from Release). Harness screens `find-ink`, `find-ink-progress`, `find-ink-waiting`, `find-ink-timing`.
+

@@ -63,6 +63,8 @@ final class AccountDeletionController: AccountDeletionSync {
         } else {
             failed = LocalStore.directory.releaseSpaceToLocal(userId) > 0
         }
+        // What search read from those notebooks goes too, whether they stay on this iPad or not.
+        FindInkSession.deleteSpace(userId)
         LocalStore.forgetAccount(userId)
         await AccessStore.shared.signOut()
         CloudSession.shared.prepare(ownerId: nil, preview: PreviewLibrary.isOn)

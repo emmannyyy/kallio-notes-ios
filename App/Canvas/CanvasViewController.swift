@@ -1,6 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 import XoppCore
+import XoppFind
 import XoppRender
 import XoppSync
 
@@ -116,6 +117,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var savedShapeReads = 0
     var lastAppendMessage = ""
     let findIndex = FindIndex()
+    /// The open notebook's handwriting index (`FND-07`), and the search over it.
+    var findInk: FindInkSession?
+    var findTickets = FindTickets()
+    let findThrottle = FindThrottle()
     var findState = FindState()
     var structureWired = false
     /// Page under the last pen or selection, and the indicator page at that moment.
@@ -579,6 +584,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         guard isViewLoaded else { return }
         willDeactivateTab()
         rulerController?.park(key: session?.notebookId ?? "")
+        stopFindIndex()
         rasterizer.cancelAll()
         rasterizer.pdfDocument = nil
         rasterizer.images.removeAll()
@@ -632,6 +638,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         toolbar.setPage(page: center + 1, count: document.pages.count)
         toolbar.setZoomPercent(Int((Double(scrollView.zoomScale) * 100).rounded()))
         syncFind()
+        findInk?.setVisible(center)
+        findInk?.documentChanged()
         syncTapeTap()
         if editorTool == .select {
             syncPdfLinks()
@@ -677,7 +685,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
                 }
             }
             if !findResults.isHidden {
-                for page in findResults.visiblePages {
+                for page in findResults.pagesToKeep {
                     keep.insert(previewIdentifier(page))
                 }
             }
@@ -1750,6 +1758,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         wireToolbarActions()
         applyWhiteboardChrome()
         applyToolbarHidden()
+        startFindIndex()
     }
 
     /// Whiteboard: no page number, page jump, page sidebar or page commands; the desk is the
@@ -2130,6 +2139,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         indicator.text = "1 / \(document.pages.count)"
         applyWhiteboardChrome()
         updateMissingBanner()
+        startFindIndex()
         hideOpening()
         view.setNeedsLayout()
         publishDebug()
@@ -2800,6 +2810,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         if args.contains("-xwLatexDemo") {
             return LatexDemo.document()
+        }
+        if let count = launchInt(args, "-xwHandwriting"), let written = HandwritingFixture.document(pages: count) {
+            return written
         }
         if args.contains("-xwBlank") {
             return blankLinedDocument()

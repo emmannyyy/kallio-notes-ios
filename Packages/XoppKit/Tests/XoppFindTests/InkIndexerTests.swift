@@ -232,3 +232,33 @@ final class InkIndexerTests: XCTestCase {
         XCTAssertEqual(recognizer.calls, 3)
     }
 }
+
+extension InkIndexerTests {
+    /// The app reads the sidecar off the main thread and hands it over.
+    func testPreloadedIndexAndReindexCallback() {
+        let scheduler = FakeInkScheduler()
+        let recognizer = FakeInkRecognizer()
+        let page = inkPage([inkStroke(0)])
+        let key = InkContentKey.key(for: page)
+        var stored = InkIndex(engine: recognizer.engine, langs: recognizer.languages)
+        stored.insert([inkLine(["already read"])], for: key)
+        let indexer = InkIndexer(recognizer: recognizer, store: nil, preloaded: stored, scheduler: scheduler)
+        var reindexed: [Int] = []
+        indexer.onPageReindexed = { reindexed.append($0) }
+        indexer.setPages([(index: 0, key: key, page: page)], visible: 0)
+        XCTAssertEqual(indexer.entry(for: key)?.lines.count, 1)
+        // Nothing changed: no callback.
+        indexer.pageEdited(index: 0)
+        scheduler.advance(2)
+        XCTAssertTrue(reindexed.isEmpty)
+        page.layers[0].elements.append(.stroke(inkStroke(40)))
+        indexer.pageEdited(index: 0)
+        scheduler.advance(2)
+        XCTAssertEqual(reindexed, [0])
+        XCTAssertNotEqual(indexer.key(forPage: 0), key)
+        // Another engine's file is not used.
+        let other = FakeInkRecognizer(engine: "other")
+        let fresh = InkIndexer(recognizer: other, store: nil, preloaded: stored, scheduler: scheduler)
+        XCTAssertNil(fresh.entry(for: key))
+    }
+}

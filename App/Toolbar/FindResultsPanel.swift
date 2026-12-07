@@ -4,16 +4,14 @@ import XoppFind
 /// The results list under the find bar (spec §4.3): a source filter, then one row per matching
 /// page with its Pages-sidebar thumbnail, match count, snippet and source.
 final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate {
-    /// Stage 2 turns this on with handwriting search; until then the segment is hidden.
-    static let handwritingSearchAvailable = false
     static let defaultsKey = "xournal-find-source"
     static let rowHeight: CGFloat = 84
     private static let headerHeight: CGFloat = 52
+    /// The filter and one row: the least worth showing.
+    static var minimumHeight: CGFloat { headerHeight + rowHeight }
     private static let emptyHeight: CGFloat = 48
 
-    static var filters: [FindFilter] {
-        handwritingSearchAvailable ? [.all, .text, .handwriting] : [.all, .text]
-    }
+    static let filters = FindFilter.allCases
 
     static func storedFilter() -> FindFilter {
         let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? ""
@@ -35,6 +33,8 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
     private(set) var rows: [FindResultRow] = []
     private(set) var currentPage: Int?
     private var pagesVersion = 0
+    /// Thumbnails asked for and not yet delivered.
+    private var awaited = Set<Int>()
     private let filterControl = UISegmentedControl(items: FindResultsPanel.filters.map(\.title))
     private let table = UITableView(frame: .zero, style: .plain)
     private let empty = UILabel()
@@ -101,6 +101,7 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
     /// the rows, or `version` (pages moved, so the thumbnails belong elsewhere).
     func show(rows next: [FindResultRow], currentPage page: Int?, emptyText: String, version: Int = 0) {
         let changed = next != rows || version != pagesVersion
+        if version != pagesVersion || next.isEmpty { awaited.removeAll() }
         pagesVersion = version
         let moved = page != currentPage
         let previous = currentPage
@@ -132,15 +133,31 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
         return rows.firstIndex { $0.page == page }
     }
 
-    /// Pages whose thumbnail is on screen, so their render jobs are not cancelled.
-    var visiblePages: [Int] {
-        (table.indexPathsForVisibleRows ?? []).compactMap { rows.indices.contains($0.row) ? rows[$0.row].page : nil }
+    /// Pages whose thumbnail the list shows or is waiting for, so their render jobs are not
+    /// cancelled. The waited-for ones matter: a canvas sync can run just after the list reloads,
+    /// before the table has any visible rows to report.
+    var pagesToKeep: Set<Int> {
+        awaited.union((table.indexPathsForVisibleRows ?? []).compactMap { rows.indices.contains($0.row) ? rows[$0.row].page : nil })
+    }
+
+    private func needImage(_ page: Int) {
+        awaited.insert(page)
+        onNeedImage?(page)
     }
 
     func noteImage(_ page: Int) {
+        awaited.remove(page)
         guard !isHidden, let row = row(of: page),
               let cell = table.cellForRow(at: IndexPath(row: row, section: 0)) as? FindResultCell else { return }
         cell.setImage(imageForPage?(page))
+    }
+
+    /// Pages of rows on screen that still show an empty thumbnail (screenshot checks).
+    var pagesWithoutThumbnail: [Int] {
+        table.visibleCells.compactMap { cell in
+            guard let cell = cell as? FindResultCell, !cell.hasImage else { return nil }
+            return cell.page
+        }
     }
 
     /// The height the content wants, never more than `maxHeight`.
@@ -172,8 +189,18 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
         let row = rows[indexPath.row]
         let image = imageForPage?(row.page)
         cell.fill(row, whiteboard: whiteboard, image: image, current: row.page == currentPage)
-        if image == nil { onNeedImage?(row.page) }
+        if image == nil { needImage(row.page) }
         return cell
+    }
+
+    /// The table prepares some cells before they show: a thumbnail that arrived (or whose render
+    /// was cancelled) in between would never reach the cell, so look again as it appears.
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard rows.indices.contains(indexPath.row), let cell = cell as? FindResultCell else { return }
+        let page = rows[indexPath.row].page
+        let image = imageForPage?(page)
+        cell.setImage(image)
+        if image == nil { needImage(page) }
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -190,6 +217,8 @@ private final class FindResultCell: UITableViewCell {
     private let snippet = UILabel()
     private let chip = UILabel()
     private var isCurrentRow = false
+    private(set) var page = 0
+    var hasImage: Bool { thumbnail.image != nil }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -254,6 +283,7 @@ private final class FindResultCell: UITableViewCell {
         }
         snippet.attributedText = attributed
         chip.text = row.source.title
+        page = row.page
         setImage(image)
         accessibilityIdentifier = "find-result-\(row.page + 1)"
         accessibilityLabel = "\(name), \(count), \(row.source.title). \(text)"

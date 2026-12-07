@@ -53,6 +53,7 @@ extension CanvasViewController {
         coordinator.onEdit = { [weak self] in
             self?.cachedStrokeCounts = nil
             self?.session?.noteEdit()
+            self?.findInk?.documentChanged()
             self?.publishDebug()
         }
         wetView.render = { [weak self] context, rect in
@@ -1205,6 +1206,8 @@ extension CanvasViewController {
     private func setPenDown(_ down: Bool) {
         guard penDown != down else { return }
         penDown = down
+        // No page is started on while the nib is down.
+        findInk?.setPaused(.pen, down)
         scrollView.panGestureRecognizer.isEnabled = !down
         scrollView.pinchGestureRecognizer?.isEnabled = !down
     }

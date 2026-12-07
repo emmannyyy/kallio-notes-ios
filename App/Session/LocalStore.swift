@@ -104,6 +104,7 @@ enum LocalStore {
     static func reset() {
         #if DEBUG
         guard LibraryRoots.resetIfTestRoot(activeRoot: root, realRoot: realRoot) else { return }
+        FindInkSession.location.removeTestSpaces()
         lastOpenedId = nil
         clearSavedTabs()
         #endif
@@ -193,7 +194,9 @@ enum LocalStore {
     }
 
     static func removeNotebook(_ id: String) {
+        let space = directory.spaceId
         directory.removeNotebook(id)
+        FindInkSession.deleteIndex(notebookID: id, space: space)
         if lastOpenedId == id { lastOpenedId = nil }
     }
 

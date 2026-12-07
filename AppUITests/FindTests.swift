@@ -1,8 +1,8 @@
 import XCTest
 
-/// FND-01..06: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
-/// highlights that stay while inking, Esc / ✕ closes; the toolbar button, the results list and
-/// the source filter.
+/// FND-01..08: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
+/// highlights that stay while inking, Esc / ✕ closes; the toolbar button, the results list, the
+/// source filter, and handwriting.
 final class FindTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -113,7 +113,7 @@ final class FindTests: XCTestCase {
         XCTAssertEqual(status(app), "1 of 1")
         let hint = app.staticTexts["find-hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
-        XCTAssertEqual(hint.label, "This PDF is a scan; only typed notes can be searched.")
+        XCTAssertEqual(hint.label, "This PDF is a scan; only your own notes can be searched.")
 
         // Undo the note: the match goes with it.
         app.buttons["find-close"].tap()
@@ -207,8 +207,7 @@ final class FindTests: XCTestCase {
         let filter = app.segmentedControls["find-source"]
         XCTAssertTrue(filter.waitForExistence(timeout: 5))
         XCTAssertTrue(filter.buttons["All"].isSelected)
-        // Handwriting search is not here yet.
-        XCTAssertFalse(filter.buttons["Handwriting"].exists)
+        XCTAssertTrue(filter.buttons["Handwriting"].exists)
         filter.buttons["Text"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
             report["findSource"] as? String == "text" && QAHelpers.intValue(report, "findCount") == 3
@@ -220,4 +219,65 @@ final class FindTests: XCTestCase {
         app.buttons["toolbar-find"].tap()
         XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["findSource"] as? String == "text" }, debug.label)
     }
+
+    private func countBySource(_ report: [String: Any]) -> [String: Int] {
+        (report["findCountBySource"] as? [String: NSNumber])?.mapValues(\.intValue) ?? [:]
+    }
+
+    func testFND07_HandwritingIsFoundAndFiltered() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwHandwriting", "2"])
+        // Read in the background from the moment the notebook opens.
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 90) { report in
+            QAHelpers.intValue(report, "findInkTotal") == 2 && QAHelpers.intValue(report, "findInkDone") == 2
+        }, debug.label)
+        app.buttons["toolbar-find"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("momentum")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            (self.countBySource(report)["handwriting"] ?? 0) >= 2
+                && report["findCurrentVisible"] as? Bool == true
+                && QAHelpers.intValue(report, "findPainted") >= 1
+        }, debug.label)
+
+        app.buttons["find-results-toggle"].tap()
+        let filter = app.segmentedControls["find-source"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.buttons["Handwriting"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            report["findSource"] as? String == "handwriting" && Array(self.countBySource(report).keys) == ["handwriting"]
+        }, debug.label)
+        XCTAssertEqual(QAHelpers.json(debug.label)["findRowPages"] as? [Int], [0, 1], debug.label)
+        XCTAssertTrue(row(app, 2).label.contains(", Handwriting."), row(app, 2).label)
+        row(app, 2).tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCurrentPage") == 1 && report["findCurrentVisible"] as? Bool == true
+        }, debug.label)
+        // Typed and PDF text only: the handwriting is left out.
+        filter.buttons["Text"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 0 }, debug.label)
+
+        // One wrong letter is still found.
+        filter.buttons["All"].tap()
+        QAHelpers.clearAndType(field, text: "mamentum", app: app)
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { (self.countBySource($0)["handwriting"] ?? 0) >= 1 }, debug.label)
+    }
+
+    func testFND08_ReadingProgressThenAllPages() {
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwHandwriting", "50"])
+        app.buttons["toolbar-find"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("momentum")
+        let hint = app.staticTexts["find-hint"]
+        if QAHelpers.intValue(QAHelpers.json(debug.label), "findInkDone") < 50 {
+            XCTAssertTrue(hint.waitForExistence(timeout: 10), debug.label)
+            XCTAssertTrue(hint.label.hasPrefix("Reading handwriting…"), hint.label)
+        }
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 240) { report in
+            QAHelpers.intValue(report, "findInkDone") == 50 && (self.countBySource(report)["handwriting"] ?? 0) >= 50
+        }, debug.label)
+        XCTAssertFalse(hint.exists && hint.isHittable, "the reading line stayed")
+    }
 }
+
