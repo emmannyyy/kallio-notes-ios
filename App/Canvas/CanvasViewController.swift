@@ -96,6 +96,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let layerPanel = LayerPanel()
     let pageSidebar = PageSidebar()
     let findBar = FindBar()
+    let findResults = FindResultsPanel()
     let bookmarks = BookmarkStore()
     let readText = PdfTextReader()
     var readState = ReadState()
@@ -342,6 +343,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         guard gestureRecognizer === dismissToolbarFocusTap else { return true }
         if findBar.field.isFirstResponder {
+            // A touch on the find bar or its results list keeps the keyboard.
+            if !findResults.isHidden, findResults.point(inside: touch.location(in: findResults), with: nil) { return false }
             return !findBar.point(inside: touch.location(in: findBar), with: nil)
         }
         guard EditorKeyCommands.typing(toolbar) else { return false }
@@ -649,6 +652,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             keep.formUnion(prefetchPreviews(around: center, mounted: mounted))
             if !pageSidebar.isHidden {
                 for page in pageSidebar.visiblePages {
+                    keep.insert(previewIdentifier(page))
+                }
+            }
+            if !findResults.isHidden {
+                for page in findResults.visiblePages {
                     keep.insert(previewIdentifier(page))
                 }
             }
@@ -1728,6 +1736,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     private func wireToolbarActions() {
+        toolbar.onFind = { [weak self] in self?.openFind() }
         toolbar.onExport = { [weak self] in self?.runPdfExport(fromFileMenu: true, source: self?.toolbar.shareAnchor) }
         toolbar.onShare = { [weak self] in self?.runXournalExport(dated: false, source: self?.toolbar.shareAnchor) }
         toolbar.onPrint = { [weak self] in self?.printPDF() }

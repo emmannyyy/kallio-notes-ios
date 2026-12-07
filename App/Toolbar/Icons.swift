@@ -25,6 +25,13 @@ enum ToolbarIcon {
     static let show = glyph(showIcon)
     static let share = glyph(shareIcon)
     static let fitContent = glyph(fitContentIcon)
+    /// Find: a magnifier (circle r 6.5 at 10.5, handle to 20, 20).
+    static let search = glyph([.circle(10.5, 10.5, 6.5), .move(15.2, 15.2), .line(20, 20)])
+    /// Find results: a list with bullets.
+    static let resultList = glyph([
+        .move(9, 6.5), .line(20, 6.5), .move(9, 12), .line(20, 12), .move(9, 17.5), .line(20, 17.5),
+        .move(4.5, 6.5), .line(4.6, 6.5), .move(4.5, 12), .line(4.6, 12), .move(4.5, 17.5), .line(4.6, 17.5),
+    ])
     /// Sigma, for LaTeX formulas.
     static let latex = glyph([.move(17, 5.5), .line(7, 5.5), .line(12.5, 12), .line(7, 18.5), .line(17, 18.5)])
     static let check = glyph([.move(5, 12.5), .line(10, 17.5), .line(19, 7)])

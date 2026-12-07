@@ -19,6 +19,7 @@ struct XournalApp: App {
             UserDefaults.standard.set("0", forKey: AppSettings.latencyKey)
             UserDefaults.standard.removeObject(forKey: AppSettings.appearanceKey)
             UserDefaults.standard.removeObject(forKey: prefRecentColors)
+            UserDefaults.standard.removeObject(forKey: FindResultsPanel.defaultsKey)
             // Bookmarks live outside the file: start each UI test without any.
             for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(BookmarkStore.prefix) {
                 UserDefaults.standard.removeObject(forKey: key)
