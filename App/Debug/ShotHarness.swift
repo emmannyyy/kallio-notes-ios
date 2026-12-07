@@ -290,6 +290,8 @@ enum ShotHarness {
         case .ribbons, .bookmarkToast:
             // Zoomed out so that page 1 (not bookmarked) and page 2 (bookmarked) are both in view.
             canvas.zoom(by: 0.5)
+            // A short, wide window needs to go further.
+            if canvas.view.bounds.width > canvas.view.bounds.height { canvas.zoom(by: 0.5) }
             await pause(0.5)
             canvas.toggleBookmark(1)
             if surface == .bookmarkToast {
