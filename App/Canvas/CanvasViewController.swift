@@ -685,7 +685,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
                 }
             }
             if !findResults.isHidden {
-                for page in findResults.visiblePages {
+                for page in findResults.pagesToKeep {
                     keep.insert(previewIdentifier(page))
                 }
             }
