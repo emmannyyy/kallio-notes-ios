@@ -11,9 +11,8 @@ struct LandingView: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("open-a-pdf")
             if cloud?.showSignIn == true {
-                Button("Sign in with Google") { cloud?.onSignIn() }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("sign-in-google")
+                SignInButtons(onGoogle: { cloud?.onSignIn() })
+                    .frame(width: SignInButtons.width)
             }
             if cloud?.showSignOut == true {
                 Button("Sign out") { cloud?.onSignOut() }

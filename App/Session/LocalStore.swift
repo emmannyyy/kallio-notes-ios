@@ -84,6 +84,14 @@ enum LocalStore {
         directory.useSpace(ownerId)
     }
 
+    /// Drops the remembered tabs and last notebook of a deleted account.
+    static func forgetAccount(_ ownerId: String) {
+        let tabs = isUITest ? uiTestSavedTabsBaseKey : savedTabsBaseKey
+        let opened = isUITest ? uiTestLastOpenedKey : lastOpenedKey
+        UserDefaults.standard.removeObject(forKey: "\(tabs)-\(ownerId)")
+        UserDefaults.standard.removeObject(forKey: "\(opened)-\(ownerId)")
+    }
+
     static func list() -> [LocalNotebookMeta] {
         (try? directory.list()) ?? []
     }

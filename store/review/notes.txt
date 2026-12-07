@@ -9,11 +9,11 @@ HOW TO TEST WITHOUT AN ACCOUNT (about 2 minutes)
 5. Open the Share menu and choose "Share as PDF" or "Export for Xournal++".
 
 SIGN-IN AND CLOUD SYNC
-Sign-in is optional. It only adds cloud sync, which is limited to approved StudySzn students and teachers. Any other account sees a screen saying it does not have access, with a Sign out button. Please use this approved account to test sync:
+Sign-in is optional. It only adds cloud sync, which is limited to approved StudySzn students and teachers. Any other account sees a screen saying it does not have access, with Sign out and Delete account buttons. Please use this approved account to test sync:
 DEMO ACCOUNT: <owner to provide>
 
 SIGN IN WITH APPLE AND ACCOUNT DELETION
-Sign in with Apple is offered next to Google sign-in. A signed-in user can delete their account in Settings, under Account.
+Sign in with Apple is offered next to Google sign-in. A signed-in user can delete their account in Settings, under Account (or from the no-access screen).
 <owner to confirm: the build being reviewed includes Sign in with Apple and account deletion>
 
 PERMISSIONS

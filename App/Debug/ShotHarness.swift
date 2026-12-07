@@ -2,6 +2,7 @@
 import SwiftUI
 import UIKit
 import XoppCore
+import XoppSync
 
 /// Screenshot harness that needs no XCUITest (`scripts/p7-shots.sh`). DEBUG builds only.
 ///
@@ -11,6 +12,8 @@ import XoppCore
 /// - `-xwOrient portrait|landscape`: ask for that interface orientation.
 /// - `-xwSplitWidth <points>`: lay the app out in a narrow, compact window, as in Split View.
 /// - `-xwDoc blank|pdf|board`: the notebook to open (default `blank`).
+/// - `-xwFakeAccount signed-out|member|denied`: a cloud account look with no network (the account
+///   surfaces pick their own). `-xwFakeDeletion staff|offline` picks how a deletion ends.
 ///
 /// Use with `-xwUITest -xwResetLibrary -xwLibrary -xwHideDebugChrome`. When the screen is ready the
 /// harness writes `Library/Caches/xw-shot-ready.txt`, which the script waits for.
@@ -57,6 +60,35 @@ enum ShotHarness {
         case tips
         case whiteboard
         case library
+        case signIn = "sign-in"
+        case account
+        case accountSignedOut = "account-signed-out"
+        case accountDelete = "account-delete"
+        case accountDeleteConfirm = "account-delete-confirm"
+        case accountDeleted = "account-deleted"
+        case accessDenied = "access-denied"
+
+        /// Reached through the Settings sheet.
+        var isAccountSettings: Bool {
+            [.account, .accountSignedOut, .accountDelete, .accountDeleteConfirm].contains(self)
+        }
+
+        /// Shown over the library, with no notebook open.
+        var staysOnLibrary: Bool {
+            isAccountSettings || [.library, .signIn, .accountDeleted, .accessDenied].contains(self)
+        }
+    }
+
+    static var requested: Surface? {
+        value("-xwShow").flatMap(Surface.init(rawValue:))
+    }
+
+    static var fakeAccount: String? {
+        if let asked = value("-xwFakeAccount") { return asked }
+        guard let surface = requested else { return nil }
+        if surface == .signIn || surface == .accountSignedOut { return "signed-out" }
+        if surface == .accessDenied { return "denied" }
+        return surface.isAccountSettings ? "member" : nil
     }
 
     private static var backdrop: UIWindow?
@@ -95,8 +127,10 @@ enum ShotHarness {
         }
         let name = value("-xwShow") ?? "editor"
         guard let surface = Surface(rawValue: name) else { return finish("unknown surface \(name)") }
-        if surface != .library {
+        if !surface.staysOnLibrary {
             guard await openDocument(for: surface) else { return finish("editor did not open") }
+        } else if surface != .library {
+            await pause(1.5) // The account's library is switched in after the first frame.
         }
         if let raw = value("-xwTool") {
             if let tool = CanvasTool(rawValue: raw), let canvas {
@@ -138,7 +172,17 @@ enum ShotHarness {
     // MARK: - Surfaces
 
     private static func show(_ surface: Surface) async {
-        if surface == .library { return }
+        if surface.staysOnLibrary {
+            if surface == .signIn {
+                NotificationCenter.default.post(name: sheetNotification, object: surface.rawValue)
+            } else if surface.isAccountSettings {
+                NotificationCenter.default.post(name: AppSettings.openNotification, object: nil)
+                await pause(1.5)
+            } else if surface == .accountDeleted {
+                AccountDeletionController.shared.report = accountDeletionReport(.deleted)
+            }
+            return
+        }
         guard let canvas else { return problems.append("no canvas") }
         let toolbar = canvas.toolbar
         // The colour surfaces show a full "recent colours" row.
@@ -147,7 +191,8 @@ enum ShotHarness {
         ]
         if colourSurfaces.contains(surface) { seedRecentColors() }
         switch surface {
-        case .editor, .whiteboard, .tabs, .library:
+        case .editor, .whiteboard, .tabs, .library,
+             .signIn, .account, .accountSignedOut, .accountDelete, .accountDeleteConfirm, .accountDeleted, .accessDenied:
             break
         case .pen:
             await openOptions(.pen)
