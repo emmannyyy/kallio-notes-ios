@@ -9,6 +9,14 @@ public enum ExportNames {
 
     /// Replaces characters Windows, macOS, or a zip tool would refuse in a file name,
     /// strips leading/trailing dots and spaces, and falls back to `"Notebook"`.
+    /// True for a single path component: not empty, not `.` or `..`, no `/`, `\\` or control characters.
+    public static func isPlainFileName(_ name: String) -> Bool {
+        if name.isEmpty || name == "." || name == ".." { return false }
+        return !name.unicodeScalars.contains {
+            $0 == "/" || $0 == "\\" || $0.properties.generalCategory == .control
+        }
+    }
+
     public static func safeFileName(_ name: String) -> String {
         var replaced = String.UnicodeScalarView()
         replaced.reserveCapacity(name.unicodeScalars.count)
