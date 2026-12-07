@@ -2,17 +2,11 @@ Xournal++
 https://github.com/xournalpp/xournalpp
 
 Copyright (C) the Xournal++ authors.
-Licensed under the GNU General Public License, version 2 or (at your
-option) any later version (GPL-2.0-or-later).
+Licensed under the GNU General Public License, version 2 or (at your option) any later version (GPL-2.0-or-later).
 
-Portions of Kallio Notes were translated from Xournal++ C++ code to Swift
-and changed in 2026: parts of stroke rendering, the eraser, the pen
-stabiliser, pen input, paper backgrounds and .xopp writing.
+Portions of Kallio Notes were translated from Xournal++ C++ code to Swift and changed in 2026: parts of stroke rendering, the eraser, the pen stabiliser, pen input, paper backgrounds and .xopp writing.
 
-Authors of that code include Benjamin Hennion, Fabian Keßler, Roland
-Lötscher, Jo. Adly, Jakob Hilmer, Andreas Butti, Edwin Kofler,
-Frédéric Simonis, Michael J Gruber, and the other Xournal++
-contributors:
+Authors of that code include Benjamin Hennion, Fabian Keßler, Roland Lötscher, Jo. Adly, Jakob Hilmer, Andreas Butti, Edwin Kofler, Frédéric Simonis, Michael J Gruber, and the other Xournal++ contributors:
 https://github.com/xournalpp/xournalpp/blob/master/AUTHORS
 
 The file-by-file list is in NOTICE.md in the Kallio Notes source code.
