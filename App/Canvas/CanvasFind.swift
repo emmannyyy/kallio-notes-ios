@@ -13,6 +13,9 @@ struct FindState {
     var rows: [FindResultRow] = []
     var filter: FindFilter = .all
     var resultsOpen = false
+    /// Set when the page could not scroll the current match out from under the results list:
+    /// the list starts here, below the match, instead.
+    var resultsTop: CGFloat?
     /// Handwriting hits for the query, by page content key (mapped to pages on each rebuild).
     var inkHits: [InkMatch] = []
     var inkSearching = false
@@ -190,15 +193,27 @@ extension CanvasViewController {
         layoutFindResults()
     }
 
-    /// Under the bar, as wide as the bar, at most 60% of the canvas and clear of the keyboard.
     private func layoutFindResults() {
         guard !findResults.isHidden else { return }
+        var frame = findResultsHomeFrame()
+        if let top = findState.resultsTop, findResultsBottom - top >= FindResultsPanel.minimumHeight {
+            frame.origin.y = top
+            frame.size.height = min(frame.height, findResultsBottom - top)
+        }
+        findResults.frame = frame
+    }
+
+    private var findResultsBottom: CGFloat {
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        return min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop > 0 ? keyboardTop : view.bounds.height) - 8
+    }
+
+    /// Under the bar, as wide as the bar, at most 60% of the canvas and clear of the keyboard.
+    private func findResultsHomeFrame() -> CGRect {
         let top = findBar.frame.maxY + 6
         let canvas = view.bounds.height - (toolbar.isHidden ? view.safeAreaInsets.top : toolbar.frame.maxY)
-        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
-        let room = min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop > 0 ? keyboardTop : view.bounds.height) - top - 8
-        let height = findResults.height(maxHeight: min(canvas * 0.6, room))
-        findResults.frame = CGRect(x: findBar.frame.minX, y: top, width: findBar.frame.width, height: height)
+        let height = findResults.height(maxHeight: min(canvas * 0.6, findResultsBottom - top))
+        return CGRect(x: findBar.frame.minX, y: top, width: findBar.frame.width, height: height)
     }
 
     func toggleFindResults() {
@@ -371,9 +386,10 @@ extension CanvasViewController {
             target.x = rect.midX - scrollView.bounds.width / 2
         }
         target = scrollView.clampedContentOffset(target)
+        findState.resultsTop = nil
         if !findResults.isHidden {
             // The results list must not cover the match: if it would, bring the match below it.
-            let list = findResults.convert(findResults.bounds, to: scrollView).offsetBy(dx: -offset.x, dy: -offset.y)
+            let list = view.convert(findResultsHomeFrame(), to: scrollView).offsetBy(dx: -offset.x, dy: -offset.y)
             let shown = rect.offsetBy(dx: -target.x, dy: -target.y)
             if list.intersects(shown) {
                 let below = scrollView.bounds.height - 24 - list.maxY
@@ -384,6 +400,14 @@ extension CanvasViewController {
         if target != offset {
             scrollView.setContentOffset(target, animated: false)
             sync(.settled)
+        }
+        // The top of the document cannot scroll further down: move the list instead.
+        if !findResults.isHidden {
+            let shown = pageView.convert(local, to: view)
+            if findResultsHomeFrame().intersects(shown) {
+                findState.resultsTop = shown.maxY + 8
+            }
+            view.setNeedsLayout()
         }
     }
 

@@ -7,6 +7,8 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
     static let defaultsKey = "xournal-find-source"
     static let rowHeight: CGFloat = 84
     private static let headerHeight: CGFloat = 52
+    /// The filter and one row: the least worth showing.
+    static var minimumHeight: CGFloat { headerHeight + rowHeight }
     private static let emptyHeight: CGFloat = 48
 
     static let filters = FindFilter.allCases
