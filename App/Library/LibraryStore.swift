@@ -357,6 +357,7 @@ final class LibraryStore {
         let store = Self.cloudDirectory()
         for note in doomed {
             directory.removeNotebook(note.id)
+            FindInkSession.deleteIndex(notebookID: note.id, space: directory.spaceId)
         }
         guard let store else { return }
         SyncEngine.shared.queue.async {

@@ -34,6 +34,8 @@ targets:
       - path: App
       - path: Packages/XoppKit/Tests/Fixtures/public/strokes/doc.xopp
         buildPhase: resources
+      - path: Packages/XoppKit/Tests/XoppFindTests/Fixtures/handwriting.xopp
+        buildPhase: resources
     dependencies:
       - package: XoppKit
         product: XoppCore
@@ -69,7 +71,8 @@ targets:
       configs:
         Release:
           # doc.xopp is a Xournal++ test file that only UI tests load (NOTICE.md): never ship it.
-          EXCLUDED_SOURCE_FILE_NAMES: doc.xopp
+          # handwriting.xopp is the synthetic handwriting that tests and screenshots search.
+          EXCLUDED_SOURCE_FILE_NAMES: doc.xopp handwriting.xopp
     entitlements:
       path: App/Xournal.entitlements
       properties:

@@ -3,6 +3,7 @@ import PDFKit
 import SwiftUI
 import UIKit
 import XoppCore
+import XoppFind
 import XoppSync
 
 /// Screenshot harness that needs no XCUITest (`scripts/p7-shots.sh`). DEBUG builds only.
@@ -14,9 +15,10 @@ import XoppSync
 /// - `-xwSplitWidth <points>`: lay the app out in a narrow, compact window, as in Split View.
 /// - `-xwFakeAccount signed-out|member|denied`: a cloud account look with no network (the account
 ///   surfaces pick their own). `-xwFakeDeletion staff|offline` picks how a deletion ends.
-/// - `-xwDoc blank|pdf|board|textpdf|outline`: the notebook to open (default `blank`; the Find screens
-///   use `textpdf`, a PDF with a text layer, and check the find state as they go; the bookmark and
-///   contents screens use `outline`, a three-page PDF with a table of contents).
+/// - `-xwDoc blank|pdf|board|textpdf|outline|handwriting|handwriting50`: the notebook to open
+///   (default `blank`). The Find screens pick their own and check the find state as they go, so
+///   don't pass this for them; the bookmark and contents screens use `outline`, a three-page PDF
+///   with a table of contents. `find-ink-timing` also writes a `note=FIND-TIMING …` line.
 ///
 /// Use with `-xwUITest -xwResetLibrary -xwLibrary -xwHideDebugChrome`. When the screen is ready the
 /// harness writes `Library/Caches/xw-shot-ready.txt`, which the script waits for.
@@ -59,6 +61,10 @@ enum ShotHarness {
         case find
         case findResults = "find-results"
         case findEmpty = "find-empty"
+        case findInk = "find-ink"
+        case findInkProgress = "find-ink-progress"
+        case findInkWaiting = "find-ink-waiting"
+        case findInkTiming = "find-ink-timing"
         case latex
         case settings
         case shortcuts
@@ -115,6 +121,7 @@ enum ShotHarness {
     private static var problems: [String] = []
     /// Extra facts for the ready file.
     private static var extras: [String] = []
+    private static let stalls = StallMonitor()
 
     private static func value(_ name: String) -> String? {
         let args = LaunchArgs.current
@@ -173,12 +180,8 @@ enum ShotHarness {
 
     private static func openDocument(for surface: Surface) async -> Bool {
         let model = AppModel.shared
-        let searching = surface == .findResults || surface == .findEmpty
-        let outlined: [Surface] = [.sidebarPages, .sidebarBookmarks, .sidebarBookmarksEmpty, .sidebarContents, .ribbons, .bookmarkToast]
-        let needsText = searching || surface == .pdfSelect
-        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board"
-            : needsText ? "textpdf" : outlined.contains(surface) ? "outline"
-            : surface == .samePdf ? "pdf" : "blank")
+        let kind = value("-xwDoc") ?? ownDocument(surface)
+        if surface == .findInkTiming { stalls.start() }
         let count = surface == .tabs ? 9 : surface == .libraryItems ? 4 : 1
         for _ in 0..<count {
             let before = model.tabs.count
@@ -193,6 +196,12 @@ enum ShotHarness {
             case "outline":
                 guard let url = outlinedPDF() else { return false }
                 model.importExternal(url)
+            case "handwriting", "handwriting50":
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(kind).xopp")
+                guard let written = HandwritingFixture.document(pages: kind == "handwriting" ? 2 : 50),
+                      let data = try? encodeXopp(written.saver.xml(written)),
+                      (try? data.write(to: url)) != nil else { return false }
+                model.importExternal(url)
             default: model.newBlank()
             }
             guard await wait(for: { model.tabs.count > before && model.openingText == nil }) else { return false }
@@ -200,8 +209,22 @@ enum ShotHarness {
         guard await wait(for: { canvas?.view.window != nil && (canvas?.toolbar.bounds.width ?? 0) > 0 }) else {
             return false
         }
-        await pause(1.0)
+        // The progress screen has to catch the reading while it is still going.
+        if surface != .findInkProgress && surface != .findInkWaiting { await pause(1.0) }
         return true
+    }
+
+    private static func ownDocument(_ surface: Surface) -> String {
+        let outlined: [Surface] = [.sidebarPages, .sidebarBookmarks, .sidebarBookmarksEmpty, .sidebarContents, .ribbons, .bookmarkToast]
+        if outlined.contains(surface) { return "outline" }
+        switch surface {
+        case .whiteboard: return "board"
+        case .findResults, .findEmpty, .pdfSelect: return "textpdf"
+        case .findInk: return "handwriting"
+        case .findInkProgress, .findInkWaiting, .findInkTiming: return "handwriting50"
+        case .samePdf: return "pdf"
+        default: return "blank"
+        }
     }
 
     // MARK: - Surfaces
@@ -363,6 +386,12 @@ enum ShotHarness {
             canvas.openFind()
         case .findResults, .findEmpty:
             await showFind(surface)
+        case .findInk:
+            await showInk()
+        case .findInkProgress, .findInkWaiting:
+            await showInkReading(surface)
+        case .findInkTiming:
+            await timeInk()
         case .latex:
             canvas.setEditorTool(.latex)
             if let dialog = canvas.view.subviews.compactMap({ $0 as? LatexDialog }).first {
@@ -413,21 +442,8 @@ enum ShotHarness {
         canvas.invalidatePageTiles(0)
         canvas.markFrameDirty()
         canvas.sync(.settled)
-        // The button folds away on a narrow bar; File → Find… opens the same bar.
-        if let button = control("toolbar-find"), !button.isHidden {
-            button.sendActions(for: .touchUpInside)
-        } else {
-            canvas.openFind()
-        }
-        await pause(0.8)
+        await openResults(canvas, query: surface == .findEmpty ? "zebra" : "momentum")
         let field = canvas.findBar.field
-        expect(field.isFirstResponder, "find field not focused")
-        field.text = surface == .findEmpty ? "zebra" : "momentum"
-        field.sendActions(for: .editingChanged)
-        let toggle = descendants(of: canvas.findBar, UIButton.self)
-            .first { $0.accessibilityIdentifier == "find-results-toggle" }
-        toggle?.sendActions(for: .touchUpInside)
-        expect(toggle != nil, "no results toggle")
 
         func fact(_ key: String) -> Any? { canvas.findDebugFacts[key] }
         await wait(for: { fact("findSearching") as? Bool == false })
@@ -448,7 +464,7 @@ enum ShotHarness {
               let table = descendants(of: canvas.findResults, UITableView.self).first else {
             return expect(false, "no filter or list")
         }
-        expect(filter.numberOfSegments == 2, "segments \(filter.numberOfSegments)")
+        expect(filter.numberOfSegments == 3, "segments \(filter.numberOfSegments)")
         filter.selectedSegmentIndex = 1
         filter.sendActions(for: .valueChanged)
         await pause(0.3)
@@ -466,6 +482,176 @@ enum ShotHarness {
         expect(!field.isFirstResponder, "keyboard still up after a row tap")
         let ids = table.visibleCells.compactMap(\.accessibilityIdentifier)
         expect(ids.contains("find-result-2"), "row ids \(ids)")
+    }
+
+    /// Open Find, type the query and open the results list, through the real controls.
+    private static func openResults(_ canvas: CanvasViewController, query: String) async {
+        // The button folds away on a narrow bar; File → Find… opens the same bar.
+        if let button = control("toolbar-find"), !button.isHidden {
+            button.sendActions(for: .touchUpInside)
+        } else {
+            canvas.openFind()
+        }
+        await pause(0.8)
+        expect(canvas.findBar.field.isFirstResponder, "find field not focused")
+        type(canvas, query)
+        let toggle = descendants(of: canvas.findBar, UIButton.self)
+            .first { $0.accessibilityIdentifier == "find-results-toggle" }
+        toggle?.sendActions(for: .touchUpInside)
+        expect(toggle != nil, "no results toggle")
+    }
+
+    private static func type(_ canvas: CanvasViewController, _ query: String) {
+        canvas.findBar.field.text = query
+        canvas.findBar.field.sendActions(for: .editingChanged)
+    }
+
+    private static func choose(_ canvas: CanvasViewController, segment: Int) {
+        guard let filter = descendants(of: canvas.findResults, UISegmentedControl.self).first,
+              segment < filter.numberOfSegments else { return expect(false, "no source filter") }
+        filter.selectedSegmentIndex = segment
+        filter.sendActions(for: .valueChanged)
+    }
+
+    /// Nothing outside the window, and no filter title, status or hint cut off.
+    private static func checkFindLayout(_ canvas: CanvasViewController) {
+        for (name, view) in [("find bar", canvas.findBar as UIView), ("results", canvas.findResults as UIView)] {
+            expect(canvas.view.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.frame), "\(name) outside the window \(view.frame)")
+        }
+        expect(!canvas.findBar.frame.intersects(canvas.findResults.frame), "the list covers the find bar")
+        if let filter = descendants(of: canvas.findResults, UISegmentedControl.self).first {
+            let room = filter.bounds.width / CGFloat(max(1, filter.numberOfSegments))
+            for index in 0..<filter.numberOfSegments {
+                let title = filter.titleForSegment(at: index) ?? ""
+                let wide = (title as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 13, weight: .semibold)]).width
+                expect(wide + 6 <= room, "filter title \(title) does not fit")
+            }
+        }
+        for label in descendants(of: canvas.findBar, UILabel.self) where !label.isHidden {
+            guard label.accessibilityIdentifier == "find-hint" else { continue }
+            let needed = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height
+            expect(needed <= label.bounds.height + 0.5, "hint cut off")
+        }
+    }
+
+    private static func fact(_ canvas: CanvasViewController, _ key: String) -> Any? {
+        canvas.findDebugFacts[key]
+    }
+
+    private static func counts(_ canvas: CanvasViewController) -> [String: Int] {
+        fact(canvas, "findCountBySource") as? [String: Int] ?? [:]
+    }
+
+    private static func waitForInk(_ canvas: CanvasViewController, seconds: Double = 180) async -> Bool {
+        await wait(seconds: seconds) {
+            guard let ink = canvas.findInk else { return false }
+            return ink.total > 0 && ink.done == ink.total
+        }
+    }
+
+    /// `FND-06` Handwriting and `FND-07`: both fixture pages found, by their handwriting.
+    private static func showInk() async {
+        guard let canvas else { return }
+        guard await waitForInk(canvas) else {
+            return expect(false, "handwriting not read: \(canvas.findInk?.done ?? -1) of \(canvas.findInk?.total ?? -1)")
+        }
+        expect(canvas.findInk?.total == 2, "pages with ink \(canvas.findInk?.total ?? -1)")
+        await openResults(canvas, query: "momentum")
+        await wait(for: { fact(canvas, "findInkSearching") as? Bool == false && !counts(canvas).isEmpty })
+        choose(canvas, segment: 2)
+        await pause(0.8)
+        expect(fact(canvas, "findSource") as? String == "handwriting", "filter not Handwriting")
+        expect(Set(counts(canvas).keys) == ["handwriting"], "sources \(counts(canvas))")
+        expect((counts(canvas)["handwriting"] ?? 0) >= 2, "handwriting hits \(counts(canvas))")
+        expect(fact(canvas, "findRowPages") as? [Int] == [0, 1], "row pages \(String(describing: fact(canvas, "findRowPages")))")
+        expect((fact(canvas, "findPainted") as? Int ?? 0) >= 1, "nothing highlighted")
+        guard let table = descendants(of: canvas.findResults, UITableView.self).first else { return expect(false, "no list") }
+        let labels = table.visibleCells.compactMap(\.accessibilityLabel)
+        expect(labels.count == 2 && labels.allSatisfy { $0.contains(", Handwriting.") }, "row chips \(labels)")
+        table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 1, section: 0))
+        await pause(1.5)
+        expect(fact(canvas, "findCurrentPage") as? Int == 1, "row tap did not go to page 2")
+        expect(fact(canvas, "findCurrentVisible") as? Bool == true, "current match is hidden")
+        // The words of the first page are highlighted where they were written (line 6 of 8).
+        table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 0, section: 0))
+        await pause(1.5)
+        let box = fact(canvas, "findCurrentBox") as? [Double] ?? []
+        expect(box.count == 4 && box[1] > 300 && box[3] < 360 && box[0] < 80, "highlight box \(box)")
+        expect(fact(canvas, "findCurrentVisible") as? Bool == true, "current match is hidden (page 1)")
+        checkFindLayout(canvas)
+    }
+
+    /// `FND-08`: searching while pages are still being read. The reading is held for the picture.
+    private static func showInkReading(_ surface: Surface) async {
+        guard let canvas else { return }
+        canvas.findInk?.setPaused(.harness, true)
+        await openResults(canvas, query: "momentum")
+        guard let ink = canvas.findInk else { return expect(false, "no index") }
+        // A few pages, then hold still.
+        ink.setPaused(.harness, false)
+        await wait(seconds: 120) { ink.done >= 4 }
+        ink.setPaused(.harness, true)
+        await pause(1.5)
+        expect(ink.total == 50 && ink.done < 50, "progress \(ink.done) of \(ink.total)")
+        let hint = descendants(of: canvas.findBar, UILabel.self).first { $0.accessibilityIdentifier == "find-hint" }
+        let reading = "Reading handwriting… \(ink.done) of 50 pages"
+        expect(hint?.text == reading, "status line \(hint?.text ?? "none"), wanted \(reading)")
+        let early = counts(canvas)["handwriting"] ?? 0
+        expect(early >= 1, "pages already read were not searched")
+
+        // More pages arrive: the list grows and the current match stays where it was.
+        let page = fact(canvas, "findCurrentPage") as? Int ?? -1
+        let before = ink.done
+        ink.setPaused(.harness, false)
+        await wait(seconds: 120) { ink.done >= before + 4 }
+        ink.setPaused(.harness, true)
+        await pause(1.5)
+        expect((counts(canvas)["handwriting"] ?? 0) > early, "results did not update while reading")
+        expect(fact(canvas, "findCurrentPage") as? Int == page, "current match moved")
+
+        // A word that is nowhere: say that reading is not finished.
+        type(canvas, "zyzzyva")
+        await pause(1.0)
+        let empty = descendants(of: canvas.findResults, UILabel.self)
+            .first { $0.accessibilityIdentifier == "find-results-empty" }
+        expect(empty?.text == "No matches yet — still reading handwriting", "empty text \(empty?.text ?? "none")")
+        if surface == .findInkProgress {
+            type(canvas, "momentum")
+            await pause(1.0)
+        }
+        // The keyboard would hide the list in landscape.
+        canvas.findBar.field.resignFirstResponder()
+        await pause(0.8)
+        checkFindLayout(canvas)
+    }
+
+    /// Spec §8: opening a 50-page handwritten notebook to every page read, the longest the main
+    /// thread was held meanwhile, and one page read again after an edit.
+    private static func timeInk() async {
+        guard let canvas, let ink = canvas.findInk else { return expect(false, "no index") }
+        stalls.markOpened()
+        guard await waitForInk(canvas, seconds: 300) else {
+            return expect(false, "handwriting not read: \(ink.done) of \(ink.total)")
+        }
+        let (all, after) = stalls.stop()
+        let indexed = ink.indexedMilliseconds ?? -1
+
+        let started = Date()
+        let line = Stroke(tool: "pen", color: black, width: 1.41, points: [
+            StrokePoint(x: 60, y: 700, z: -1), StrokePoint(x: 120, y: 712, z: -1),
+        ])
+        _ = try? insertElements(canvas.document, pageIndex: 0, elements: [.stroke(line)])
+        ink.documentChanged()
+        await wait(seconds: 30) { ink.done < ink.total }
+        _ = await waitForInk(canvas, seconds: 60)
+        let again = Date().timeIntervalSince(started)
+
+        let timing = String(
+            format: "FIND-TIMING app-ink50 openToIndexed=%dms maxStall=%.0fms maxStallAfterOpen=%.0fms editToReread=%.2fs (1.5s debounce)",
+            indexed, all, after, again
+        )
+        print(timing)
+        extras.append("note=\(timing)")
     }
 
     private static func expect(_ condition: Bool, _ problem: String) {
@@ -713,6 +899,42 @@ enum ShotHarness {
             await pause(0.1)
         }
         return true
+    }
+}
+
+/// The longest gap between display frames, as a measure of how long the main thread was held.
+@MainActor
+private final class StallMonitor: NSObject {
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval?
+    private var longest = 0.0
+    private var longestAfterOpen = 0.0
+    private var openedAt: CFTimeInterval?
+
+    func start() {
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    /// The editor is up: gaps from two seconds after this are counted on their own too.
+    func markOpened() {
+        openedAt = CACurrentMediaTime()
+    }
+
+    /// Milliseconds: the longest gap overall, and the longest once opening was over.
+    func stop() -> (Double, Double) {
+        link?.invalidate()
+        link = nil
+        return (longest * 1000, longestAfterOpen * 1000)
+    }
+
+    @objc private func tick() {
+        let now = CACurrentMediaTime()
+        if let last {
+            longest = max(longest, now - last)
+            if let openedAt, last > openedAt + 2 { longestAfterOpen = max(longestAfterOpen, now - last) }
+        }
+        last = now
     }
 }
 #endif

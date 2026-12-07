@@ -4,16 +4,12 @@ import XoppFind
 /// The results list under the find bar (spec §4.3): a source filter, then one row per matching
 /// page with its Pages-sidebar thumbnail, match count, snippet and source.
 final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate {
-    /// Stage 2 turns this on with handwriting search; until then the segment is hidden.
-    static let handwritingSearchAvailable = false
     static let defaultsKey = "xournal-find-source"
     static let rowHeight: CGFloat = 84
     private static let headerHeight: CGFloat = 52
     private static let emptyHeight: CGFloat = 48
 
-    static var filters: [FindFilter] {
-        handwritingSearchAvailable ? [.all, .text, .handwriting] : [.all, .text]
-    }
+    static let filters = FindFilter.allCases
 
     static func storedFilter() -> FindFilter {
         let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? ""
