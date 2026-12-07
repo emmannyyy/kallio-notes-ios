@@ -7,6 +7,8 @@ final class PenPresetsBar: UIView {
     var onSize: ((Double) -> Void)?
     var onChange: ((ToolPresets) -> Void)?
     var onEndEditing: (() -> Void)?
+    /// A slot editor is about to open (the Pen options close their own palette).
+    var onOpenEditor: (() -> Void)?
 
     private(set) var presets = defaultPenPresets
     private var range = penWidthRange
@@ -52,13 +54,10 @@ final class PenPresetsBar: UIView {
         sizeEditor.isHidden = true
         colorEditor.onPick = { [weak self] color in
             guard let self, let index = self.editingColor else { return }
-            self.presets.colors[index] = color
-            self.colorIndex = index
-            self.onChange?(self.presets)
-            self.onColor?(color)
-            self.closeEditors()
-            self.refresh()
+            RecentColors.note(color)
+            self.fill(slot: index, with: color)
         }
+        colorEditor.onCustom = { [weak self] in self?.pickCustomColor() }
         sizeEditor.onEndEditing = { [weak self] in self?.onEndEditing?() }
         sizeEditor.onCommit = { [weak self] value in
             guard let self, let index = self.editingSize else { return }
@@ -101,6 +100,41 @@ final class PenPresetsBar: UIView {
     var activeSize: Double { liveSize }
     var sizes: [Double] { presets.sizes }
 
+    private func fill(slot index: Int, with color: Rgba) {
+        presets.colors[index] = color
+        colorIndex = index
+        onChange?(presets)
+        onColor?(color)
+        closeEditors()
+        refresh()
+    }
+
+    private func openColorEditor(_ index: Int) {
+        onOpenEditor?()
+        editingSize = nil
+        sizeEditor.isHidden = true
+        editingColor = index
+        colorEditor.reload()
+        colorEditor.isHidden = false
+        setNeedsLayout()
+    }
+
+    private func pickCustomColor() {
+        guard let index = editingColor else { return }
+        // Pen and Highlighter share this bar: the picked colour belongs to the one it was opened for.
+        let openedFor = range
+        closeEditors()
+        ColorPickerController.present(
+            from: self,
+            color: presets.colors[index],
+            onDone: { [weak self] color in
+                guard let self, self.range == openedFor else { return }
+                self.fill(slot: index, with: color)
+            },
+            onClose: { [weak self] in self?.onEndEditing?() }
+        )
+    }
+
     func closeEditors() {
         editingColor = nil
         editingSize = nil
@@ -123,7 +157,7 @@ final class PenPresetsBar: UIView {
             button.frame = CGRect(x: x, y: 0, width: slot, height: bounds.height)
             x += slot + 2
         }
-        colorEditor.frame = CGRect(x: 0, y: bounds.height + 6, width: 208, height: 80)
+        colorEditor.frame = CGRect(origin: CGPoint(x: 0, y: bounds.height + 6), size: colorEditor.preferredSize)
         sizeEditor.frame = CGRect(x: 0, y: bounds.height + 6, width: 160, height: 52)
     }
 
@@ -194,10 +228,7 @@ final class PenPresetsBar: UIView {
     @objc private func colorTapped(_ sender: UIButton) {
         let index = sender.tag
         if colorIndex == index, editingColor != index {
-            editingSize = nil
-            sizeEditor.isHidden = true
-            editingColor = index
-            colorEditor.isHidden = false
+            openColorEditor(index)
             return
         }
         colorIndex = index
@@ -209,15 +240,13 @@ final class PenPresetsBar: UIView {
 
     @objc private func colorHeld(_ sender: UILongPressGestureRecognizer) {
         guard sender.state == .began, let button = sender.view as? UIButton else { return }
-        editingSize = nil
-        sizeEditor.isHidden = true
-        editingColor = button.tag
-        colorEditor.isHidden = false
+        openColorEditor(button.tag)
     }
 
     @objc private func sizeTapped(_ sender: UIButton) {
         let index = sender.tag
         if sizeIndex == index, editingSize != index {
+            onOpenEditor?()
             editingColor = nil
             colorEditor.isHidden = true
             editingSize = index
@@ -234,6 +263,7 @@ final class PenPresetsBar: UIView {
 
     @objc private func sizeHeld(_ sender: UILongPressGestureRecognizer) {
         guard sender.state == .began, let button = sender.view as? UIButton else { return }
+        onOpenEditor?()
         editingColor = nil
         colorEditor.isHidden = true
         editingSize = button.tag

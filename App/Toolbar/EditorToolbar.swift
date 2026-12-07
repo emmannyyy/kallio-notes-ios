@@ -164,6 +164,11 @@ final class EditorToolbar: UIView {
             self?.refreshPopover()
         }
         presets.onChange = { [weak self] next in self?.store(next) }
+        popover.onColor = { [weak self] color in
+            self?.onColor?(color)
+            self?.refreshPopover()
+        }
+        popover.onEndEditing = { [weak self] in self?.onEndEditing?() }
         pill.onEraserMode = { [weak self] mode in
             self?.eraserMode = mode
             self?.pill.showEraser(mode: mode, highlighterOnly: self?.eraserHighlighterOnly ?? false)
@@ -198,6 +203,7 @@ final class EditorToolbar: UIView {
             self.onKeepWidth?(on)
         }
         pill.onFormula = { [weak self] in self?.onFormula?() }
+        pill.onEndEditing = { [weak self] in self?.onEndEditing?() }
         pages.onGo = { [weak self] index in self?.onPage?(index) }
         pages.onEndEditing = { [weak self] in self?.onEndEditing?() }
         presets.onEndEditing = { [weak self] in self?.onEndEditing?() }

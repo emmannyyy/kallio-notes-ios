@@ -7,6 +7,8 @@ final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
     var onSwitchEraser: (() -> Void)?
     var onSwitchPrevious: (() -> Void)?
     var onColor: ((Rgba) -> Void)?
+    /// The ink colour now, where the custom picker starts.
+    var currentColor: (() -> Rgba)?
     var onTool: ((CanvasTool) -> Void)?
     var onSizeSlot: ((Int) -> Void)?
     var allowsActions: (() -> Bool)?
@@ -88,7 +90,38 @@ final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
                 }, for: .touchUpInside)
                 palette.addSubview(button)
             }
+            addCustomColors(to: palette, after: colors.count)
         }
+    }
+
+    /// "Custom colour" after the quick colours, and the recent custom colours in a row below.
+    private func addCustomColors(to palette: UIView, after count: Int) {
+        let custom = CustomColorSwatch()
+        custom.frame = CGRect(x: 12 + count * 48, y: 12, width: 36, height: 36)
+        custom.addAction(UIAction { [weak self] _ in
+            guard let self, let host = self.host else { return }
+            self.hide(self.colorPalette)
+            ColorPickerController.present(
+                from: host,
+                color: self.currentColor?() ?? black,
+                onDone: { [weak self] color in self?.onColor?(color) }
+            )
+        }, for: .touchUpInside)
+        palette.addSubview(custom)
+        let recent = RecentColors.all
+        for (index, color) in recent.enumerated() {
+            let button = BarChrome.swatch(color, diameter: 28)
+            button.frame = CGRect(x: 12 + index * 32, y: 56, width: 28, height: 28)
+            button.accessibilityLabel = "Recent colour \(colorToHex(color))"
+            button.accessibilityIdentifier = "color-recent-\(index)"
+            button.addAction(UIAction { [weak self] _ in
+                RecentColors.note(color)
+                self?.onColor?(color)
+                self?.hide(self?.colorPalette)
+            }, for: .touchUpInside)
+            palette.addSubview(button)
+        }
+        if !recent.isEmpty { palette.frame.size.height = 96 }
     }
 
     private func toggleInkPalette() {

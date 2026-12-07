@@ -29,6 +29,12 @@ enum ShotHarness {
         case selection
         case colorEditor = "color-editor"
         case sizeEditor = "size-editor"
+        case penPalette = "pen-palette"
+        case colorPicker = "color-picker"
+        case colorPickerInvalid = "color-picker-invalid"
+        case pencilColors = "pencil-colors"
+        case textColors = "text-colors"
+        case selectColors = "select-colors"
         case stabiliserMenu = "stabiliser-menu"
         case more
         case ruler
@@ -135,6 +141,11 @@ enum ShotHarness {
         if surface == .library { return }
         guard let canvas else { return problems.append("no canvas") }
         let toolbar = canvas.toolbar
+        // The colour surfaces show a full "recent colours" row.
+        let colourSurfaces: [Surface] = [
+            .colorEditor, .penPalette, .colorPicker, .colorPickerInvalid, .pencilColors, .textColors, .selectColors,
+        ]
+        if colourSurfaces.contains(surface) { seedRecentColors() }
         switch surface {
         case .editor, .whiteboard, .tabs, .library:
             break
@@ -158,6 +169,27 @@ enum ShotHarness {
             await openPresetEditor("preset-color-0", ColorPopover.self)
         case .sizeEditor:
             await openPresetEditor("preset-size-1", SizeControl.self)
+        case .penPalette:
+            await openOptions(.pen)
+            tap("colour-button")
+        case .colorPicker, .colorPickerInvalid:
+            await openOptions(.pen)
+            let palette = toolbar.popover.palette
+            tap("colour-button")
+            await pause(0.3)
+            palette.onCustom?()
+            guard await wait(seconds: 4, for: { colorPicker != nil }) else {
+                return problems.append("colour picker did not open")
+            }
+            await pause(0.3)
+            // A new colour (old and new side by side), or a code that is not one.
+            colorPicker?.debugType(surface == .colorPickerInvalid ? "#12zz" : "#12ab9f")
+        case .pencilColors:
+            canvas.pencil.debugTriggerTap(.showColorPalette)
+        case .textColors:
+            await openOptions(.text)
+        case .selectColors:
+            await openOptions(.select)
         case .stabiliserMenu:
             await openOptions(.pen)
             openMenu(toolbar.popover.stabilizer)
@@ -212,6 +244,19 @@ enum ShotHarness {
         case .blankSheet, .tips:
             NotificationCenter.default.post(name: sheetNotification, object: surface.rawValue)
         }
+    }
+
+    private static func seedRecentColors() {
+        let samples = ["#12ab9f", "#7b2d8e", "#c2410c", "#0f4c81", "#84cc16", "#f472b6", "#78350f", "#334155"]
+        for raw in samples.reversed() {
+            if let input = parseHexInput(raw) { RecentColors.note(input.color) }
+        }
+    }
+
+    private static var colorPicker: ColorPickerController? {
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top as? ColorPickerController
     }
 
     /// Selects `tool` and leaves its options showing, as a first and second tap would.

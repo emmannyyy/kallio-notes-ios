@@ -31,6 +31,13 @@ final class OptionsPill: UIView {
     private var sizeButtons: [UIButton] = []
     private var colorButtons: [UIButton] = []
     private let formula = UIButton(type: .system)
+    /// CLR-01: the last entry of `colorButtons`, and the recent custom colours in a row below.
+    private let customSwatch = CustomColorSwatch()
+    private var recentButtons: [UIButton] = []
+    private var recentColors: [Rgba] = []
+    var onEndEditing: (() -> Void)?
+    /// Narrower than this, the text options wrap into more rows.
+    private static let wideText: CGFloat = 640
     private var mode: Mode = .note
     private var textFont = TextFonts.default
     private var textSize = TextFonts.defaultSize
@@ -109,6 +116,10 @@ final class OptionsPill: UIView {
             colorButtons.append(button)
             addSubview(button)
         }
+        customSwatch.addTarget(self, action: #selector(pickColor(_:)), for: .touchUpInside)
+        customSwatch.isHidden = true
+        colorButtons.append(customSwatch)
+        addSubview(customSwatch)
         for (index, size) in defaultPenPresets.sizes.enumerated() {
             let button = UIButton(type: .custom)
             let dot = CGFloat(4 + index * 4)
@@ -215,13 +226,26 @@ final class OptionsPill: UIView {
         lasso.isHidden = true
         note.isHidden = true
         showChoices(text: true)
-        for (index, button) in colorButtons.enumerated() { button.accessibilityIdentifier = "text-color-\(index)" }
+        for (index, button) in colorButtons.enumerated() where button !== customSwatch {
+            button.accessibilityIdentifier = "text-color-\(index)"
+        }
+        reloadRecents()
         refreshText()
         accessibilityLabel = "Text options"
         setNeedsLayout()
     }
 
     func fittingSize(maxWidth: CGFloat) -> CGSize {
+        if mode == .text, maxWidth < Self.wideText {
+            return CGSize(width: maxWidth, height: arrangeNarrowText(width: maxWidth, apply: false))
+        }
+        var size = baseSize(maxWidth: maxWidth)
+        // Narrow: Custom colour and the recent ones always take a second row.
+        if mode == .select, maxWidth < Self.selectWidth || !recentButtons.isEmpty { size.height += 30 }
+        return size
+    }
+
+    private func baseSize(maxWidth: CGFloat) -> CGSize {
         if mode == .text {
             return CGSize(width: min(640, max(360, maxWidth)), height: 118)
         }
@@ -243,6 +267,7 @@ final class OptionsPill: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        defer { layoutRecents() }
         whole.frame = CGRect(x: 8, y: 8, width: 122, height: 36)
         split.frame = CGRect(x: 138, y: 8, width: 122, height: 36)
         highlighterOnly.frame = CGRect(x: 268, y: 8, width: 136, height: 36)
@@ -252,6 +277,10 @@ final class OptionsPill: UIView {
             return
         }
         guard mode == .text else { return }
+        if bounds.width < Self.wideText {
+            _ = arrangeNarrowText(width: bounds.width, apply: true)
+            return
+        }
         var x: CGFloat = 8
         for button in fontButtons {
             let width = button.sizeThatFits(CGSize(width: 200, height: 32)).width + 16
@@ -349,14 +378,52 @@ final class OptionsPill: UIView {
     @objc private func pickFormula() { onFormula?() }
 
     @objc private func pickColor(_ sender: UIButton) {
-        guard paletteColors.indices.contains(sender.tag) else { return }
-        if mode == .select {
-            onSelectColor?(paletteColors[sender.tag].color)
+        if sender === customSwatch {
+            pickCustomColor()
             return
         }
-        textColor = paletteColors[sender.tag].color
+        guard paletteColors.indices.contains(sender.tag) else { return }
+        use(paletteColors[sender.tag].color)
+    }
+
+    @objc private func pickRecent(_ sender: UIButton) {
+        guard recentColors.indices.contains(sender.tag) else { return }
+        let color = recentColors[sender.tag]
+        RecentColors.note(color)
+        use(color)
+        showUsed()
+    }
+
+    /// Select recolours the selection; Text sets the colour of the box being typed and of new ones.
+    private func use(_ color: Rgba) {
+        if mode == .select {
+            onSelectColor?(color)
+            return
+        }
+        textColor = color
         refreshText()
-        onTextColor?(textColor)
+        onTextColor?(color)
+    }
+
+    private func pickCustomColor() {
+        let openedFor = mode
+        ColorPickerController.present(
+            from: self,
+            color: mode == .text ? textColor : (recentColors.first ?? black),
+            onDone: { [weak self] color in
+                guard let self, !self.isHidden, self.mode == openedFor else { return }
+                self.use(color)
+                self.showUsed()
+            },
+            onClose: { [weak self] in self?.onEndEditing?() }
+        )
+    }
+
+    /// The recent row after a pick: the colour moves to the front, and the first one adds a row.
+    private func showUsed() {
+        reloadRecents()
+        if mode == .text { refreshText() }
+        superview?.setNeedsLayout()
     }
 
     private func showChoices(text: Bool) {
@@ -365,6 +432,7 @@ final class OptionsPill: UIView {
         for button in fontButtons { button.isHidden = !text }
         for button in sizeButtons { button.isHidden = !text }
         for button in colorButtons { button.isHidden = !text }
+        for button in recentButtons { button.isHidden = true }
         formula.isHidden = !text
     }
 
@@ -372,10 +440,12 @@ final class OptionsPill: UIView {
     private func showColors(identifierPrefix: String) {
         for (index, button) in colorButtons.enumerated() {
             button.isHidden = false
+            if button === customSwatch { continue }
             button.accessibilityIdentifier = "\(identifierPrefix)-\(index)"
             button.layer.borderWidth = 1
             button.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
         }
+        reloadRecents()
     }
 
     private func refreshText() {
@@ -389,12 +459,80 @@ final class OptionsPill: UIView {
             button.backgroundColor = on ? BarChrome.accent : BarChrome.pressed
             button.setTitleColor(on ? .white : BarChrome.ink, for: .normal)
         }
-        for (index, button) in colorButtons.enumerated() {
-            let on = paletteColors[index].color.r == textColor.r
-                && paletteColors[index].color.g == textColor.g
-                && paletteColors[index].color.b == textColor.b
+        let marked = Array(zip(colorButtons, paletteColors.map(\.color))) + Array(zip(recentButtons, recentColors))
+        for (button, color) in marked {
+            let on = color.r == textColor.r && color.g == textColor.g && color.b == textColor.b
             button.layer.borderWidth = on ? 2 : 1
             button.layer.borderColor = (on ? BarChrome.accent : UIColor(white: 0, alpha: 0.35)).cgColor
         }
+    }
+
+    /// Narrow windows (Split View): fonts wrap, sizes and Formula take a row, then the colours.
+    /// Returns the height; `apply: false` only measures.
+    private func arrangeNarrowText(width: CGFloat, apply: Bool) -> CGFloat {
+        func place(_ view: UIView, _ rect: CGRect) {
+            if apply { view.frame = rect }
+        }
+        var x: CGFloat = 8
+        var y: CGFloat = 8
+        for button in fontButtons {
+            let w = button.sizeThatFits(CGSize(width: 200, height: 32)).width + 16
+            if x > 8, x + w > width - 8 {
+                x = 8
+                y += 36
+            }
+            place(button, CGRect(x: x, y: y, width: w, height: 32))
+            x += w + 4
+        }
+        y += 36
+        x = 8
+        for button in sizeButtons {
+            place(button, CGRect(x: x, y: y, width: 44, height: 32))
+            x += 48
+        }
+        place(formula, CGRect(x: x, y: y, width: min(88, max(56, width - x - 8)), height: 32))
+        y += 40
+        // `layoutRecents` places the colours from the first one's row.
+        if let first = colorButtons.first { place(first, CGRect(x: 8, y: y, width: 24, height: 24)) }
+        return y + 24 + 30 + 8
+    }
+
+    /// Wide: the recent colours in a row under the fixed ones. Narrow: the fixed colours fill the
+    /// first row, and Custom colour moves to the second, ahead of the recent ones.
+    private func layoutRecents() {
+        guard let first = colorButtons.first else { return }
+        let narrow = (mode == .select && bounds.width < Self.selectWidth)
+            || (mode == .text && bounds.width < Self.wideText)
+        if narrow {
+            let fixed = colorButtons.filter { $0 !== customSwatch }
+            let step = min(28, (bounds.width - 40) / CGFloat(max(fixed.count - 1, 1)))
+            let top = first.frame.minY
+            for (index, button) in fixed.enumerated() {
+                button.frame = CGRect(x: 8 + CGFloat(index) * step, y: top, width: 24, height: 24)
+            }
+            for (index, button) in ([customSwatch] + recentButtons).enumerated() {
+                button.frame = CGRect(x: 8 + CGFloat(index) * 28, y: top + 30, width: 24, height: 24)
+            }
+            return
+        }
+        let step = colorButtons.count > 1 ? colorButtons[1].frame.minX - first.frame.minX : 28
+        for (index, button) in recentButtons.enumerated() {
+            button.frame = CGRect(x: first.frame.minX + CGFloat(index) * step, y: first.frame.maxY + 6, width: 24, height: 24)
+        }
+    }
+
+    private func reloadRecents() {
+        recentButtons.forEach { $0.removeFromSuperview() }
+        recentColors = RecentColors.all
+        recentButtons = recentColors.enumerated().map { index, color in
+            let button = BarChrome.swatch(color, diameter: 24)
+            button.accessibilityLabel = "Recent colour \(colorToHex(color))"
+            button.accessibilityIdentifier = "color-recent-\(index)"
+            button.tag = index
+            button.addTarget(self, action: #selector(pickRecent(_:)), for: .touchUpInside)
+            addSubview(button)
+            return button
+        }
+        setNeedsLayout()
     }
 }
