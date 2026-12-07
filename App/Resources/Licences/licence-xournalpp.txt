@@ -1,0 +1,21 @@
+Xournal++
+https://github.com/xournalpp/xournalpp
+
+Copyright (C) the Xournal++ authors.
+Licensed under the GNU General Public License, version 2 or (at your
+option) any later version (GPL-2.0-or-later).
+
+Portions of Kallio Notes are derived from Xournal++: parts of the stroke
+rendering, line styles, pen stabiliser, eraser, stroke input and .xopp
+reading and writing code are Swift ports of Xournal++ C++ code, some of
+them by way of the Kallio Notes web app.
+
+A sample notebook inside this app is one of Xournal++'s own test files.
+
+The list of upstream authors is in the AUTHORS and copyright.txt files of
+the Xournal++ source code. The file-by-file mapping is in NOTICE.md in the
+Kallio Notes source code.
+
+Kallio Notes is not affiliated with or endorsed by the Xournal++ project.
+
+The full licence text is under "GNU General Public License".

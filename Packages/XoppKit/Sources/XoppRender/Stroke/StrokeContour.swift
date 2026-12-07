@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Derived from Xournal++ src/core/model/StrokeContour.cpp
+// (https://github.com/xournalpp/xournalpp), Copyright (C) the Xournal++ authors.
+// Ported to Swift for Kallio Notes, 2026. See NOTICE.md.
+
 import CoreGraphics
 import Foundation
 import XoppCore

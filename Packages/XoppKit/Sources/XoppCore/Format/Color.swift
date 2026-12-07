@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Derived from Xournal++ src/util/include/util/Color.h
+// (https://github.com/xournalpp/xournalpp), Copyright (C) the Xournal++ authors.
+// Ported to Swift for Kallio Notes, 2026. See NOTICE.md.
+
 import Foundation
 
 /// `#RRGGBBAA`, `#RRGGBB`, and the names Xournal++ accepts. Anything else is `fallback`.

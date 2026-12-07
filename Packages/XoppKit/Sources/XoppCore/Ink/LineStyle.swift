@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Derived from Xournal++ src/core/model/StrokeStyle.cpp
+// (https://github.com/xournalpp/xournalpp), Copyright (C) the Xournal++ authors.
+// Ported to Swift for Kallio Notes, 2026. See NOTICE.md.
+
 import Foundation
 
 /// Stroke line styles (web issue #29): solid, dotted, dashed, dash-dot. Port of `ink/lineStyle.ts`.
