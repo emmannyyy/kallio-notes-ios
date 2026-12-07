@@ -24,6 +24,8 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
     private let errorLabel = UILabel()
     private let secondaryButton = UIButton(type: .system)
     private let primaryButton = UIButton(type: .system)
+    private let buttonStack = UIStackView()
+    private let buttonSpacer = UIView()
     private var mode: Mode?
 
     override init(frame: CGRect) {
@@ -58,25 +60,28 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
 
         var secondaryConfig = UIButton.Configuration.gray()
         secondaryConfig.cornerStyle = .medium
+        // One line, so the button reports its real width and `layoutSubviews` can stack them.
+        secondaryConfig.titleLineBreakMode = .byTruncatingTail
         secondaryConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
         secondaryButton.configuration = secondaryConfig
         secondaryButton.addTarget(self, action: #selector(secondaryTapped), for: .touchUpInside)
 
         var primaryConfig = UIButton.Configuration.filled()
         primaryConfig.cornerStyle = .medium
+        primaryConfig.titleLineBreakMode = .byTruncatingTail
         primaryConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
         primaryButton.configuration = primaryConfig
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
 
-        let buttons = UIStackView(arrangedSubviews: [secondaryButton, primaryButton])
-        buttons.axis = .horizontal
-        buttons.spacing = 12
-        buttons.alignment = .center
-        buttons.distribution = .fill
+        buttonStack.addArrangedSubview(secondaryButton)
+        buttonStack.addArrangedSubview(primaryButton)
+        buttonStack.axis = .horizontal
+        buttonStack.spacing = 12
+        buttonStack.alignment = .center
+        buttonStack.distribution = .fill
 
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [spacer, buttons])
+        buttonSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [buttonSpacer, buttonStack])
         row.axis = .horizontal
 
         let stack = UIStackView(arrangedSubviews: [titleLabel, bodyLabel, errorLabel, row])
@@ -103,6 +108,19 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Side by side while both titles fit on one line; otherwise one above the other, full width.
+    override func layoutSubviews() {
+        let room = min(480, bounds.width - 48) - 48
+        let needed = secondaryButton.intrinsicContentSize.width + 12 + primaryButton.intrinsicContentSize.width
+        let stacked = bounds.width > 0 && needed > room
+        if buttonSpacer.isHidden != stacked {
+            buttonSpacer.isHidden = stacked
+            buttonStack.axis = stacked ? .vertical : .horizontal
+            buttonStack.alignment = stacked ? .fill : .center
+        }
+        super.layoutSubviews()
+    }
 
     func show(_ next: Mode) {
         mode = next
@@ -131,7 +149,9 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
             }
             secondaryButton.setTitle("Continue on blank pages", for: .normal)
             secondaryButton.accessibilityIdentifier = "missing-pdf-continue"
-            primaryButton.setTitle("Choose \(name)", for: .normal)
+            // The title above already names the file; VoiceOver still hears it on the button.
+            primaryButton.setTitle("Choose PDF", for: .normal)
+            primaryButton.accessibilityLabel = "Choose \(name)"
             primaryButton.accessibilityIdentifier = "missing-pdf-choose"
         case .wrongPages(let expected, let actual):
             accessibilityIdentifier = "wrong-pages-dialog"
@@ -143,9 +163,11 @@ final class MissingPdfOverlayView: UIView, UIDropInteractionDelegate {
             secondaryButton.setTitle("Choose another PDF", for: .normal)
             secondaryButton.accessibilityIdentifier = "wrong-pages-choose-another"
             primaryButton.setTitle("Use it anyway", for: .normal)
+            primaryButton.accessibilityLabel = nil
             primaryButton.accessibilityIdentifier = "wrong-pages-use-anyway"
         }
         isHidden = false
+        setNeedsLayout()
         superview?.bringSubviewToFront(self)
         onVisibilityChanged?(true)
     }

@@ -5,6 +5,18 @@ import UIKit
 /// A `UIControl`, so a touch on the strip counts as chrome and does not start a stroke.
 final class MissingPdfStrip: UIControl {
     static let height: CGFloat = 48
+    /// Below `narrowBelow` the text gets the full width and the buttons their own row.
+    static let narrowHeight: CGFloat = 100
+    static let narrowBelow: CGFloat = 560
+
+    static func height(forWidth width: CGFloat) -> CGFloat {
+        width < narrowBelow ? narrowHeight : height
+    }
+
+    /// The buttons are drawn 32–36 pt tall: the strip above and below them still counts.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        snappingToControl(point, hit: super.hitTest(point, with: event))
+    }
 
     private let tint = UIView()
     private let hairline = UIView()

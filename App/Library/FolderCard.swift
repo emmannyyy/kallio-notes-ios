@@ -43,7 +43,8 @@ struct FolderCard: View {
                 KallioGlyph(icon: .more, size: 20)
                     .foregroundStyle(LibraryPalette.muted(scheme))
                     .frame(width: 44, height: 28)
-                    .contentShape(Rectangle())
+                    // Drawn 28 pt tall, tappable at 44.
+                    .contentShape(Rectangle().inset(by: -8))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityLabel("Folder actions for \(folder.name)")

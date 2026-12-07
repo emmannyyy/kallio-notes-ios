@@ -70,7 +70,7 @@ final class ZoomControls: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if open {
             let local = pop.convert(point, from: self)
-            if let hit = pop.hitTest(local, with: event) { return hit }
+            if let hit = pop.snappingToControl(local, hit: pop.hitTest(local, with: event)) { return hit }
         }
         return super.hitTest(point, with: event)
     }

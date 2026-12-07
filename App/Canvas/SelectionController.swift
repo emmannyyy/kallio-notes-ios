@@ -1051,7 +1051,12 @@ final class SelectionController {
         let anchor = pageView.convert(CGPoint(x: box.minX, y: box.minY), to: canvas.view)
         var frame = CGRect(x: anchor.x, y: anchor.y - size.height - 10, width: min(size.width, canvas.view.bounds.width - 16), height: size.height)
         frame.origin.x = min(max(8, frame.origin.x), canvas.view.bounds.width - frame.width - 8)
-        let top = canvas.view.safeAreaInsets.top + EditorToolbar.barHeight + 4
+        var top = canvas.view.safeAreaInsets.top + EditorToolbar.barHeight + 4
+        // Nor go under the Select options, which hang below the toolbar.
+        let pill = canvas.toolbar.pill
+        if !canvas.toolbar.isHidden, !pill.isHidden {
+            top = max(top, canvas.toolbar.convert(pill.frame, to: canvas.view).maxY + 6)
+        }
         if frame.origin.y < top {
             // Never cover the selection (SHP-12: its shape handles). Above would leave the visible
             // area, so sit below it, clear of the rotate handle.

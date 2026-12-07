@@ -323,7 +323,8 @@ private struct TabItemView: View {
                 KallioGlyph(icon: .close, size: 14)
                     .foregroundStyle(Color(uiColor: BarChrome.muted))
                     .frame(width: 28, height: 36)
-                    .contentShape(Rectangle())
+                    // Drawn 28 pt wide, tappable at 40 × 48.
+                    .contentShape(Rectangle().inset(by: -6))
             }
             .buttonStyle(.plain)
             .padding(.trailing, 2)

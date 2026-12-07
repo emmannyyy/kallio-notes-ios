@@ -13,6 +13,8 @@ final class PagePaperPicker: UIViewController {
     private var colorButtons: [UIButton] = []
     private var sizeButtons: [UIButton] = []
     private let applyButton = UIButton(type: .system)
+    private let scroll = UIScrollView()
+    private let titleLabel = UILabel()
 
     init(style: String, color: String, width: Double, height: Double) {
         self.style = templateStyles.contains(style) ? style : "plain"
@@ -28,19 +30,16 @@ final class PagePaperPicker: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = BarChrome.bar
         view.accessibilityIdentifier = "page-paper-picker"
-        let title = UILabel()
-        title.text = "Page paper"
-        title.font = .systemFont(ofSize: 20, weight: .semibold)
-        title.textColor = BarChrome.ink
-        title.frame = CGRect(x: 20, y: 20, width: 280, height: 28)
-        view.addSubview(title)
+        titleLabel.text = "Page paper"
+        titleLabel.font = .systemFont(ofSize: 20, weight: .semibold)
+        titleLabel.textColor = BarChrome.ink
+        view.addSubview(scroll)
+        scroll.addSubview(titleLabel)
 
-        var y: CGFloat = 64
-        y = row(templateStyles.map { ($0.capitalized, "paper-style-\($0)") }, y: y, width: 88, into: &styleButtons, action: #selector(styleTapped(_:)))
-        y = row(templateColors.map { ($0.label, "paper-color-\($0.id)") }, y: y + 8, width: 120, into: &colorButtons, action: #selector(colorTapped(_:)))
-        y = row(paperSizes.map { ($0.label, "paper-size-\($0.id)") }, y: y + 8, width: 88, into: &sizeButtons, action: #selector(sizeTapped(_:)))
+        styleButtons = row(templateStyles.map { ($0.capitalized, "paper-style-\($0)") }, action: #selector(styleTapped(_:)))
+        colorButtons = row(templateColors.map { ($0.label, "paper-color-\($0.id)") }, action: #selector(colorTapped(_:)))
+        sizeButtons = row(paperSizes.map { ($0.label, "paper-size-\($0.id)") }, action: #selector(sizeTapped(_:)))
 
-        applyButton.frame = CGRect(x: 20, y: y + 16, width: 160, height: 44)
         applyButton.setTitle("Apply", for: .normal)
         applyButton.accessibilityIdentifier = "paper-apply"
         applyButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
@@ -48,19 +47,30 @@ final class PagePaperPicker: UIViewController {
         applyButton.setTitleColor(.white, for: .normal)
         applyButton.layer.cornerRadius = 10
         applyButton.addTarget(self, action: #selector(applyTapped), for: .touchUpInside)
-        view.addSubview(applyButton)
-        preferredContentSize = CGSize(width: 420, height: applyButton.frame.maxY + 20)
+        scroll.addSubview(applyButton)
+        preferredContentSize = CGSize(width: 420, height: arrange(width: 420))
         reflect()
     }
 
-    private func row(_ items: [(String, String)], y start: CGFloat, width: CGFloat, into buttons: inout [UIButton], action: Selector) -> CGFloat {
-        var x: CGFloat = 20
-        var y = start
-        for (index, item) in items.enumerated() {
-            if x + width > 400 {
-                x = 20
-                y += 52
-            }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        scroll.frame = view.bounds
+        scroll.contentSize = CGSize(width: view.bounds.width, height: arrange(width: view.bounds.width))
+    }
+
+    /// Lays everything out for a sheet `width` wide and returns the height it takes.
+    private func arrange(width sheet: CGFloat) -> CGFloat {
+        let width = max(0, sheet - 40)
+        titleLabel.frame = CGRect(x: 20, y: 20, width: width, height: 28)
+        var y = PaperRows.place(styleButtons, itemWidth: 88, width: width, top: 64)
+        y = PaperRows.place(colorButtons, itemWidth: 120, width: width, top: y + 16)
+        y = PaperRows.place(sizeButtons, itemWidth: 88, width: width, top: y + 16)
+        applyButton.frame = CGRect(x: 20, y: y + 24, width: 160, height: 44)
+        return applyButton.frame.maxY + 20
+    }
+
+    private func row(_ items: [(String, String)], action: Selector) -> [UIButton] {
+        items.enumerated().map { index, item in
             let button = UIButton(type: .system)
             button.setTitle(item.0, for: .normal)
             button.accessibilityLabel = item.0
@@ -71,12 +81,9 @@ final class PagePaperPicker: UIViewController {
             button.layer.cornerRadius = 10
             button.layer.borderWidth = 1
             button.addTarget(self, action: action, for: .touchUpInside)
-            button.frame = CGRect(x: x, y: y, width: width, height: 44)
-            view.addSubview(button)
-            buttons.append(button)
-            x += width + 8
+            scroll.addSubview(button)
+            return button
         }
-        return y + 52
     }
 
     private func reflect() {

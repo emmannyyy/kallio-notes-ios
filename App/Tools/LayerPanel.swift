@@ -59,17 +59,28 @@ final class LayerPanel: UIView, UITextFieldDelegate {
         addButton.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: 44)
         scroll.frame = CGRect(x: 0, y: 56, width: bounds.width, height: max(0, bounds.height - 60))
         let width = scroll.bounds.width
+        // Narrow (Split View): the name gets its own line above the five buttons.
+        let stacked = width < 340
+        let rowHeight: CGFloat = stacked ? 88 : 44
         var y: CGFloat = 4
         for row in rows {
-            row.frame = CGRect(x: 4, y: y, width: max(0, width - 8), height: 44)
-            layout(row: row)
-            y += 48
+            row.frame = CGRect(x: 4, y: y, width: max(0, width - 8), height: rowHeight)
+            layout(row: row, stacked: stacked)
+            y += rowHeight + 4
         }
         scroll.contentSize = CGSize(width: width, height: y)
     }
 
-    private func layout(row: UIView) {
+    private func layout(row: UIView, stacked: Bool) {
         let chips = row.subviews.dropFirst()
+        if stacked {
+            row.subviews.first?.frame = CGRect(x: 0, y: 0, width: row.bounds.width, height: 44)
+            let width = row.bounds.width / CGFloat(max(chips.count, 1))
+            for (index, chip) in chips.enumerated() {
+                chip.frame = CGRect(x: CGFloat(index) * width, y: 44, width: width, height: 44)
+            }
+            return
+        }
         let chipWidth: CGFloat = 52
         let chipsWidth = CGFloat(chips.count) * chipWidth
         let nameWidth = max(44, row.bounds.width - chipsWidth - 4)
@@ -100,10 +111,15 @@ final class LayerPanel: UIView, UITextFieldDelegate {
         } else {
             let name = UIButton(type: .system)
             let title = layer.name ?? "Layer \(number)"
-            name.setTitle(title, for: .normal)
-            name.titleLabel?.font = .systemFont(ofSize: 16, weight: active ? .semibold : .regular)
-            name.titleLabel?.lineBreakMode = .byTruncatingTail
-            name.contentHorizontalAlignment = .left
+            // Padded, so the name does not touch the edge of the active row's fill.
+            var config = UIButton.Configuration.plain()
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 6)
+            config.titleLineBreakMode = .byTruncatingTail
+            config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+                .font: UIFont.systemFont(ofSize: 16, weight: active ? .semibold : .regular),
+            ]))
+            name.configuration = config
+            name.contentHorizontalAlignment = .leading
             name.accessibilityLabel = title
             name.accessibilityIdentifier = "layer-name-\(number)"
             name.tag = index
