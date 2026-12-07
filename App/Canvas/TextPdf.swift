@@ -5,7 +5,7 @@ import XoppRender
 
 /// UI-test fixture (`-xwPdfText`): an A4 PDF whose pages carry real, selectable text, a
 /// two-level outline (table of contents) and one internal link, so Find, the Outline panel and
-/// Read mode can be tested without a bundled file.
+/// PDF text selection can be tested without a bundled file.
 enum TextPdf {
     /// Words on every page, so a query has one match per page ("momentum").
     static let shared = "Momentum is conserved in every collision."

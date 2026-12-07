@@ -41,10 +41,10 @@ extension CanvasViewController {
 
     private var tapeSlop: Double { 6 / max(Double(scrollView.zoomScale), 0.15) }
 
-    /// A one-finger tap that never panned shows or hides the tape under it. Not in Read (links and
-    /// text) or Select (a tap there picks the strip).
+    /// A one-finger tap that never panned shows or hides the tape under it. Not in Select, where a tap
+    /// picks the strip.
     @objc private func tapeTapped(_ gesture: UITapGestureRecognizer) {
-        guard gesture.state == .ended, editorTool != .read, editorTool != .select, !penDown else { return }
+        guard gesture.state == .ended, editorTool != .select, !penDown else { return }
         let screen = gesture.location(in: wetView)
         guard let pageView = pageView(atScreen: screen) else { return }
         let point = pagePointOnPage(screen, pageView)

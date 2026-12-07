@@ -9,7 +9,6 @@ enum CanvasInkGesture {
     case shape
     case edge
     case laser
-    case read
 }
 
 extension CanvasViewController {
@@ -651,18 +650,10 @@ extension CanvasViewController {
         let mouse = touch.type == .indirectPointer
         // PDF-10: a finger or pointer on a bookmark ribbon toggles it instead of drawing; a pencil draws.
         if !pencil, ribbons.claims(touch) != nil { return false }
-        if editorTool == .read {
-            // Read mode: a pen, mouse or finger-draws contact that lands on PDF text selects it;
-            // everything else pans (PDF-11 / PDF-12).
-            guard pencil || mouse || fingerDraws else { return false }
-            guard readAccepts(screen: touch.preciseLocation(in: wetView)) else { return false }
-            guard let hit = view.hitTest(touch.location(in: view), with: event) else { return true }
-            return !isChrome(hit)
-        }
         switch editorTool {
         case .pen, .highlighter, .eraser, .shape, .laser:
             break
-        case .select, .text, .latex, .read:
+        case .select, .text, .latex:
             return false
         }
         if !pencil && !mouse && !fingerDraws { return false }
@@ -717,12 +708,6 @@ extension CanvasViewController {
             return
         }
         noteWorkingPage(pageView.index)
-        if editorTool == .read {
-            inkGesture = .read
-            if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
-            readBegan(screen: touch.preciseLocation(in: wetView))
-            return
-        }
         if editorTool == .eraser {
             let anchor = StrokeAnchor(
                 pageIndex: pageView.index,
@@ -809,10 +794,6 @@ extension CanvasViewController {
     }
 
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
-        if inkGesture == .read {
-            readMoved(screen: touch.preciseLocation(in: wetView))
-            return
-        }
         if inkGesture == .laser, let anchor {
             if touch.type == .pencil {
                 palm.notePen(at: touch.timestamp * 1000)
@@ -873,15 +854,6 @@ extension CanvasViewController {
     }
 
     private func inkEnded(_ touch: UITouch, _ event: UIEvent) {
-        if inkGesture == .read {
-            inkGesture = .draw
-            setPenDown(false)
-            anchor = nil
-            readEnded(screen: touch.preciseLocation(in: wetView))
-            applyPendingFingerOff()
-            publishDebug()
-            return
-        }
         if inkGesture == .laser {
             if let anchor {
                 let samples = event.coalescedTouches(for: touch) ?? [touch]
@@ -974,7 +946,6 @@ extension CanvasViewController {
             // TLS-01 rule 7: drop only the cancelled stroke; the rest of the session starts its grace now.
             laserController.cancelActive()
         }
-        if inkGesture == .read { readCancelled() }
         if inkGesture == .shape { shapeTool.cancel() }
         if inkGesture == .edge {
             rulerController.endLock()
@@ -1429,7 +1400,7 @@ extension CanvasViewController {
             } else {
                 formulaColor = penColor
             }
-        case .eraser, .select, .text, .shape, .laser, .read:
+        case .eraser, .select, .text, .shape, .laser:
             break
         }
         if tool != .text { textTool?.commit() }
@@ -1447,9 +1418,7 @@ extension CanvasViewController {
         // Select acts on tape strips, so it shows them whole.
         if tool == .select { hidePeekedTape() }
         selection?.setEnabled(tool == .select)
-        if (tool == .read) != !readChip.isHidden {
-            readModeChanged()
-        }
+        pdfTextToolChanged()
         publishDebug()
     }
 
@@ -1524,12 +1493,8 @@ extension CanvasViewController {
             becomeFirstResponder()
             return
         }
-        if readMode {
-            if toolbar.dismissOverlays() {
-                publishDebug()
-            } else {
-                readEscape()
-            }
+        if pdfText.selectionPage >= 0 {
+            clearPdfSelection()
             return
         }
         if shapeTool?.hasActiveSpline == true {
@@ -1637,7 +1602,7 @@ extension CanvasViewController {
             if coordinator?.canRedo == true { Haptics.fire(.redo, in: view) }
             performRedo()
         case .copy:
-            selection?.copy()
+            if !copyPdfSelection() { selection?.copy() }
         case .paste:
             pasteFromClipboard()
         }
@@ -1738,10 +1703,7 @@ extension CanvasViewController {
 
     @objc func keyCopy() {
         guard !EditorKeyCommands.typing(view) else { return }
-        if readMode {
-            copyReadSelection()
-            return
-        }
+        if copyPdfSelection() { return }
         selection?.copy()
     }
 

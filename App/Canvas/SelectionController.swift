@@ -109,6 +109,9 @@ final class SelectionController {
         recognizer.rejects = { [weak canvas] touch in
             canvas?.palm.shouldReject(touch) ?? false
         }
+        recognizer.onContactBegan = { [weak self] screen in self?.contactBegan(screen) }
+        recognizer.onContactMoved = { [weak self] screen in self?.contactMoved(screen) }
+        recognizer.onContactEnded = { [weak self] in self?.contactEnded() }
         canvas.view.addGestureRecognizer(recognizer)
         bar.onCopy = { [weak self] in self?.copy() }
         bar.onCut = { [weak self] in self?.cut() }
@@ -338,11 +341,75 @@ final class SelectionController {
         refreshChrome()
     }
 
+    // MARK: - Hold on PDF text (PDF-12)
+
+    /// The contact now down: where it landed, when, how far it has strayed, and the pending hold.
+    /// It starts at touch down, before a finger is "armed", so a still finger can be held.
+    private struct Press {
+        var origin: CGPoint
+        var began: CFTimeInterval
+        var travel: Double
+        var hold: DispatchWorkItem
+    }
+
+    private var press: Press?
+
+    private func contactBegan(_ screen: CGPoint) {
+        contactEnded()
+        let hold = DispatchWorkItem { [weak self] in self?.holdFired() }
+        press = Press(origin: screen, began: CACurrentMediaTime(), travel: 0, hold: hold)
+        DispatchQueue.main.asyncAfter(deadline: .now() + SelectPress.holdSeconds, execute: hold)
+    }
+
+    private func contactMoved(_ screen: CGPoint) {
+        guard var press else { return }
+        press.travel = max(press.travel, hypot(screen.x - press.origin.x, screen.y - press.origin.y))
+        if press.travel >= SelectPress.slop { press.hold.cancel() }
+        self.press = press
+    }
+
+    private func contactEnded() {
+        press?.hold.cancel()
+        press = nil
+    }
+
+    private func holdFired() {
+        guard let canvas, let press, canvas.editorTool == .select, handleDrag == nil, live == nil,
+              let pageView = canvas.pageView(atScreen: press.origin) else { return }
+        let point = canvas.pagePointOnPage(press.origin, pageView)
+        let page = pageView.index
+        let (x, y) = (Double(point.x), Double(point.y))
+        let hits = SelectPress.Hits(
+            selection: onSelection(page: page, x: x, y: y),
+            text: canvas.hasPdfText(page: page, x: x, y: y)
+        )
+        let kind = SelectPress.kind(travel: press.travel, seconds: SelectPress.holdSeconds)
+        guard SelectPress.action(kind, hits) == .selectText, recognizer.armForHold() else { return }
+        // The contact stops being an ink gesture: drop its rubber band and any ink selection.
+        gesture = nil
+        setSelection(nil)
+        guard canvas.beginPdfSelection(page: page, x: x, y: y) else { return }
+        gesture = Gesture(
+            page: page, x: x, y: y, screenX: Double(press.origin.x), screenY: Double(press.origin.y),
+            kind: "text", points: [], handle: nil, origin: nil, pivot: nil, startAngle: nil
+        )
+    }
+
+    /// A handle or the body of the current ink selection is under a page point.
+    private func onSelection(page: Int, x: Double, y: Double) -> Bool {
+        guard let canvas, let sel = selection, sel.pageIndex == page, let box = unionBox(boxes(of: sel)) else { return false }
+        let zoom = Double(canvas.scrollView.zoomScale)
+        return shapeHandle(page: page, x: x, y: y) != nil
+            || grab(sel, box: box, x: x, y: y, zoom: zoom) != nil
+            || hits(sel, box: box, x: x, y: y, zoom: zoom)
+    }
+
     // MARK: - Pointer
 
     func pointerDown(page: Int, x: Double, y: Double, screenX: Double, screenY: Double) {
         guard let canvas, canvas.document.pages.indices.contains(page) else { return }
         canvas.noteWorkingPage(page)
+        canvas.clearPdfSelection()
         if live != nil { cancel() }
         if let stale = handleDrag {
             handleDrag = nil
@@ -403,6 +470,10 @@ final class SelectionController {
 
     func pointerMove(page: Int, x: Double, y: Double, screenX: Double, screenY: Double) {
         guard var gesture else { return }
+        if gesture.kind == "text" {
+            canvas?.extendPdfSelection(page: page, x: x, y: y)
+            return
+        }
         let screen = hypot(screenX - gesture.screenX, screenY - gesture.screenY)
         gesture.travel = max(gesture.travel, screen)
         self.gesture?.travel = gesture.travel
@@ -458,6 +529,11 @@ final class SelectionController {
     }
 
     func pointerUp(cancel: Bool) {
+        if gesture?.kind == "text" {
+            gesture = nil
+            canvas?.endPdfSelection(cancelled: cancel)
+            return
+        }
         if let drag = handleDrag, self.gesture?.kind == "vertex" {
             self.gesture = nil
             handleDrag = nil
@@ -942,7 +1018,8 @@ final class SelectionController {
     // MARK: - Rubber and hits
 
     /// A drag picks from the editing layer, else from an old notebook's tape (`dragSelection`).
-    /// A tap on a strip picks the strip, not what it hides underneath.
+    /// A tap on a strip picks the strip, not what it hides underneath. A tap with no ink under it
+    /// follows a PDF link.
     private func finishRubber(_ gesture: Gesture) {
         guard let canvas, let first = gesture.points.first, let last = gesture.points.last else { return }
         if gesture.travel < Self.shapeTapSlop,
@@ -961,6 +1038,15 @@ final class SelectionController {
         )
         if gesture.kind == "lasso" { lassoMilliseconds = (CACurrentMediaTime() - start) * 1000 }
         setSelection(picked)
+        let seconds = press.map { CACurrentMediaTime() - $0.began } ?? 0
+        let kind = SelectPress.kind(travel: gesture.travel, seconds: seconds)
+        let hits = SelectPress.Hits(
+            ink: picked != nil,
+            link: canvas.hasPdfLink(page: gesture.page, x: gesture.x, y: gesture.y)
+        )
+        if canvas.editorTool == .select, SelectPress.action(kind, hits) == .openLink {
+            canvas.followPdfLink(page: gesture.page, x: gesture.x, y: gesture.y)
+        }
     }
 
     private var pickSlop: Double {
@@ -990,6 +1076,7 @@ final class SelectionController {
             tempEdit = false
             recognizer.isEnabled = canvas?.editorTool == .select
         }
+        if next != nil { canvas?.clearPdfSelection() }
         selection = next
         cachedBox = next.flatMap { unionBox(boxes(of: $0)) }
         if let page = next?.pageIndex { canvas?.noteWorkingPage(page) }
@@ -1167,6 +1254,10 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
     var onLock: ((Bool) -> Void)?
     var accepts: ((UITouch) -> Bool)?
     var rejects: ((UITouch) -> Bool)?
+    /// The tracked contact, from touch down, whether or not it is armed yet (screen points).
+    var onContactBegan: ((CGPoint) -> Void)?
+    var onContactMoved: ((CGPoint) -> Void)?
+    var onContactEnded: (() -> Void)?
     private var tracked: UITouch?
     private var trackedKind: Contact?
     private var armed = false
@@ -1225,8 +1316,20 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         }
     }
 
+    /// A hold took the contact over: lock the page now, even for a finger that has not moved.
+    func armForHold() -> Bool {
+        guard tracked != nil else { return false }
+        if !armed {
+            armed = true
+            state = .began
+            onLock?(true)
+        }
+        return true
+    }
+
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let touch = tracked, touches.contains(touch) else { return }
+        onContactMoved?(touch.location(in: view))
         if !armed {
             let point = touch.location(in: view)
             let moved = hypot(point.x - beganPoint.x, point.y - beganPoint.y)
@@ -1243,6 +1346,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         if !armed { arm(touch) }
         send(touch, down: false)
         controller?.pointerUp(cancel: false)
+        onContactEnded?()
         onLock?(false)
         tracked = nil
         trackedKind = nil
@@ -1256,6 +1360,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
     }
 
     override func reset() {
+        onContactEnded?()
         tracked = nil
         trackedKind = nil
         armed = false
@@ -1332,6 +1437,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
         trackedKind = (touch.type == .pencil || touch.type == .indirectPointer) ? .pencil : .finger
         beganPoint = touch.location(in: view)
         beganAt = touch.timestamp
+        onContactBegan?(beganPoint)
         if armNow { arm(touch) }
     }
 
@@ -1345,6 +1451,7 @@ final class SelectionGestureRecognizer: UIGestureRecognizer, UIGestureRecognizer
 
     private func cancelTracking(forceFailed: Bool = false) {
         let wasArmed = armed || state == .began || state == .changed
+        onContactEnded?()
         controller?.pointerUp(cancel: true)
         if armed { onLock?(false) }
         tracked = nil

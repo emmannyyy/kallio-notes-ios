@@ -101,11 +101,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let bookmarks = BookmarkStore()
     let ribbons = PageRibbonController()
     let bookmarkToast = BookmarkToast()
-    let readText = PdfTextReader()
-    var readState = ReadState()
-    let readChip = ReadChip()
-    let readCopyButton = UIButton(type: .system)
-    let readTap = UITapGestureRecognizer()
+    let pdfReader = PdfTextReader()
+    var pdfText = PdfTextState()
+    let pdfCopyButton = UIButton(type: .system)
     var pickingForAppend = false
     /// Strips in an old notebook's "Tape" layer: the peeked ones (runtime only) and the peek tap.
     var tapeRevealed = Set<ObjectIdentifier>()
@@ -296,7 +294,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         configureChrome()
         installFind()
-        installRead()
+        installPdfText()
         installTape()
         installShapeTap()
         loadBookmarks()
@@ -344,7 +342,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // PDF-10: a finger on a bookmark ribbon is for the ribbon only.
-        if gestureRecognizer === shapeTap || gestureRecognizer === readTap || gestureRecognizer === tapeTap,
+        if gestureRecognizer === shapeTap || gestureRecognizer === tapeTap,
            ribbons.claims(touch) != nil {
             return false
         }
@@ -367,8 +365,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-        // The Read tap never takes a tap away from another tool's recogniser.
-        gestureRecognizer === dismissToolbarFocusTap || gestureRecognizer === readTap || gestureRecognizer === tapeTap
+        // The tape peek tap never takes a tap away from another tool's recogniser.
+        gestureRecognizer === dismissToolbarFocusTap || gestureRecognizer === tapeTap
             || gestureRecognizer === shapeTap
     }
 
@@ -635,9 +633,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         toolbar.setZoomPercent(Int((Double(scrollView.zoomScale) * 100).rounded()))
         syncFind()
         syncTapeTap()
-        if readMode {
-            syncReadLinks()
-            placeReadCopyButton()
+        if editorTool == .select {
+            syncPdfLinks()
+            placePdfCopyButton()
         }
         let key = FrameKey(
             mounted: mounted.sorted(),
@@ -1116,7 +1114,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         missingStrip.frame = CGRect(x: 0, y: stripTop, width: width, height: stripHeight)
         layoutMissingStrip()
         layoutFindBar(top: stripTop + stripHeight)
-        layoutReadChrome(top: stripTop + stripHeight)
+        placePdfCopyButton()
         let bannerSize = shareBanner.sizeThatFits(view.bounds.size)
         let bannerY = stripTop + stripHeight + (toolbar.isHidden ? 10 : 8)
         shareBanner.frame = CGRect(
@@ -1603,7 +1601,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             payload["tileHashes"] = tileHashes()
         }
         payload.merge(findDebugFacts) { _, new in new }
-        payload.merge(readDebugFacts) { _, new in new }
+        payload.merge(pdfTextDebugFacts) { _, new in new }
         payload.merge(tapeDebugFacts) { _, new in new }
         payload["pdfPageCount"] = rasterizer.pdfDocument?.pageCount ?? 0
         payload["appendMessage"] = lastAppendMessage
@@ -2776,10 +2774,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         scrollView.relayout(document)
         saveBookmarkIndexes()
-        if readMode {
-            clearReadSelection()
-            syncReadLinks()
-        }
+        clearPdfSelection()
+        removePdfLinks()
+        syncPdfLinks()
         applyWhiteboardChrome()
         lastFrameKey = nil
         cachedStrokeCounts = nil

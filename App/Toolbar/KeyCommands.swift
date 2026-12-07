@@ -40,7 +40,7 @@ enum EditorKeyCommands {
             ("t", "Text", #selector(CanvasViewController.keyText)),
             ("a", "Shapes", #selector(CanvasViewController.keyShapes)),
             ("l", "Laser pointer", #selector(CanvasViewController.keyLaser)),
-            ("r", "Read mode", #selector(CanvasViewController.keyRead)),
+            ("r", "Select", #selector(CanvasViewController.keySelect)),
         ]
         var commands = letters.map { input, title, action in
             UIKeyCommand(title: title, action: action, input: input)

@@ -14,6 +14,7 @@ enum GestureTips {
         ("Three-finger swipe right", "Redo"),
         ("Hold still", "Snap the stroke to a shape"),
         ("Scribble across ink", "Erase"),
+        ("Hold on PDF text (Select tool)", "Select it to copy"),
         ("Double-tap Apple Pencil", "Switch tool"),
     ]
 

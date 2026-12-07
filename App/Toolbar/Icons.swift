@@ -36,12 +36,6 @@ enum ToolbarIcon {
     static let latex = glyph([.move(17, 5.5), .line(7, 5.5), .line(12.5, 12), .line(7, 18.5), .line(17, 18.5)])
     static let check = glyph([.move(5, 12.5), .line(10, 17.5), .line(19, 7)])
     static let close = glyph([.move(7, 7), .line(17, 17), .move(17, 7), .line(7, 17)])
-    /// Web `ReadIcon`: an open book.
-    static let read = glyph([
-        .move(12, 6.5), .curve(10, 5, 7, 4.5, 3.5, 5), .line(3.5, 18), .curve(7, 17.5, 10, 18, 12, 19.5),
-        .curve(14, 18, 17, 17.5, 20.5, 18), .line(20.5, 5), .curve(17, 4.5, 14, 5, 12, 6.5), .close,
-        .move(12, 6.5), .line(12, 19.5),
-    ])
     /// Web `EditPointsIcon` (SHP-12): three vertex dots on a polyline, Kallio stroke-1.8 style.
     static let editPoints: UIImage = {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)

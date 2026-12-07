@@ -182,7 +182,7 @@ extension CanvasViewController {
         let handle = try PdfDocumentHandle(url: stored)
         rasterizer.pdfDocument = handle
         findIndex.invalidate()
-        readText.invalidate()
+        pdfReader.invalidate()
         rasterizer.backdrops.removeAll()
         rasterizer.cancelAll()
         previews.drop(except: [])
