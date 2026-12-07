@@ -217,6 +217,8 @@ extension CanvasViewController {
             }
         case .url(let url):
             readState.lastLink = url.absoluteString
+            // A PDF is untrusted: only web and mail links leave the app, never custom app schemes.
+            guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { break }
             let alert = UIAlertController(title: "Open this link?", message: url.absoluteString, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in UIApplication.shared.open(url) })

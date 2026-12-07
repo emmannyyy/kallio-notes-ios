@@ -197,6 +197,28 @@ final class XournalExportTests: XCTestCase {
         }
     }
 
+    /// The attach filename comes from the notebook: a path in it must never become a zip entry name.
+    func testAttachedPixmapWithPathInNameIsPackedAsPlainFile() throws {
+        let document = try makeDocument([
+            #"<background type="pixmap" domain="attach" filename="../../evil.png"/>"#,
+        ])
+        let bag = PdfAssetBag(files: ["Pack.xopp.evil.png": fakePng], xoppName: "Pack.xopp")
+        let exported = try XournalExport.buildXournalFile(document: document, title: "Pack", assets: bag)
+        XCTAssertEqual(exported.entries, ["Pack.xopp", "evil.png"])
+        XCTAssertFalse(exported.entries.contains { $0.contains("/") || $0.contains("..") })
+        let entries = try ZipArchive.readStored(exported.data)
+        let reopened = try read(data: entries[0].data)
+        guard case .pixmap(let name, let domain) = reopened.pages[0].background else {
+            return XCTFail("expected a pixmap background")
+        }
+        XCTAssertEqual(name, "evil.png")
+        XCTAssertEqual(domain, "absolute")
+        XCTAssertFalse(ExportNames.isPlainFileName(".."))
+        XCTAssertFalse(ExportNames.isPlainFileName("a/b.png"))
+        XCTAssertFalse(ExportNames.isPlainFileName("a\\b.png"))
+        XCTAssertTrue(ExportNames.isPlainFileName("scan.png"))
+    }
+
     func testBuildNotebookCopyDatesOuterNameAndKeepsUndatedInnerEntries() throws {
         let (date, calendar) = fixedDate(year: 2026, month: 11, day: 24)
         let pdfDoc = try makeDocument([

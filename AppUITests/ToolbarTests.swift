@@ -151,7 +151,7 @@ final class ToolbarTests: XCTestCase {
         app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwHideDebugChrome", "1"]
         app.launch()
         XCTAssertTrue(app.buttons["tool-pen"].waitForExistence(timeout: 20))
-        let folder = URL(fileURLWithPath: "/Users/emmanuel/Desktop/All Repos/xournal-ios/docs/screenshots", isDirectory: true)
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/screenshots", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitForOrientation(app, landscape: true))

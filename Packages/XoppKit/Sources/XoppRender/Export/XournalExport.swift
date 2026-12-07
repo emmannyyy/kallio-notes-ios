@@ -103,7 +103,9 @@ public enum XournalExport {
                 continue
             }
 
-            if type == "pixmap", domain == "attach" {
+            // The filename comes from the notebook: a sidecar name with a path in it ("../x") would
+            // become a zip entry outside the folder, so such a picture is packed like an absolute one.
+            if type == "pixmap", domain == "attach", ExportNames.isPlainFileName(filename) {
                 let sidecar = claim("\(xoppName).\(filename)")
                 files.append(ZipEntry(name: sidecar, data: bytes))
                 placed[key] = filename

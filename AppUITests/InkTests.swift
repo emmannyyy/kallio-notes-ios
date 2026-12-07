@@ -57,7 +57,7 @@ final class InkTests: XCTestCase {
             number(report, "wetTailDraws")
         )
         NSLog("WETLAT %@", line)
-        let url = URL(fileURLWithPath: "/Users/emmanuel/Desktop/All Repos/xournal-ios/build/wet-latency.txt")
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("build/wet-latency.txt")
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? line.write(to: url, atomically: true, encoding: .utf8)
     }
