@@ -14,3 +14,13 @@ Secrets.xcconfig
 fixtures/private/
 # Scratch renders (Xournal++ diffs). Small goldens live under Tests/Fixtures.
 .diff/
+fastlane/README.md
+fastlane/report.xml
+fastlane/test_output/
+# App Store shipping. The API key and config.env live in ~/.appstoreconnect, never in this repo.
+.appstoreconnect/
+*.p8
+*.p12
+*.mobileprovision
+*.ipa
+*.dSYM.zip

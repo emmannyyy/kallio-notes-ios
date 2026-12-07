@@ -1,0 +1,20 @@
+WHAT IT IS
+Kallio Notes is a native iPad note-taking app: Apple Pencil handwriting, PDF annotation and Xournal++ (.xopp) files. It is free, with no in-app purchases, ads or analytics.
+
+HOW TO TEST WITHOUT AN ACCOUNT (about 2 minutes)
+1. Launch the app and do not sign in. Everything below works offline.
+2. In the library, tap New, then "Blank notebook", pick Lined paper and tap Create.
+3. Write with Apple Pencil. Try the highlighter, eraser, shapes and select tools. To draw with a finger, turn on "Finger draws" in Settings.
+4. Go back to the library, tap New, then "Notebook from a PDF", pick a PDF from Files and write on it.
+5. Open the Share menu and choose "Share as PDF" or "Export for Xournal++".
+
+SIGN-IN AND CLOUD SYNC
+Sign-in is optional. It only adds cloud sync, which is limited to approved StudySzn students and teachers. Any other account sees a screen saying it does not have access, with a Sign out button. Please use this approved account to test sync:
+DEMO ACCOUNT: <owner to provide>
+
+SIGN IN WITH APPLE AND ACCOUNT DELETION
+Sign in with Apple is offered next to Google sign-in. A signed-in user can delete their account in Settings, under Account.
+<owner to confirm: the build being reviewed includes Sign in with Apple and account deletion>
+
+PERMISSIONS
+Camera: only to scan pages into a new notebook. Photo library add: only if you choose Save Image in the share sheet. Photos are picked with the system picker.

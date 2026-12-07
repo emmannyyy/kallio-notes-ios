@@ -1,0 +1,10 @@
+{
+  "_doc": "TODO: store screenshots are not made yet. Capture the five scenes below from the Release UI on a 13\" iPad simulator (muted), at 2752x2064 landscape or 2064x2752 portrait, JPEG or PNG with no alpha, into store/screenshots/en-US/NN-<id>.jpg. Use only sample content: no student work or real names. 1 to 10 images; preflight checks sizes. scripts/p7-shots.sh and App/Debug/ShotHarness.swift can open most surfaces with launch arguments.",
+  "shots": [
+    { "id": "library", "scene": "Library with a few sample notebooks and folders", "caption": "All your notebooks in one place" },
+    { "id": "handwriting", "scene": "Handwritten notes on lined paper with highlighter", "caption": "Write naturally with Apple Pencil" },
+    { "id": "pdf", "scene": "A sample PDF (own content) with handwriting and highlights", "caption": "Mark up any PDF" },
+    { "id": "shapes", "scene": "Snapped shapes with a selection and its action bar", "caption": "Neat shapes, easy to move" },
+    { "id": "dark", "scene": "Editor in dark mode", "caption": "Comfortable in the dark" }
+  ]
+}

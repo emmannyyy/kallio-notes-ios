@@ -1,0 +1,1 @@
+First TestFlight build. Please try: write with Apple Pencil, rest your palm while writing, import a PDF and annotate it, export a .xopp file and open it in Xournal++, then sign in and check that a notebook syncs.
