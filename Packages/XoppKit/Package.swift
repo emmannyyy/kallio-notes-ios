@@ -75,7 +75,8 @@ let package = Package(
         .testTarget(
             name: "XoppFindTests",
             dependencies: ["XoppFind", "XoppCore", "XoppRender"],
-            path: "Tests/XoppFindTests"
+            path: "Tests/XoppFindTests",
+            resources: [.copy("Fixtures")]
         ),
     ],
     swiftLanguageModes: [.v5]
