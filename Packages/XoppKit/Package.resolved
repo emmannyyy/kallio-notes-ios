@@ -1,5 +1,5 @@
 {
-  "originHash" : "4ae136ff659f2e2e47a4f3a33534fd74153ee959e0c71f2ad2417bb62c9c8438",
+  "originHash" : "2190b59de2730574beda6891c3b9146917a27c7edb186482c1ecf3e0c2ac4d48",
   "pins" : [
     {
       "identity" : "supabase-swift",
