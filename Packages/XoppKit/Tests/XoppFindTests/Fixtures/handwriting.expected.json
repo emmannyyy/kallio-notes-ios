@@ -1,0 +1,30 @@
+{
+ "pages": [
+  {
+   "font": "HersheyScript1",
+   "lines": [
+    "Supply and demand shift right",
+    "Newton second law force equals mass",
+    "photosynthesis needs light energy",
+    "price elasticity of demand",
+    "the quick brown fox jumps over",
+    "momentum is conserved in collisions",
+    "inflation reduces purchasing power",
+    "kinetic energy half m v squared"
+   ]
+  },
+  {
+   "font": "EMSReadability",
+   "lines": [
+    "Supply and demand shift right",
+    "Newton second law force equals mass",
+    "photosynthesis needs light energy",
+    "price elasticity of demand",
+    "the quick brown fox jumps over",
+    "momentum is conserved in collisions",
+    "inflation reduces purchasing power",
+    "kinetic energy half m v squared"
+   ]
+  }
+ ]
+}
