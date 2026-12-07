@@ -112,7 +112,7 @@ final class LibraryPreviewTests: XCTestCase {
         if app.buttons["Grid view"].waitForExistence(timeout: 2) {
             app.buttons["Grid view"].tap()
         }
-        let folder = URL(fileURLWithPath: "/Users/emmanuel/Desktop/All Repos/xournal-ios/docs/screenshots", isDirectory: true)
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/screenshots", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(waitForOrientation(app, landscape: true))
