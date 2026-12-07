@@ -469,7 +469,8 @@ enum ShotHarness {
         return ribbon?.accessibilityActivate() ?? false
     }
 
-    /// In the live view tree: a finger on a ribbon is claimed (unless chrome covers it), a pencil never.
+    /// In the live view tree: a finger is claimed by every ribbon that the toolbar and the sidebar leave
+    /// uncovered (worked out from their frames, not from the app's own hit test), a pencil by none.
     private static func checkRibbons(_ canvas: CanvasViewController) {
         canvas.view.layoutIfNeeded()
         canvas.ribbons.update()
@@ -479,14 +480,16 @@ enum ShotHarness {
             if canvas.ribbons.page(at: centre, contact: .pencil) != nil {
                 problems.append("pencil claimed on ribbon \(page + 1)")
             }
-            guard canvas.view.bounds.contains(centre) else { continue }
-            let covered = canvas.view.hitTest(centre, with: nil).map {
-                $0 !== canvas.view && !$0.isDescendant(of: canvas.scrollView)
-            } ?? false
-            let finger = canvas.ribbons.page(at: centre, contact: .finger)
-            if finger == page { claimed += 1 }
-            if !covered, finger != page { problems.append("finger not claimed on ribbon \(page + 1)") }
+            let underToolbar = !canvas.toolbar.isHidden && centre.y < canvas.toolbar.frame.maxY
+            let underSidebar = !canvas.pageSidebar.isHidden && canvas.pageSidebar.frame.contains(centre)
+            guard canvas.view.bounds.contains(centre), !underToolbar, !underSidebar else { continue }
+            if canvas.ribbons.page(at: centre, contact: .finger) == page {
+                claimed += 1
+            } else {
+                problems.append("finger not claimed on ribbon \(page + 1)")
+            }
         }
+        if claimed == 0 { problems.append("no ribbon takes a finger") }
         let list = canvas.ribbons.targets.keys.sorted().map { String($0 + 1) }.joined(separator: ",")
         print("xw-shot ribbons: pages [\(list)], finger claims \(claimed)")
         extras.append("ribbons=\(list)")
