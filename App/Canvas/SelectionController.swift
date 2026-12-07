@@ -99,6 +99,7 @@ final class SelectionController {
         }
         recognizer.accepts = { [weak canvas, weak self] touch in
             guard let canvas, !canvas.spacePanHeld else { return false }
+            if touch.type != .pencil, canvas.touchIsOnRuler(touch) { return false }
             let point = touch.location(in: canvas.view)
             if let hit = canvas.view.hitTest(point, with: nil), canvas.touchIsChrome(hit) { return false }
             // SHP-17: while drawing, the recogniser listens only for a contact on a shape handle.

@@ -131,7 +131,6 @@ extension CanvasViewController {
                 reloadBookmarkPanel()
             }
         }
-        rulerController?.clamp(pageCount: document.pages.count)
     }
 
     var currentPageIndex: Int {

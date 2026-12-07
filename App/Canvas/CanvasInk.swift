@@ -6,7 +6,6 @@ import Observation
 
 enum CanvasInkGesture {
     case draw
-    case ruler
     case shape
     case edge
     case laser
@@ -167,8 +166,6 @@ extension CanvasViewController {
         splineDoubleTap.isEnabled = false
         splineDoubleTap.addTarget(self, action: #selector(splineDoubleTapped))
         view.addGestureRecognizer(splineDoubleTap)
-        rulerController = RulerController()
-        toolbar.onRuler = { [weak self] _ in self?.toggleRuler() }
         toolbar.onCloud = { MainActor.assumeIsolated { CloudSession.shared.saveToCloud() } }
         observeCloudStatus()
         toolbar.onShape = { [weak self] kind in
@@ -244,6 +241,7 @@ extension CanvasViewController {
         touchCommands.onCommand = { [weak self] command in self?.runTouchCommand(command) }
         touchCommands.onThreeFingers = { [weak self] down in self?.holdZoomForThreeFingers(down) }
         view.addGestureRecognizer(touchCommands)
+        setupRuler()
         images = ImageInsertController()
         images.canvas = self
         textTool = TextToolController()
@@ -426,7 +424,8 @@ extension CanvasViewController {
             var samples = stroke.samples.map { sample in
                 placedSample(sample, anchor: anchor, clock: clock)
             }
-            if let offset = stroke.edgeOffset, let ruler = rulerController.model {
+            let onRuler = rulerPageRuler(pageView)
+            if let offset = stroke.edgeOffset, let ruler = onRuler {
                 samples = samples.enumerated().map { index, sample in
                     let y = ruler.y + offset + sin(Double(index)) * 3
                     return InkSample(
@@ -458,12 +457,14 @@ extension CanvasViewController {
                 setPenDown(false)
                 continue
             }
+            // A replayed stroke is the Pencil's.
             if let last = samples.last,
-               let side = rulerController.edge(
-                pagePoint: CGPoint(x: first.x, y: first.y),
+               let ruler = onRuler,
+               let side = rulerController.beginLock(
+                ruler,
+                point: CGPoint(x: first.x, y: first.y),
                 zoom: anchor.zoom,
-                tool: stroke.tool == .highlighter ? .highlighter : .pen,
-                highlight: .free
+                onBodyLocks: true
                ),
                let ends = rulerController.lockedEnds(
                 start: CGPoint(x: first.x, y: first.y),
@@ -472,7 +473,7 @@ extension CanvasViewController {
                 width: stroke.width
                ) {
                 let locked = pathStroke(stroke.tool, [ends.0, ends.1], stroke.color, stroke.width, kind: "line")
-                rulerController.clearLabel()
+                rulerController.endLock()
                 commit(locked, pageIndex: anchor.pageIndex)
                 continue
             }
@@ -648,15 +649,6 @@ extension CanvasViewController {
         if selection?.shapeEditOpen == true, selection.handleHit(screen: touch.location(in: view)) { return false }
         let pencil = touch.type == .pencil
         let mouse = touch.type == .indirectPointer
-        let screen = touch.preciseLocation(in: wetView)
-        if let pageView = pageView(at: screen) {
-            let point = pagePoint(screen, on: pageView)
-            if rulerController.hit(pagePoint: point, zoom: scrollView.zoomScale) != nil {
-                let location = touch.location(in: view)
-                if let hit = view.hitTest(location, with: event), isChrome(hit) { return false }
-                return true
-            }
-        }
         if editorTool == .read {
             // Read mode: a pen, mouse or finger-draws contact that lands on PDF text selects it;
             // everything else pans (PDF-11 / PDF-12).
@@ -751,13 +743,6 @@ extension CanvasViewController {
         let screen = touch.preciseLocation(in: wetView)
         let anchor = makeAnchor(pageView)
         let point = pagePoint(screen, on: pageView)
-        if rulerController.beginDrag(pagePoint: point, zoom: scrollView.zoomScale) {
-            inkGesture = .ruler
-            self.anchor = anchor
-            rulerController.setZoom(scrollView.zoomScale)
-            if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
-            return
-        }
         if editorTool == .laser {
             inkGesture = .laser
             self.anchor = anchor
@@ -773,7 +758,10 @@ extension CanvasViewController {
             shapeTool.begin(anchor: anchor, point: point, tool: editorTool, color: inkColor, width: inkWidth, style: inkStyle)
             return
         }
-        if let side = rulerController.edge(pagePoint: point, zoom: scrollView.zoomScale, tool: editorTool, highlight: shapeTool.highlight) {
+        // Freehand pen and highlighter only. The Pencil on the ruler itself takes its nearer edge.
+        if editorTool == .pen || (editorTool == .highlighter && shapeTool.highlight == .free),
+           let ruler = rulerPageRuler(pageView),
+           let side = rulerController.beginLock(ruler, point: point, zoom: scrollView.zoomScale, onBodyLocks: touch.type == .pencil) {
             inkGesture = .edge
             edgeSide = side
             edgeStart = point
@@ -832,12 +820,6 @@ extension CanvasViewController {
                 let point = InkGeometry.pagePoint(screen: sample.preciseLocation(in: wetView), anchor: anchor)
                 laserController.move(x: point.x, y: point.y)
             }
-            return
-        }
-        if inkGesture == .ruler, let anchor {
-            let screen = touch.preciseLocation(in: wetView)
-            let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
-            rulerController.moveDrag(pagePoint: point, zoom: anchor.zoom)
             return
         }
         if inkGesture == .shape, let anchor {
@@ -917,14 +899,6 @@ extension CanvasViewController {
             publishDebug()
             return
         }
-        if inkGesture == .ruler {
-            rulerController.endDrag()
-            inkGesture = .draw
-            setPenDown(false)
-            anchor = nil
-            publishDebug()
-            return
-        }
         if inkGesture == .shape, let anchor {
             let screen = touch.preciseLocation(in: wetView)
             let point = InkGeometry.pagePoint(screen: screen, anchor: anchor)
@@ -944,7 +918,7 @@ extension CanvasViewController {
                 pipeline.cancel()
                 commit(stroke, pageIndex: anchor.pageIndex)
             }
-            rulerController.clearLabel()
+            rulerController.endLock()
             inkGesture = .draw
             edgeSide = nil
             edgeStart = nil
@@ -998,11 +972,10 @@ extension CanvasViewController {
             // TLS-01 rule 7: drop only the cancelled stroke; the rest of the session starts its grace now.
             laserController.cancelActive()
         }
-        if inkGesture == .ruler { rulerController.endDrag() }
         if inkGesture == .read { readCancelled() }
         if inkGesture == .shape { shapeTool.cancel() }
         if inkGesture == .edge {
-            rulerController.clearLabel()
+            rulerController.endLock()
             edgeSide = nil
             edgeStart = nil
         }
@@ -1185,22 +1158,6 @@ extension CanvasViewController {
             view: InkGeometry.inkView(anchor: anchor),
             clip: InkGeometry.pageClip(anchor: anchor)
         )
-    }
-
-    private func toggleRuler() {
-        let index = min(max(0, scrollView.pageNearestCenter), max(0, scrollView.pageViews.count - 1))
-        guard scrollView.pageViews.indices.contains(index) else { return }
-        let pageView = scrollView.pageViews[index]
-        let mid = pagePoint(CGPoint(x: wetView.bounds.midX, y: wetView.bounds.midY), on: pageView)
-        rulerController.toggle(
-            pageView: pageView,
-            pageIndex: pageView.index,
-            pageWidth: pageView.page.width,
-            pageHeight: pageView.page.height,
-            midY: mid.y
-        )
-        rulerController.setZoom(scrollView.zoomScale)
-        publishDebug()
     }
 
     private func loadInk() {
@@ -1920,6 +1877,8 @@ final class SimultaneousGestureDelegate: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // A finger on the ruler moves the ruler (SHP-10).
+        if touch.type != .pencil, touch.view is RulerView { return false }
         // Never on toolbar chrome or the spline pill itself.
         var current: UIView? = touch.view
         while let item = current {

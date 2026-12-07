@@ -1,6 +1,7 @@
 import Foundation
 
-/// An on-page ruler in real units. Port of `ink/ruler.ts`.
+/// A ruler in one coordinate system (page points, or screen points for the overlay).
+/// Port of `ink/ruler.ts`. The on-screen model is in `RulerOverlay.swift`.
 
 public let ptPerCm = 72 / 2.54
 public let rulerLength = 15 * ptPerCm
@@ -24,14 +25,24 @@ public struct Ruler: Equatable, Sendable {
     public var y: Double
     public var angle: Double
     public var length: Double
+    public var thickness: Double
     public var label: RulerLabel?
 
-    public init(page: Int, x: Double, y: Double, angle: Double, length: Double, label: RulerLabel? = nil) {
+    public init(
+        page: Int,
+        x: Double,
+        y: Double,
+        angle: Double,
+        length: Double,
+        label: RulerLabel? = nil,
+        thickness: Double = rulerThickness
+    ) {
         self.page = page
         self.x = x
         self.y = y
         self.angle = angle
         self.length = length
+        self.thickness = thickness
         self.label = label
     }
 }
@@ -51,11 +62,11 @@ public func toPage(_ ruler: Ruler, _ s: Double, _ t: Double) -> Pt {
 }
 
 public func centre(_ ruler: Ruler) -> Pt {
-    toPage(ruler, ruler.length / 2, rulerThickness / 2)
+    toPage(ruler, ruler.length / 2, ruler.thickness / 2)
 }
 
 public func knob(_ ruler: Ruler) -> Pt {
-    toPage(ruler, ruler.length - knobInset, rulerThickness / 2)
+    toPage(ruler, ruler.length - knobInset, ruler.thickness / 2)
 }
 
 public enum RulerHit: String, Equatable, Sendable {
@@ -68,7 +79,7 @@ public func hitRuler(_ ruler: Ruler, _ x: Double, _ y: Double, _ zoom: Double) -
     let z = max(zoom, 0.15)
     if hypot(k.x - x, k.y - y) <= 22 / z { return .rotate }
     let local = toLocal(ruler, x, y)
-    if local.s >= 0 && local.s <= ruler.length && local.t >= 0 && local.t <= rulerThickness { return .body }
+    if local.s >= 0 && local.s <= ruler.length && local.t >= 0 && local.t <= ruler.thickness { return .body }
     return nil
 }
 
@@ -78,12 +89,12 @@ public func snapEdge(_ ruler: Ruler, _ x: Double, _ y: Double, _ zoom: Double) -
     let slop = rulerSnapPx / max(zoom, 0.15)
     if local.s < -slop || local.s > ruler.length + slop { return nil }
     if local.t >= -slop && local.t < 0 { return -1 }
-    if local.t > rulerThickness && local.t <= rulerThickness + slop { return 1 }
+    if local.t > ruler.thickness && local.t <= ruler.thickness + slop { return 1 }
     return nil
 }
 
 public func edgePoint(_ ruler: Ruler, _ s: Double, _ side: Int, _ width: Double) -> Pt {
-    let t = side == -1 ? -width / 2 : rulerThickness + width / 2
+    let t = side == -1 ? -width / 2 : ruler.thickness + width / 2
     return toPage(ruler, s, t)
 }
 

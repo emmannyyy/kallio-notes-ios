@@ -132,6 +132,9 @@ enum StrokeReplay {
             return [roughCurve()]
         case "ruler-lock":
             return [rulerWobble(offset: -5), rulerWobble(offset: -40)]
+        case "ruler-body":
+            // The Pencil starting on the ruler itself, near its top edge.
+            return [rulerWobble(offset: 6)]
         case "highlighter-noisy":
             return [noisyHighlighter()]
         default:
