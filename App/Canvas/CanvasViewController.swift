@@ -2759,6 +2759,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if args.contains("-xwTapeFixture") {
             return tapeFixtureDocument()
         }
+        if args.contains("-xwLatexDemo") {
+            return LatexDemo.document()
+        }
         if args.contains("-xwBlank") {
             return blankLinedDocument()
         }

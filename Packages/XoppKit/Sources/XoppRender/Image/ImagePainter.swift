@@ -3,14 +3,17 @@ import XoppCore
 
 /// Draws an image or teximage through its matrix, or the legacy left/top/right/bottom frame.
 /// The context is y-down. A PNG or JPEG is a bitmap. A PDF formula is drawn as vectors
-/// into the element's rectangle, at the crop box's exact point size.
+/// into the element's rectangle, at the crop box's exact point size. A PNG formula that
+/// would look soft is redrawn from its LaTeX source (`FormulaPainter`).
 enum ImagePainter {
-    static func draw(_ box: ImageBox, in context: CGContext, cache: ImageCache) {
+    /// `vectorFormulas` draws a formula from its source whatever the context's scale, for
+    /// PDF export, where the context's units say nothing about the final resolution.
+    static func draw(_ box: ImageBox, in context: CGContext, cache: ImageCache, vectorFormulas: Bool = false) {
         guard let decoded = cache.decoded(for: box) else { return }
-        draw(box, decoded: decoded, in: context)
+        draw(box, decoded: decoded, in: context, vectorFormulas: vectorFormulas)
     }
 
-    static func draw(_ box: ImageBox, decoded: DecodedImage, in context: CGContext) {
+    static func draw(_ box: ImageBox, decoded: DecodedImage, in context: CGContext, vectorFormulas: Bool = false) {
         let naturalW = decoded.naturalWidth
         let naturalH = decoded.naturalHeight
         guard naturalW > 0, naturalH > 0 else { return }
@@ -23,7 +26,12 @@ enum ImagePainter {
         ))
         switch decoded {
         case .bitmap(let image, _, _):
-            draw(image, in: CGRect(x: 0, y: 0, width: naturalW, height: naturalH), context: context)
+            let sharp = box.kind == .teximage
+                && (vectorFormulas || FormulaPainter.wantsVectors(context))
+                && FormulaPainter.draw(box, png: image, width: naturalW, height: naturalH, in: context)
+            if !sharp {
+                draw(image, in: CGRect(x: 0, y: 0, width: naturalW, height: naturalH), context: context)
+            }
         case .pdf(let document, _, _, _):
             drawPDF(document, width: naturalW, height: naturalH, in: context)
         }

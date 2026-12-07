@@ -34,6 +34,57 @@ final class LatexUITests: XCTestCase {
         XCTAssertEqual(source.value as? String, "x^{2}", debug.label)
     }
 
+    /// TEX-01: a large preview in proportion to the formula, and a plain error for a bad one.
+    func testPreviewIsInProportionAndABadFormulaShowsAPlainError() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1"]
+        app.launch()
+        let debug = app.staticTexts["xw-debug"]
+        XCTAssertTrue(debug.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil(debug, timeout: 30) { report in
+            report["settled"] as? Bool == true && number(report, "tilesReady") > 0
+        }, debug.label)
+
+        app.buttons["tool-text"].tap()
+        let formula = app.buttons["tool-latex"]
+        XCTAssertTrue(formula.waitForExistence(timeout: 3), debug.label)
+        formula.tap()
+        XCTAssertTrue(waitUntil(debug) { $0["tool"] as? String == "latex" }, debug.label)
+        tapPage(app, debug, x: 120, y: 200)
+
+        let source = app.textViews["latex-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5), debug.label)
+        XCTAssertTrue(app.staticTexts["Type a formula to see it here"].exists)
+        XCTAssertFalse(app.buttons["latex-insert"].isEnabled)
+        XCTAssertFalse(app.buttons["latex-delete"].exists)
+
+        source.typeText("abcdefgh")
+        let preview = app.images["latex-preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), debug.label)
+        // One short line: clearly wider than tall, readable, and no more than twice its page size.
+        let frame = preview.frame
+        XCTAssertGreaterThan(frame.width / frame.height, 2.5, "\(frame)")
+        XCTAssertGreaterThan(frame.height, 16, "\(frame)")
+        XCTAssertLessThan(frame.height, 60, "\(frame)")
+        XCTAssertTrue(app.buttons["latex-insert"].isEnabled)
+        XCTAssertFalse(app.staticTexts["latex-error"].exists)
+
+        source.typeText(" \\oops")
+        let error = app.staticTexts["latex-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5), debug.label)
+        XCTAssertTrue(error.isHittable, "\(error.frame)")
+        XCTAssertTrue(error.label.hasPrefix("Can't read this formula:"), error.label)
+        XCTAssertFalse(app.buttons["latex-insert"].isEnabled)
+        // The buttons stay above the keyboard.
+        let cancel = app.buttons["latex-cancel"]
+        XCTAssertTrue(cancel.isHittable, "\(cancel.frame)")
+        if app.keyboards.firstMatch.exists {
+            XCTAssertLessThanOrEqual(cancel.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        }
+        cancel.tap()
+        XCTAssertFalse(source.exists)
+    }
+
     private func tapPage(_ app: XCUIApplication, _ debug: XCUIElement, x: Double, y: Double) {
         let report = json(debug.label)
         let sx = number(report, "pageScreenX") + x * number(report, "zoom")
