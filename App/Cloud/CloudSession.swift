@@ -77,6 +77,8 @@ final class CloudSession {
     private var activeId: String?
     private var ownerId: String?
     private var usingPreview = false
+    /// An account deletion is running: nothing may reach the cloud.
+    private var suspended = false
 
     private init() {
         SyncEngine.shared.start()
@@ -95,6 +97,23 @@ final class CloudSession {
     func prepare(ownerId: String?, preview: Bool) {
         self.ownerId = ownerId
         usingPreview = preview
+    }
+
+    /// Stops new uploads and waits for the ones already queued.
+    func suspendSync() async {
+        suspended = true
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            SyncEngine.shared.queue.async { continuation.resume() }
+        }
+    }
+
+    func endSuspension() {
+        suspended = false
+    }
+
+    func resumeSync() {
+        endSuspension()
+        drainUnsent()
     }
 
     /// `makeActive == false` links a background tab (an eviction cancelled after its leave).
@@ -519,6 +538,7 @@ final class CloudSession {
     }
 
     private func activeStore() -> NotebookDirectory? {
+        if suspended { return nil }
         if usingPreview { return previewStore }
         if ownerId != nil { return AccessStore.shared.directory }
         return nil

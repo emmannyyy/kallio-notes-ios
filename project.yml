@@ -75,6 +75,9 @@ targets:
       properties:
         com.apple.developer.associated-domains:
           - applinks:xournal.studyszn.com
+        # Sign in with Apple (App Store Guideline 4.8).
+        com.apple.developer.applesignin:
+          - Default
     info:
       path: App/Info.plist
       properties:

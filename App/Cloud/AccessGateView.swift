@@ -5,6 +5,10 @@ struct AccessGateView: View {
     var checking: Bool
     var email: String
     var onSignOut: () -> Void
+    var onDeleteAccount: (_ removeLocal: Bool) -> Void
+
+    @State private var showDelete = false
+    @State private var deleteAfterSheet: Bool?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -28,11 +32,34 @@ struct AccessGateView: View {
                 Button("Sign out", action: onSignOut)
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("sign-out")
+                // This account cannot reach Settings, and must still be able to delete itself.
+                Button("Delete account…", role: .destructive) { showDelete = true }
+                    .buttonStyle(.borderless)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("account-delete")
             }
         }
         .padding(32)
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(white: 0.93))
+        .background(Color(uiColor: .systemGroupedBackground))
+        .sheet(isPresented: $showDelete, onDismiss: {
+            if let removeLocal = deleteAfterSheet {
+                deleteAfterSheet = nil
+                onDeleteAccount(removeLocal)
+            }
+        }) {
+            NavigationStack {
+                AccountDeletionView(email: email) { removeLocal in
+                    deleteAfterSheet = removeLocal
+                    showDelete = false
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { showDelete = false }
+                    }
+                }
+            }
+        }
     }
 }

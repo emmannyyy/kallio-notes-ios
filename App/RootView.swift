@@ -6,6 +6,9 @@ struct RootView: View {
     @State private var model = AppModel.shared
     @State private var access = AccessStore.shared
     @State private var cloud = CloudSession.shared
+    @State private var deletion = AccountDeletionController.shared
+    /// Set by Settings; the deletion starts once the sheet is gone.
+    @State private var deleteAfterSettings: Bool?
     @State private var showSettings = false
     @State private var showBlankSheet = false
     @State private var showTips = GestureTips.shouldAutoPresent()
@@ -16,12 +19,36 @@ struct RootView: View {
         ZStack {
             switch accessSurface(access.state) {
             case .checking:
-                AccessGateView(checking: true, email: "", onSignOut: signOut)
+                AccessGateView(checking: true, email: "", onSignOut: signOut, onDeleteAccount: deleteAccount)
             case .denied:
-                AccessGateView(checking: false, email: deniedEmail, onSignOut: signOut)
+                AccessGateView(checking: false, email: deniedEmail, onSignOut: signOut, onDeleteAccount: deleteAccount)
             case .localLibrary:
                 libraryOrEditor
             }
+            if deletion.running {
+                ZStack {
+                    Color.black.opacity(0.35).ignoresSafeArea()
+                    ProgressView("Deleting your account…")
+                        .padding(24)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .accessibilityIdentifier("account-delete-progress")
+                }
+            }
+        }
+        .alert(
+            deletion.report?.title ?? "",
+            isPresented: Binding(get: { deletion.report != nil }, set: { if !$0 { deletion.report = nil } }),
+            presenting: deletion.report
+        ) { report in
+            if report.canRetry {
+                Button("Try again") { Task { await deletion.retry() } }
+                    .accessibilityIdentifier("account-delete-retry")
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: { report in
+            Text(report.message)
         }
         .onOpenURL { url in
             openIncoming(url)
@@ -62,6 +89,10 @@ struct RootView: View {
             showSettings = true
         }
         .sheet(isPresented: $showSettings, onDismiss: {
+            if let removeLocal = deleteAfterSettings {
+                deleteAfterSettings = nil
+                deleteAccount(removeLocal)
+            }
             if tipsAfterSettings {
                 tipsAfterSettings = false
                 showTips = true
@@ -78,6 +109,10 @@ struct RootView: View {
                 onSignOut: {
                     showSettings = false
                     signOut()
+                },
+                onDeleteAccount: { removeLocal in
+                    deleteAfterSettings = removeLocal
+                    showSettings = false
                 },
                 onShowTips: {
                     tipsAfterSettings = true
@@ -102,7 +137,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: ShotHarness.sheetNotification)) { note in
             if note.object as? String == ShotHarness.Surface.tips.rawValue {
                 showTips = true
-            } else {
+            } else if note.object as? String == ShotHarness.Surface.blankSheet.rawValue {
                 showBlankSheet = true
             }
         }
@@ -246,6 +281,10 @@ struct RootView: View {
             await model.flushBeforeSignOut()
             await access.signOut()
         }
+    }
+
+    private func deleteAccount(_ removeLocal: Bool) {
+        Task { await deletion.delete(removeLocal: removeLocal) }
     }
 
     private var cloudNoticeIsPresented: Binding<Bool> {

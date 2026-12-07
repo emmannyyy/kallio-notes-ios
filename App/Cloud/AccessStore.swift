@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 import Network
 import Supabase
@@ -17,6 +18,8 @@ final class AccessStore {
     private let client: SupabaseClient?
     private let auth = AuthController()
     private let allowsNetwork: Bool
+    private let endpoint: SupabaseClientProvider.Endpoint?
+    private var appleNonce: String?
     private var identity: AccessIdentity?
     private var monitor: NWPathMonitor?
     private var probeToken = 0
@@ -34,12 +37,22 @@ final class AccessStore {
         }
     }
 
+    /// The signed-in account, whatever its access. `libraryOwnerId` is nil for a denied one.
+    var accountId: String? { identity?.userId }
+
     private init() {
         let args = LaunchArgs.current
         let forcedOff = args.contains("-xwUnconfigured")
         allowsNetwork = !args.contains("-xwUITest")
         let endpoint = forcedOff ? nil : SupabaseClientProvider.endpoint()
-        configured = endpoint != nil
+        self.endpoint = endpoint
+        #if DEBUG
+        // UI tests and screenshots only: a signed-out, member or denied look with no client.
+        let fake = allowsNetwork ? nil : ShotHarness.fakeAccount
+        #else
+        let fake: String? = nil
+        #endif
+        configured = endpoint != nil || fake != nil
         let signedIn: AccessIdentity?
         if let endpoint, allowsNetwork {
             let client = SupabaseClientProvider.client(endpoint)
@@ -55,6 +68,13 @@ final class AccessStore {
         }
         // `state` has to be set before any later read of `self`. A local keeps the same rule.
         state = signedIn == nil ? .local(configured: configured) : .checking
+        #if DEBUG
+        if let fake, fake != "signed-out" {
+            let who = AccessIdentity(userId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", email: "student@example.com")
+            identity = who
+            state = resolveAccess(configured: true, identity: who, probe: .role(fake == "denied" ? nil : "student"))
+        }
+        #endif
         if allowsNetwork, configured {
             startAuthListener()
             startMonitor()
@@ -84,6 +104,49 @@ final class AccessStore {
             if AuthController.isCancellation(error) { return }
             notice = "Could not start Google sign-in."
         }
+    }
+
+    func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
+        let nonce = SignInNonce.random()
+        appleNonce = nonce
+        request.requestedScopes = [.email, .fullName]
+        request.nonce = SignInNonce.sha256(nonce)
+    }
+
+    func completeAppleSignIn(_ result: Result<ASAuthorization, Error>) async {
+        let nonce = appleNonce
+        appleNonce = nil
+        guard let client else {
+            notice = "Cloud sign-in is not configured."
+            return
+        }
+        notice = nil
+        do {
+            let authorization = try result.get()
+            guard let nonce,
+                  let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let data = credential.identityToken,
+                  let token = String(data: data, encoding: .utf8) else {
+                notice = "Could not sign in with Apple."
+                return
+            }
+            let session = try await auth.signInWithApple(client, idToken: token, nonce: nonce)
+            identity = SupabaseClientProvider.identity(from: session)
+            await auth.saveName(client, credential.fullName)
+            await probeNow()
+        } catch {
+            if AuthController.isCancellation(error) { return }
+            notice = "Could not sign in with Apple."
+        }
+    }
+
+    /// Nil when nobody is signed in.
+    func deletionBackend() -> AccountDeletionBackend? {
+        #if DEBUG
+        if !allowsNetwork { return identity == nil ? nil : FakeAccountDeletion() }
+        #endif
+        guard let client, let endpoint, let identity else { return nil }
+        return SupabaseAccountDeletion(client: client, endpoint: endpoint, userId: identity.userId)
     }
 
     func signOut() async {

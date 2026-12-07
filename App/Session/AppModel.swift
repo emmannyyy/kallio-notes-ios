@@ -274,9 +274,19 @@ final class AppModel {
         open(id)
     }
 
-    /// Saves and uploads every open tab before signing out.
-    func flushBeforeSignOut() async {
+    /// Saves and uploads every open tab before signing out. False when one could not be saved.
+    @MainActor
+    @discardableResult
+    func flushBeforeSignOut() async -> Bool {
         await closeAllTabsForAccountSwitch()
+    }
+
+    /// A deleted account's notebooks were moved or removed on disk: read the library again.
+    @MainActor
+    func reloadAfterAccountRemoval() {
+        notebooks = LocalStore.list()
+        libraryEpoch += 1
+        LibraryStore.shared.resetForAccount()
     }
 
     func adopt(_ session: DocumentSession) {
@@ -1179,7 +1189,8 @@ final class AppModel {
     /// Before the account (and so the local space) changes: save, flush, and unload every tab.
     /// The tab list stays stored under the old space and comes back when that account signs in.
     @MainActor
-    private func closeAllTabsForAccountSwitch() async {
+    @discardableResult
+    private func closeAllTabsForAccountSwitch() async -> Bool {
         captureActiveViewport()
         // A second call (sign-out flushes, then the account change runs this again) has no tabs:
         // writing then would erase the list just stored for this space.
@@ -1223,6 +1234,7 @@ final class AppModel {
             // Its edits stay in memory (writing to the old space) until Try again, Share a copy or Discard.
             showSaveFailed(.saveOnly, session: failed)
         }
+        return failed == nil
     }
 
     // MARK: - Open & create notebooks

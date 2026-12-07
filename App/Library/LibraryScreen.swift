@@ -22,6 +22,7 @@ struct LibraryScreen: View {
     @State private var renamingFolder: FolderMeta?
     @State private var pendingDelete: (ids: [String], title: String)?
     @Environment(\.colorScheme) private var scheme
+    @State private var showSignInOptions = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -425,11 +426,11 @@ struct LibraryScreen: View {
         }
     }
 
-    /// Signed out: a compact Sign in button. Signed in: the cloud status chip. Sign out lives in Settings.
+    /// Signed out: a compact Sign in button offering Apple and Google. Signed in: the cloud status chip. Sign out lives in Settings.
     @ViewBuilder
     private func accountControl(compact: Bool) -> some View {
         if cloudChrome?.showSignIn == true {
-            Button { cloudChrome?.onSignIn() } label: {
+            Button { showSignInOptions = true } label: {
                 pill {
                     HStack(spacing: 4) {
                         KallioGlyph(icon: .cloud, size: 18)
@@ -438,8 +439,25 @@ struct LibraryScreen: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Sign in with Google")
-            .accessibilityIdentifier("sign-in-google")
+            .accessibilityLabel("Sign in")
+            .accessibilityIdentifier("sign-in")
+            .popover(isPresented: $showSignInOptions) {
+                SignInButtons(
+                    onGoogle: {
+                        showSignInOptions = false
+                        cloudChrome?.onSignIn()
+                    },
+                    onAppleFinished: { showSignInOptions = false }
+                )
+                .padding(16)
+                .frame(width: SignInButtons.width + 32)
+                .presentationCompactAdaptation(.popover)
+            }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: ShotHarness.sheetNotification)) { note in
+                if note.object as? String == ShotHarness.Surface.signIn.rawValue { showSignInOptions = true }
+            }
+            #endif
         } else {
             CloudStatusChip(label: cloud.label, title: cloud.title, tappable: cloud.tappable, compact: compact) {
                 cloud.saveToCloud()

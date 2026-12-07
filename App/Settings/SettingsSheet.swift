@@ -8,10 +8,12 @@ struct SettingsSheet: View {
     var canSignOut: Bool
     var onSignIn: () -> Void
     var onSignOut: () -> Void
+    var onDeleteAccount: (_ removeLocal: Bool) -> Void
     var onShowTips: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var prefs = AppSettings.load()
+    @State private var showDelete = false
 
     var body: some View {
         NavigationStack {
@@ -60,9 +62,16 @@ struct SettingsSheet: View {
                     if canSignOut {
                         Button("Sign out", role: .destructive, action: onSignOut)
                             .accessibilityIdentifier("settings-sign-out")
+                        Button("Delete account…", role: .destructive) { showDelete = true }
+                            .accessibilityIdentifier("account-delete")
+                            .id("account-section-end")
                     } else if canSignIn {
-                        Button("Sign in with Google", action: onSignIn)
-                            .accessibilityIdentifier("settings-sign-in")
+                        SignInButtons(
+                            googleIdentifier: "settings-sign-in",
+                            onGoogle: onSignIn,
+                            onAppleFinished: { dismiss() }
+                        )
+                        .id("account-section-end")
                     }
                 }
                 Section("Gestures") {
@@ -89,12 +98,18 @@ struct SettingsSheet: View {
                 }
             }
             .navigationTitle("Settings")
+            .navigationDestination(isPresented: $showDelete) {
+                AccountDeletionView(email: email, onDelete: onDeleteAccount)
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("settings-done")
                 }
             }
+            #if DEBUG
+            .modifier(ShowAccountForShots(showDelete: $showDelete))
+            #endif
         }
         .accessibilityIdentifier("settings-sheet")
         .onChange(of: prefs.penType) { _, _ in prefs.savePenType() }
@@ -110,3 +125,21 @@ struct SettingsSheet: View {
         }
     }
 }
+
+#if DEBUG
+/// Screenshot harness: bring the Account section into view, or open the next screen.
+private struct ShowAccountForShots: ViewModifier {
+    @Binding var showDelete: Bool
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { scroll in
+            content.task {
+                guard let surface = ShotHarness.requested, surface.isAccountSettings else { return }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                scroll.scrollTo("account-section-end", anchor: .center)
+                if surface == .accountDelete || surface == .accountDeleteConfirm { showDelete = true }
+            }
+        }
+    }
+}
+#endif
