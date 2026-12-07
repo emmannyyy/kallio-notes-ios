@@ -18,12 +18,12 @@ struct SettingsSheet: View {
             Form {
                 Section("Pen") {
                     Picker("Pen type", selection: $prefs.penType) {
-                        Text("Fountain").tag(PenType.fountain)
-                        Text("Ball").tag(PenType.ball)
+                        Text("Ball pen").tag(PenType.ball)
+                        Text("Fountain pen").tag(PenType.fountain)
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("settings-pen-type")
-                    .accessibilityValue(prefs.penType == .ball ? "Ball" : "Fountain")
+                    .accessibilityValue(prefs.penType == .ball ? "Ball pen" : "Fountain pen")
                     Picker("Stabiliser", selection: $prefs.stabilizer) {
                         ForEach(stabilizerLevels, id: \.id) { choice in
                             Text(choice.label).tag(choice.id)

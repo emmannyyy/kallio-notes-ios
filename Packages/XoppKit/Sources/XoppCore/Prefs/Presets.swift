@@ -105,8 +105,13 @@ public func storedWidth(_ raw: String, fallback: Double) -> Double {
     return number
 }
 
-public func storedPenType(_ raw: String, fallback: String) -> String {
-    raw == "ball" || raw == "fountain" ? raw : fallback
+/// The pen when none was chosen: an even-width ball pen.
+public let defaultPenType = PenType.ball
+
+/// The pen a saved `xournal-pen-type` value means. The app writes that key only when the user picks
+/// a pen, so a saved value is kept and an absent (or unknown) one is the default.
+public func storedPenType(_ raw: String?) -> PenType {
+    raw.flatMap(PenType.init(rawValue:)) ?? defaultPenType
 }
 
 public func colorName(_ color: Rgba) -> String {

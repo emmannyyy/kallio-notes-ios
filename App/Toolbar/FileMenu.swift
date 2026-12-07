@@ -66,11 +66,11 @@ enum FileMenu {
             UIAction(title: "Files", handler: { _ in onInsertFiles?() }),
             UIAction(title: "Paste image", handler: { _ in onPasteImage?() }),
         ])
-        let fountain = UIAction(title: "Fountain pen", state: state.penType == .fountain ? .on : .off) { _ in
-            onPenType(.fountain)
-        }
         let ball = UIAction(title: "Ball pen", state: state.penType == .ball ? .on : .off) { _ in
             onPenType(.ball)
+        }
+        let fountain = UIAction(title: "Fountain pen", state: state.penType == .fountain ? .on : .off) { _ in
+            onPenType(.fountain)
         }
         let off = UIAction(title: "Stabiliser off", state: state.stabilizer == .off ? .on : .off) { _ in
             onStabilizer(.off)
@@ -84,7 +84,7 @@ enum FileMenu {
         let finger = UIAction(title: "Finger draws", state: state.fingerDraws ? .on : .off) { _ in
             onFingerDraws(!state.fingerDraws)
         }
-        var penItems: [UIAction] = [fountain, ball, off, light, strong, finger]
+        var penItems: [UIAction] = [ball, fountain, off, light, strong, finger]
         #if DEBUG
         let latency = UIAction(title: "Latency HUD", state: state.showLatency ? .on : .off) { _ in
             onLatency(!state.showLatency)

@@ -76,7 +76,7 @@ final class EditorToolbar: UIView {
     var onCloud: (() -> Void)?
     private let shareButton = UIButton(type: .system)
     private var shareBusy = false
-    private var penType: PenType = .fountain
+    private var penType = defaultPenType
     private var stabilizer: StabilizerLevel = .light
     private var fingerDraws = false
     private var showLatency = false

@@ -26,7 +26,8 @@ final class HoldShapeTests: XCTestCase {
 
     private func launchHold(_ name: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwStabilizer", "off", "-xwReplay", name]
+        // Fountain, so the stroke that is not snapped keeps its pressure width list.
+        app.launchArguments = ["-xwUITest", "1", "-xwBlank", "1", "-xwStabilizer", "off", "-xwPenType", "fountain", "-xwReplay", name]
         app.launch()
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))

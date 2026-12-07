@@ -421,7 +421,7 @@ final class QAShapesAndInkTests: XCTestCase {
     // MARK: - PEN-08 (Mouse / trackpad drawing)
 
     func testPEN08_MousePipelineProducesConstantWidthLightSmoothedStroke() {
-        let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwReplay", "mouse-stroke"])
+        let (app, debug) = QAHelpers.launchCanvas(extra: ["-xwPenType", "fountain", "-xwReplay", "mouse-stroke"])
         QAHelpers.runReplayStep(app, debug: debug, expectedStep: 1)
         XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.strokeFacts($0).count == 1 }, debug.label)
         let fact = QAHelpers.strokeFacts(QAHelpers.json(debug.label))[0]
