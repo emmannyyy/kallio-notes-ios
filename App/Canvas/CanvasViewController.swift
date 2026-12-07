@@ -276,9 +276,13 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         indicator.clipsToBounds = true
         indicator.text = "1 / \(document.pages.count)"
         view.addSubview(indicator)
+        #if DEBUG || XW_TEST_HOOKS
         view.addSubview(debug.view)
+        #endif
         hover.attach(to: view)
+        #if DEBUG || XW_TEST_HOOKS
         hud.install(in: view)
+        #endif
         hud.displayMilliseconds = { [weak self] in self?.wetView.meter.last ?? 0 }
         hud.estimateCounts = { [weak self] in
             let values = self?.counters.snapshot
@@ -1338,7 +1342,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         return Whiteboard.savedSize(page, measure: measureTextBox)
     }
 
+    /// A no-op in Release: the state JSON is not even compiled.
     func publishDebug() {
+        #if DEBUG || XW_TEST_HOOKS
         guard debug.uiTest else { return }
         let values = counters.snapshot
         let tileCount = scrollView.pageViews.reduce(0) { $0 + $1.tiles.count }
@@ -1574,6 +1580,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)
+        #endif
     }
 
     /// The visible part of the page that received the last stroke, in that page's points.
@@ -1633,7 +1640,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         openingLabel.textColor = .label
         openingOverlay.addSubview(openingLabel)
         view.addSubview(newPdfButton)
+        #if DEBUG || XW_TEST_HOOKS
         view.addSubview(debugDrawButton)
+        #endif
         view.addSubview(exportButton)
         view.addSubview(printButton)
         view.addSubview(shareButton)
@@ -1672,13 +1681,17 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if hideDebugChrome {
             debugDrawButton.isHidden = true
         }
+        #if DEBUG || XW_TEST_HOOKS
         view.addSubview(fingerButton)
+        #endif
         #if DEBUG
         view.addSubview(runReplayButton)
         #endif
+        #if DEBUG || XW_TEST_HOOKS
         view.addSubview(forceRerenderButton)
         view.addSubview(ghostButton)
         view.addSubview(memoryButton)
+        #endif
         shareScrim.backgroundColor = .clear
         shareScrim.isHidden = true
         shareScrim.addTarget(self, action: #selector(dismissShareMenu), for: .touchUpInside)
@@ -2118,20 +2131,24 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             AppModel.shared.newFromPDF()
             return
         }
+        #if DEBUG || XW_TEST_HOOKS
         if debug.uiTest, let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
             openCopiedPDF(from: url, displayName: url.lastPathComponent)
             return
         }
+        #endif
         pickingForExisting = false
         presentPdfPicker()
     }
 
     @objc private func pickPdf() {
         missingDialogError = nil
+        #if DEBUG || XW_TEST_HOOKS
         if debug.uiTest, let url = Bundle.main.url(forResource: "three-pages", withExtension: "pdf") {
             attachPDF(url)
             return
         }
+        #endif
         pickingForExisting = true
         presentPdfPicker()
     }

@@ -50,6 +50,14 @@ public func createTexImage(
     ))
 }
 
+/// Largest source picture that is decoded at all (a 108 MP camera photo fits). Downsampling still
+/// reads every source pixel, so a small file declaring a huge size is refused from its header.
+public let maxDecodableImagePixels = 120_000_000
+
+public func isDecodableImageSize(width: Double, height: Double) -> Bool {
+    width * height <= Double(maxDecodableImagePixels)
+}
+
 /// Pixel size of an inserted photo. The long edge stays at most `maxEdge` so a camera
 /// picture does not land in the file as a 25–40 MB PNG. Port of the size cap used with
 /// `createImage` (`edit/objects.ts`): the frame is fitted on the page, the bytes are this size.

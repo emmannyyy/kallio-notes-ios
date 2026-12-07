@@ -66,6 +66,11 @@ final class ImageInsertController: NSObject, PHPickerViewControllerDelegate, UID
     }
 
     static func normalizedPNG(_ image: UIImage) -> (data: Data, pixels: CGSize)? {
+        // `UIImage` reads only the header until it is drawn: refuse a pixel bomb before that.
+        guard isDecodableImageSize(
+            width: Double(image.size.width * image.scale),
+            height: Double(image.size.height * image.scale)
+        ) else { return nil }
         let orientedW = max(1, Int((image.size.width * image.scale).rounded()))
         let orientedH = max(1, Int((image.size.height * image.scale).rounded()))
         let capped = cappedImagePixels(width: orientedW, height: orientedH)

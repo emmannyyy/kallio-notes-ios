@@ -115,6 +115,7 @@ enum ImageDecoder {
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let rawW = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
         let rawH = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        guard isDecodableImageSize(width: rawW, height: rawH) else { return nil }
         let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         let swap = (5...8).contains(orientation)
         var naturalW = swap ? rawH : rawW
