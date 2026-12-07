@@ -76,6 +76,11 @@ Paths are under `Packages/XoppKit/Tests/`.
 The other fixtures (`line-styles-web/`, `goldens/edits/`, `goldens/whiteboard/`, `goldens/m1a.json`,
 `goldens/m4.json`) were made for Kallio Notes.
 
+`XoppFindTests/Fixtures/handwriting.xopp` is synthetic handwriting made for these tests from
+single-line fonts (npm `hersheytext` 2.0.0), and is not part of the app: Hershey Script 1 (Hershey
+fonts, Dr. A. V. Hershey, U.S. National Bureau of Standards; free use with attribution) and EMS
+Readability (SIL Open Font License, Sheldon B. Michaels).
+
 Debug builds of the app also bundle `Fixtures/public/strokes/doc.xopp` for UI tests. Release builds
 exclude it (`project.yml`).
 
