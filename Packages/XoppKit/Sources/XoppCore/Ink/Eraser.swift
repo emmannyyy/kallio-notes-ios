@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Parts of this file were translated from Xournal++ (https://github.com/xournalpp/xournalpp)
+// C++ to Swift and changed for Kallio Notes in 2026. Upstream source:
+//   src/core/model/Stroke.cpp, src/core/control/tools/EraseHandler.h,
+//   src/core/model/eraser/ErasableStroke.{h,cpp}
+// Copyright (C) the Xournal++ authors. See NOTICE.md.
+
 import Foundation
 
 /// Xournal++ eraser geometry. Port of `ink/erase.ts`.

@@ -84,6 +84,8 @@ struct SettingsSheet: View {
                     Text("Kallio Notes for iPad. The same notebooks open on xournal.studyszn.com.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    NavigationLink("Licences and source code") { AboutLicencesView() }
+                        .accessibilityIdentifier("about-licences")
                 }
             }
             .navigationTitle("Settings")

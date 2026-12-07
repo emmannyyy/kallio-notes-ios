@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Parts of this file were translated from Xournal++ (https://github.com/xournalpp/xournalpp)
+// C++ to Swift and changed for Kallio Notes in 2026. Upstream source:
+//   src/core/control/tools/StrokeStabilizer.cpp
+// Copyright (C) the Xournal++ authors. See NOTICE.md.
+
 import Foundation
 
 /// Stroke stabiliser, ported from `ink/stabilizer.ts` (Xournal++ Arithmetic and ArithmeticInertia).

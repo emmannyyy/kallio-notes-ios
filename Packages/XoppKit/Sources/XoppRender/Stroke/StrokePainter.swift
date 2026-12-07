@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Parts of this file were translated from Xournal++ (https://github.com/xournalpp/xournalpp)
+// C++ to Swift and changed for Kallio Notes in 2026. Upstream source:
+//   src/core/view/StrokeView.{h,cpp}, src/core/view/StrokeViewHelper.cpp,
+//   src/core/control/xojfile/LoadHandler.cpp
+// Copyright (C) the Xournal++ authors. See NOTICE.md.
+
 import CoreGraphics
 import XoppCore
 

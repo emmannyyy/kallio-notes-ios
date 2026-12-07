@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The named dash patterns are the file-format values from Xournal++ src/core/model/StrokeStyle.cpp
+// (https://github.com/xournalpp/xournalpp). See NOTICE.md.
+
 import Foundation
 
 /// Stroke line styles (web issue #29): solid, dotted, dashed, dash-dot. Port of `ink/lineStyle.ts`.
