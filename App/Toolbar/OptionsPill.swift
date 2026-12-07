@@ -52,8 +52,8 @@ final class OptionsPill: UIView {
         split.addTarget(self, action: #selector(pickSplit), for: .touchUpInside)
         style(highlighterOnly, title: "Highlighter only", identifier: "eraser-highlighter-only")
         highlighterOnly.addTarget(self, action: #selector(toggleHighlighterOnly), for: .touchUpInside)
-        style(rect, title: "Rectangle", identifier: "select-rect")
-        style(lasso, title: "Lasso", identifier: "select-lasso")
+        iconChoice(rect, image: ToolbarIcon.selectRect, label: "Rectangle select", identifier: "select-rect")
+        iconChoice(lasso, image: ToolbarIcon.select, label: "Lasso select", identifier: "select-lasso")
         rect.addTarget(self, action: #selector(pickRect), for: .touchUpInside)
         lasso.addTarget(self, action: #selector(pickLasso), for: .touchUpInside)
         note.font = .systemFont(ofSize: 15)
@@ -181,6 +181,8 @@ final class OptionsPill: UIView {
         lasso.isHidden = false
         mark(rect, on: !on)
         mark(lasso, on: on)
+        rect.accessibilityTraits = on ? .button : [.button, .selected]
+        lasso.accessibilityTraits = on ? [.button, .selected] : .button
         showColors(identifierPrefix: "select-color")
         accessibilityLabel = "Select options"
         setNeedsLayout()
@@ -224,7 +226,12 @@ final class OptionsPill: UIView {
             return CGSize(width: min(640, max(360, maxWidth)), height: 118)
         }
         if mode == .eraser { return CGSize(width: 412, height: 52) }
-        if mode == .select { return CGSize(width: max(16 + CGFloat(colorButtons.count) * 28, 480), height: 84) }
+        if mode == .select {
+            // A narrow window (Split View) puts "Keep width" on its own row.
+            return maxWidth >= Self.selectWidth
+                ? CGSize(width: Self.selectWidth, height: 92)
+                : CGSize(width: maxWidth, height: 136)
+        }
         return CGSize(width: 280, height: 52)
     }
 
@@ -239,19 +246,9 @@ final class OptionsPill: UIView {
         whole.frame = CGRect(x: 8, y: 8, width: 122, height: 36)
         split.frame = CGRect(x: 138, y: 8, width: 122, height: 36)
         highlighterOnly.frame = CGRect(x: 268, y: 8, width: 136, height: 36)
-        rect.frame = CGRect(x: 8, y: 8, width: 110, height: 36)
-        lasso.frame = CGRect(x: 126, y: 8, width: 90, height: 36)
         note.frame = bounds.insetBy(dx: 12, dy: 8)
         if mode == .select {
-            for (index, button) in widthButtons.enumerated() {
-                button.frame = CGRect(x: 226 + CGFloat(index) * 42, y: 8, width: 36, height: 36)
-            }
-            keepWidth.frame = CGRect(x: 226 + CGFloat(widthButtons.count) * 42 + 4, y: 8, width: 120, height: 36)
-            var x: CGFloat = 10
-            for button in colorButtons {
-                button.frame = CGRect(x: x, y: 52, width: 24, height: 24)
-                x += 28
-            }
+            layoutSelect()
             return
         }
         guard mode == .text else { return }
@@ -274,6 +271,33 @@ final class OptionsPill: UIView {
         }
     }
 
+    private static let selectWidth: CGFloat = 370
+
+    /// Rectangle, lasso, the three widths, "Keep width", then the colours.
+    private func layoutSelect() {
+        let narrow = bounds.width < Self.selectWidth
+        rect.frame = CGRect(x: 8, y: 8, width: 44, height: 44)
+        lasso.frame = CGRect(x: 56, y: 8, width: 44, height: 44)
+        for (index, button) in widthButtons.enumerated() {
+            button.frame = CGRect(x: 112 + CGFloat(index) * 42, y: 12, width: 36, height: 36)
+        }
+        keepWidth.frame = narrow
+            ? CGRect(x: 8, y: 60, width: 120, height: 36)
+            : CGRect(x: 112 + CGFloat(widthButtons.count) * 42 + 4, y: 12, width: 120, height: 36)
+        // The colours close up rather than run off a 320 pt window.
+        let step = min(28, (bounds.width - 40) / CGFloat(max(colorButtons.count - 1, 1)))
+        for (index, button) in colorButtons.enumerated() {
+            button.frame = CGRect(x: 8 + CGFloat(index) * step, y: narrow ? 104 : 60, width: 24, height: 24)
+        }
+    }
+
+    private func iconChoice(_ button: UIButton, image: UIImage, label: String, identifier: String) {
+        button.setImage(image, for: .normal)
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = identifier
+        button.layer.cornerRadius = 10
+    }
+
     private func style(_ button: UIButton, title: String, identifier: String) {
         button.setTitle(title, for: .normal)
         button.setTitleColor(BarChrome.ink, for: .normal)
@@ -285,6 +309,7 @@ final class OptionsPill: UIView {
     private func mark(_ button: UIButton, on: Bool) {
         button.backgroundColor = on ? BarChrome.accent : BarChrome.pressed
         button.setTitleColor(on ? .white : BarChrome.ink, for: .normal)
+        button.tintColor = on ? BarChrome.onAccent : BarChrome.ink
     }
 
     @objc private func pickWhole() { onEraserMode?(.stroke) }

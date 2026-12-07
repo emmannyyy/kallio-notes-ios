@@ -868,3 +868,7 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 ## Phase 7: Ball pen is the default (PEN-03)
 
 - With no saved `xournal-pen-type`, the pen is Ball (even width). That key was only ever written by a user choice (popover chips, File menu, Settings picker), so there is no migration. Ball is listed first everywhere.
+
+## Phase 7: Select icon and shapes (SEL-02)
+
+- Select shows the rope lasso (UI_SPEC §4). Its options are two 44 pt icon buttons, rectangle (default on every launch, not persisted) and lasso. The pill is 370 pt wide, and wraps "Keep width" to its own row in a narrower window.
