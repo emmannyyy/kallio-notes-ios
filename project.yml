@@ -84,6 +84,9 @@ targets:
         NSCameraUsageDescription: Kallio Notes scans pages with the camera to start a new notebook.
         LSSupportsOpeningDocumentsInPlace: false
         UIFileSharingEnabled: true
+        # Pointer/trackpad events (iPad). Must live here: xcodegen rewrites App/Info.plist
+        # from these properties and drops any key not listed (issue #89).
+        UIApplicationSupportsIndirectInputEvents: true
         SupabaseHost: "$(SUPABASE_HOST)"
         SupabaseAnonKey: "$(SUPABASE_ANON_KEY)"
         CFBundleURLTypes:
