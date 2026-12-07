@@ -72,6 +72,8 @@ final class SelectionController {
         var origin: Box?
         var pivot: Pt?
         var startAngle: Double?
+        /// How far the contact has been from where it landed, in screen points.
+        var travel: Double = 0
     }
 
     private struct Live {
@@ -191,7 +193,7 @@ final class SelectionController {
     @discardableResult
     func openShapeEdit(page: Int, x: Double, y: Double) -> Bool {
         guard let canvas, canvas.editorTool != .select else { return false }
-        if let picked = tapPick(page: page, x: x, y: y), editableOf(picked) != nil {
+        if let picked = inkPick(page: page, x: x, y: y), editableOf(picked) != nil {
             tempEdit = true
             setSelection(picked)
             pointsMode = true
@@ -401,6 +403,8 @@ final class SelectionController {
     func pointerMove(page: Int, x: Double, y: Double, screenX: Double, screenY: Double) {
         guard var gesture else { return }
         let screen = hypot(screenX - gesture.screenX, screenY - gesture.screenY)
+        gesture.travel = max(gesture.travel, screen)
+        self.gesture?.travel = gesture.travel
         if gesture.kind == "vertex" {
             moveHandle(gesture, page: page, x: x, y: y, screen: screen)
             return
@@ -476,12 +480,10 @@ final class SelectionController {
             refreshChrome()
             return
         }
-        let screen = 0.0
-        _ = screen
         if gesture.kind == "move" {
             if let sel = selection {
                 let picked = tapPick(page: gesture.page, x: gesture.x, y: gesture.y)
-                if let picked, picked.layerIndex == sel.layerIndex, !sel.indexes.contains(picked.indexes[0]) {
+                if let picked, picked.layerIndex != sel.layerIndex || !sel.indexes.contains(picked.indexes[0]) {
                     setSelection(picked)
                     return
                 }
@@ -938,38 +940,45 @@ final class SelectionController {
 
     // MARK: - Rubber and hits
 
+    /// A drag picks from the editing layer, else from an old notebook's tape (`dragSelection`).
+    /// A tap on a strip picks the strip, not what it hides underneath.
     private func finishRubber(_ gesture: Gesture) {
-        guard let canvas else { return }
-        let page = canvas.document.pages[gesture.page]
-        let (layer, layerIndex) = editingLayer(page)
-        let indexes: [Int]
-        if gesture.kind == "lasso" {
-            var poly = gesture.points
-            if poly.count >= 2 { poly.append(poly[0]) }
-            let start = CACurrentMediaTime()
-            indexes = indexesInLasso(layer.elements, gesture.points, measure: measureTextBox)
-            lassoMilliseconds = (CACurrentMediaTime() - start) * 1000
-            _ = poly
-        } else if let a = gesture.points.first, let b = gesture.points.last {
-            let rect = Box(minX: min(a.x, b.x), minY: min(a.y, b.y), maxX: max(a.x, b.x), maxY: max(a.y, b.y))
-            indexes = indexesInRect(layer.elements, rect, measure: measureTextBox)
-        } else {
-            indexes = []
+        guard let canvas, let first = gesture.points.first, let last = gesture.points.last else { return }
+        if gesture.travel < Self.shapeTapSlop,
+           let picked = tapPick(page: gesture.page, x: gesture.x, y: gesture.y),
+           picked.layerIndex == tapeLayerIndex(canvas.document.pages[gesture.page]) {
+            setSelection(picked)
+            return
         }
-        if indexes.isEmpty {
-            let slop = 8 / max(Double(canvas.scrollView.zoomScale), 0.15)
-            let hit = tapTarget(layer.elements, gesture.x, gesture.y, measure: measureTextBox, slop: slop)
-            setSelection(hit < 0 ? nil : Selection(pageIndex: gesture.page, layerIndex: layerIndex, indexes: [hit]))
-        } else {
-            setSelection(Selection(pageIndex: gesture.page, layerIndex: layerIndex, indexes: indexes))
-        }
+        let area: SelectionArea = gesture.kind == "lasso"
+            ? .lasso(gesture.points)
+            : .rect(Box(minX: min(first.x, last.x), minY: min(first.y, last.y), maxX: max(first.x, last.x), maxY: max(first.y, last.y)))
+        let start = CACurrentMediaTime()
+        let picked = dragSelection(
+            canvas.document.pages[gesture.page], pageIndex: gesture.page, area: area,
+            start: Pt(x: gesture.x, y: gesture.y), slop: pickSlop, measure: measureTextBox
+        )
+        if gesture.kind == "lasso" { lassoMilliseconds = (CACurrentMediaTime() - start) * 1000 }
+        setSelection(picked)
     }
 
+    private var pickSlop: Double {
+        8 / max(Double(canvas?.scrollView.zoomScale ?? 1), 0.15)
+    }
+
+    /// What a Select-tool tap picks, old tape strips included.
     private func tapPick(page: Int, x: Double, y: Double) -> Selection? {
         guard let canvas, canvas.document.pages.indices.contains(page) else { return nil }
+        return tapSelection(
+            canvas.document.pages[page], pageIndex: page, at: Pt(x: x, y: y), slop: pickSlop, measure: measureTextBox
+        )
+    }
+
+    /// The editing layer only: a finger tap while drawing never grabs a tape strip (it peeks under it).
+    private func inkPick(page: Int, x: Double, y: Double) -> Selection? {
+        guard let canvas, canvas.document.pages.indices.contains(page) else { return nil }
         let (layer, layerIndex) = editingLayer(canvas.document.pages[page])
-        let slop = 8 / max(Double(canvas.scrollView.zoomScale), 0.15)
-        let hit = tapTarget(layer.elements, x, y, measure: measureTextBox, slop: slop)
+        let hit = tapTarget(layer.elements, x, y, measure: measureTextBox, slop: pickSlop)
         return hit < 0 ? nil : Selection(pageIndex: page, layerIndex: layerIndex, indexes: [hit])
     }
 

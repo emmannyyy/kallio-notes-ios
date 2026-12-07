@@ -831,13 +831,6 @@ final class QALibraryPagesCloudSyncTests: XCTestCase {
         XCTAssertTrue(QAHelpers.waitUntil(debug) { $0["eraserHighlighterOnly"] as? Bool == false }, debug.label)
     }
 
-    func testTLS02_StudyTapeToolExists() {
-        let (app, _) = QAHelpers.launchCanvas()
-        app.buttons["more-tools"].tap()
-        let tape = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Tape'")).firstMatch
-        XCTAssertTrue(tape.waitForExistence(timeout: 3), "TLS-02: More tools menu should include Study tape")
-    }
-
     func testFND01_FindInDocumentShortcutOpensSearchBar() {
         let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfPages", "3", "-xwPdfText"])
         QAHelpers.typeKey(app, "f", modifierFlags: .command)

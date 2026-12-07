@@ -11,7 +11,7 @@ public struct PageSnapshot: @unchecked Sendable {
     public let revision: Int
     public let layers: [[Element]]
 
-    /// `revealedTape`: Study Tape strips (in a layer named "Tape") shown see-through, at 15 %
+    /// `revealedTape`: old Study Tape strips (in a layer named "Tape") shown see-through, at 15 %
     /// (web `tape.ts`). Runtime only: exports, covers and thumbnails pass none.
     public init(page: Page, revealedTape: Set<ObjectIdentifier> = []) {
         width = page.width
@@ -20,7 +20,7 @@ public struct PageSnapshot: @unchecked Sendable {
         revision = page.revision
         layers = page.layers.compactMap { layer in
             guard layer.visible else { return nil }
-            guard !revealedTape.isEmpty, layer.name == "Tape" else { return layer.elements }
+            guard !revealedTape.isEmpty, layer.name == tapeLayerName else { return layer.elements }
             return layer.elements.map { element in
                 guard case .stroke(let stroke) = element, revealedTape.contains(ObjectIdentifier(stroke)) else { return element }
                 return .stroke(PageSnapshot.seeThrough(stroke))

@@ -32,8 +32,6 @@ enum ToolbarIcon {
         .curve(14, 18, 17, 17.5, 20.5, 18), .line(20.5, 5), .curve(17, 4.5, 14, 5, 12, 6.5), .close,
         .move(12, 6.5), .line(12, 19.5),
     ])
-    /// Web `TapeIcon`: a strip of tape.
-    static let tape = glyph([.move(4, 9), .line(15, 4), .line(20, 15), .line(9, 20), .close, .move(8, 7.5), .line(13, 18.5)])
     /// Web `EditPointsIcon` (SHP-12): three vertex dots on a polyline, Kallio stroke-1.8 style.
     static let editPoints: UIImage = {
         let bounds = CGRect(x: 0, y: 0, width: 22, height: 22)

@@ -51,12 +51,12 @@ public func revertEdit(_ document: XoppDocument, _ edit: Edit) {
     document.bumpGeneration()
 }
 
-/// The layer ink edits. An omitted index follows the page's active layer, else the top one.
-/// Creates a top layer when the page has none.
+/// The layer ink edits. An omitted index follows the page's active layer, else the top one
+/// (below a "Tape" layer, see `unchosenLayerIndex`). Creates a top layer when the page has none.
 public func editingLayer(_ page: Page, layerIndex: Int? = nil) -> (layer: Layer, index: Int) {
     ensureTopLayer(page)
-    var index = layerIndex ?? page.activeLayer ?? page.layers.count - 1
-    if index < 0 || index >= page.layers.count { index = page.layers.count - 1 }
+    var index = layerIndex ?? page.activeLayer ?? unchosenLayerIndex(page)
+    if index < 0 || index >= page.layers.count { index = unchosenLayerIndex(page) }
     return (page.layers[index], index)
 }
 
