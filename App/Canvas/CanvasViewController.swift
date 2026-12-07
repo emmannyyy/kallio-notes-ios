@@ -119,6 +119,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let findIndex = FindIndex()
     /// The open notebook's handwriting index (`FND-07`), and the search over it.
     var findInk: FindInkSession?
+    /// The reading of the PDF's scanned pages (`FND-09`), and how long the last search took.
+    var findScan: FindScanSession?
+    var findLastSearchMilliseconds: Double?
     var findTickets = FindTickets()
     let findThrottle = FindThrottle()
     var findState = FindState()
@@ -293,6 +296,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         hud.install(in: view)
         #endif
         hud.displayMilliseconds = { [weak self] in self?.wetView.meter.last ?? 0 }
+        hud.findText = { [weak self] in self?.findHUDText ?? "" }
         hud.estimateCounts = { [weak self] in
             let values = self?.counters.snapshot
             return (values?.estimatesRemembered ?? 0, values?.estimatesReceived ?? 0, values?.estimatesApplied ?? 0)
@@ -640,6 +644,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         syncFind()
         findInk?.setVisible(center)
         findInk?.documentChanged()
+        refreshFindScan()
+        findScan?.setVisible(findVisiblePdfPage)
         syncTapeTap()
         if editorTool == .select {
             syncPdfLinks()
@@ -1147,7 +1153,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         #if DEBUG || XW_TEST_HOOKS
         saveReadButton.frame = CGRect(x: 736, y: chromeY, width: 96, height: 32)
         #endif
-        hud.label.frame = CGRect(x: 12, y: chromeY + 40, width: min(460, width - 24), height: 62)
+        hud.label.frame = CGRect(x: 12, y: chromeY + 40, width: min(460, width - 24), height: 90)
         let rightChromeY = width < 980 ? chromeY + 40 : chromeY
         exportButton.frame = CGRect(x: width - 250, y: rightChromeY, width: 112, height: 32)
         printButton.frame = CGRect(x: width - 130, y: rightChromeY, width: 72, height: 32)
@@ -2336,6 +2342,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.rasterizer.pdfDocument = handle
+                    self.refreshFindScan()
                     self.missingPdfName = nil
                     self.bannerText = nil
                     self.missingDialogError = nil
@@ -2813,6 +2820,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         if let count = launchInt(args, "-xwHandwriting"), let written = HandwritingFixture.document(pages: count) {
             return written
+        }
+        // A scanned PDF; page 1 keeps real text, so both kinds of search have something to find.
+        if let count = launchInt(args, "-xwPdfScan"), count > 0 {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("xournal-scan-\(count).pdf")
+            if (try? ScanPdf.write(pageCount: count, textPages: [0], to: url)) != nil {
+                launchedPdfURL = url
+                let sizes = Array(repeating: (width: a4Width, height: a4Height), count: count)
+                return documentFromPdf(filename: url.lastPathComponent, pages: sizes)
+            }
         }
         if args.contains("-xwBlank") {
             return blankLinedDocument()

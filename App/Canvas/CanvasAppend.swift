@@ -183,6 +183,7 @@ extension CanvasViewController {
         rasterizer.pdfDocument = handle
         findIndex.invalidate()
         pdfReader.invalidate()
+        refreshFindScan()
         rasterizer.backdrops.removeAll()
         rasterizer.cancelAll()
         previews.drop(except: [])

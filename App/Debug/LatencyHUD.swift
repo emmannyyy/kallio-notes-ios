@@ -32,6 +32,8 @@ final class LatencyHUD {
     var displayMilliseconds: () -> Double = { 0 }
     /// Estimates remembered, updates received, updates applied.
     var estimateCounts: () -> (Int, Int, Int) = { (0, 0, 0) }
+    /// Pages read for search and how long it took (`XoppFind.FindHUD`).
+    var findText: () -> String = { "" }
 
     func install(in view: UIView) {
         label.isAccessibilityElement = true
@@ -39,7 +41,7 @@ final class LatencyHUD {
         label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         label.textColor = .label
         label.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.9)
-        label.numberOfLines = 4
+        label.numberOfLines = 0
         label.isUserInteractionEnabled = false
         label.isHidden = true
         label.text = "latency —"
@@ -106,7 +108,8 @@ final class LatencyHUD {
         }
         if drawing { return }
         lastRefresh = now
-        label.text = summary()
+        let find = findText()
+        label.text = find.isEmpty ? summary() : summary() + "\n" + find
     }
 
     func summary() -> String {

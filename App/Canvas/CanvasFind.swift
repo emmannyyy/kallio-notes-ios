@@ -16,11 +16,16 @@ struct FindState {
     /// Set when the page could not scroll the current match out from under the results list:
     /// the list starts here, below the match, instead.
     var resultsTop: CGFloat?
-    /// Handwriting hits for the query, by page content key (mapped to pages on each rebuild).
+    /// Handwriting hits (by page content key) and scanned-page hits (by PDF page) for the query,
+    /// mapped to model pages on each rebuild.
     var inkHits: [InkMatch] = []
-    var inkSearching = false
-    /// The first handwriting hits of a new query may move the view; later ones never do.
-    var inkMayJump = false
+    var scanHits: [ScanMatch] = []
+    /// A background search of what has been read is running.
+    var indexSearching = false
+    /// The first hits from reading for a new query may move the view; later ones never do.
+    var indexMayJump = false
+    /// When the query was typed, until every search for it has answered (debug HUD).
+    var searchStarted: TimeInterval?
     var current = -1
     /// The current match's page and first box corner, so it survives a rebuild (text typed, page moved).
     var currentKey: (page: Int, x: Double, y: Double)?
@@ -36,21 +41,55 @@ extension CanvasViewController {
     /// Handwriting is matched here, never on the main thread.
     private static let findQueue = DispatchQueue(label: "kallio.find.match", qos: .userInitiated)
 
-    /// The notebook opened (or was replaced): start reading its handwriting.
+    /// The notebook opened (or was replaced): start reading its handwriting and scanned pages.
     func startFindIndex() {
-        findInk?.stop()
+        stopFindIndex()
         let ink = FindInkSession(document: document, notebookID: session?.notebookId, visible: scrollView.pageNearestCenter)
-        ink.onChange = { [weak self] in self?.findInkChanged() }
+        ink.onChange = { [weak self] in self?.findIndexChanged() }
         findInk = ink
+        refreshFindScan()
     }
 
     func stopFindIndex() {
         findInk?.stop()
         findInk = nil
+        findScan?.stop()
+        findScan = nil
+    }
+
+    /// Cheap to call often: starts, replaces or stops the reading of scanned pages to match the
+    /// PDF behind the notebook.
+    func refreshFindScan() {
+        let handle = rasterizer.pdfDocument
+        guard findScan?.pdf !== handle else { return }
+        findScan?.stop()
+        findScan = nil
+        // Hits from the replaced PDF must not stay.
+        findState.scanHits = []
+        guard let handle, document.pages.contains(where: { Self.pdfPage(of: $0) != nil }) else { return }
+        let scan = FindScanSession(pdf: handle, visible: findVisiblePdfPage)
+        scan.onChange = { [weak self] in self?.findIndexChanged() }
+        findScan = scan
+    }
+
+    private static func pdfPage(of page: Page) -> Int? {
+        if case .pdf(let number, _, _) = page.background { return number }
+        return nil
+    }
+
+    /// The PDF page behind the page in view, or the nearest one.
+    var findVisiblePdfPage: Int {
+        let center = scrollView.pageNearestCenter
+        for distance in 0..<document.pages.count {
+            for index in [center + distance, center - distance] where document.pages.indices.contains(index) {
+                if let number = Self.pdfPage(of: document.pages[index]) { return number }
+            }
+        }
+        return 0
     }
 
     /// Reading moved on, or a page's words changed.
-    private func findInkChanged() {
+    private func findIndexChanged() {
         guard findState.open else {
             publishDebug()
             return
@@ -58,53 +97,104 @@ extension CanvasViewController {
         refreshFindStatus()
         publishDebug()
         guard !findState.query.isEmpty else { return }
-        findThrottle.call { [weak self] in self?.runInkSearch() }
+        findThrottle.call { [weak self] in self?.runIndexSearch() }
     }
 
-    private func runInkSearch() {
+    /// Searches what has been read (handwriting and scanned pages) off the main thread.
+    private func runIndexSearch() {
         guard findState.open, !findState.query.isEmpty else { return }
         let entries = findInk?.entries(for: document.pages) ?? []
-        guard !entries.isEmpty else {
+        let scanned = findScan?.text
+        guard !entries.isEmpty || scanned != nil else {
             findTickets.void()
-            findState.inkSearching = false
-            if findState.inkHits.isEmpty {
+            findState.indexSearching = false
+            if findState.inkHits.isEmpty, findState.scanHits.isEmpty {
                 refreshFindStatus()
                 publishDebug()
             } else {
                 findState.inkHits = []
+                findState.scanHits = []
                 rebuildFindMatches(jump: false)
             }
             return
         }
         let ticket = findTickets.issue(findState.query)
-        findState.inkSearching = true
+        findState.indexSearching = true
         Self.findQueue.async {
-            let hits = InkMatcher.matches(query: ticket.query, pages: entries)
+            let ink = InkMatcher.matches(query: ticket.query, pages: entries)
+            let scan = scanned?.matches(query: ticket.query) ?? []
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.findState.open, self.findTickets.accepts(ticket) else { return }
-                self.applyInkHits(hits)
+                self.applyIndexHits(ink: ink, scan: scan)
             }
         }
     }
 
-    private func applyInkHits(_ hits: [InkMatch]) {
-        findState.inkSearching = false
+    private func applyIndexHits(ink: [InkMatch], scan: [ScanMatch]) {
+        findState.indexSearching = false
+        let found = !ink.isEmpty || !scan.isEmpty
         // Scroll to them only while the user is still at the field waiting, and only once.
-        let jump = findState.inkMayJump && !hits.isEmpty && findState.current < 0 && findBar.field.isFirstResponder
-        if !hits.isEmpty { findState.inkMayJump = false }
-        guard hits != findState.inkHits else {
+        let jump = findState.indexMayJump && found && findState.current < 0 && findBar.field.isFirstResponder
+        if found { findState.indexMayJump = false }
+        defer { noteFindSearchDone() }
+        guard ink != findState.inkHits || scan != findState.scanHits else {
             refreshFindStatus()
             publishDebug()
             return
         }
-        findState.inkHits = hits
+        findState.inkHits = ink
+        findState.scanHits = scan
         rebuildFindMatches(jump: jump)
     }
 
-    /// "Reading handwriting… 12 of 50 pages" while that matters to what is shown.
+    private func noteFindSearchDone() {
+        guard let started = findState.searchStarted, !findState.searching, !findState.indexSearching else { return }
+        findState.searchStarted = nil
+        findLastSearchMilliseconds = (ProcessInfo.processInfo.systemUptime - started) * 1000
+    }
+
+    /// What is still being read and matters to what is shown, one line each.
     var findReadingText: String {
-        guard let ink = findInk, ink.isReading, findState.filter != .text else { return "" }
-        return "Reading handwriting… \(ink.done) of \(ink.total) pages"
+        var lines: [String] = []
+        if let ink = findInk, ink.isReading, findState.filter != .text {
+            lines.append("Reading handwriting… \(ink.done) of \(ink.total) pages")
+        }
+        if let scan = findScan, scan.isReading, findState.filter != .handwriting {
+            lines.append("Reading scanned pages… \(scan.done) of \(scan.total)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The empty list while reading goes on.
+    private var findStillReadingText: String? {
+        if findInk?.isReading == true, findState.filter != .text {
+            return "No matches yet — still reading handwriting"
+        }
+        if findScan?.isReading == true, findState.filter != .handwriting {
+            return "No matches yet — still reading scanned pages"
+        }
+        return nil
+    }
+
+    /// The "Find" lines of the debug HUD.
+    var findHUDText: String {
+        let ink = (done: findInk?.done ?? 0, total: findInk?.total ?? 0)
+        let scan = (done: findScan?.done ?? 0, total: findScan?.total ?? 0)
+        var allRead: Double?
+        if findInk?.isReading != true, findScan?.isReading != true {
+            allRead = [findInk?.indexedMilliseconds, findScan?.indexedMilliseconds].compactMap { $0 }.max()
+                .map { Double($0) / 1000 }
+        }
+        let read = [findInk?.measured, findScan?.measured].compactMap { $0 }
+        let pages = read.reduce(0) { $0 + $1.pages }
+        let seconds = read.reduce(0.0) { $0 + $1.seconds }
+        return FindHUD.text(
+            handwriting: ink,
+            scanned: scan,
+            allReadSeconds: allRead,
+            millisecondsPerPage: pages > 0 ? seconds / Double(pages) * 1000 : nil,
+            lastSearchMilliseconds: findLastSearchMilliseconds
+        )
     }
 
     func installFind() {
@@ -262,12 +352,10 @@ extension CanvasViewController {
         let empty: String
         if findState.query.isEmpty {
             empty = "Type a word to search"
-        } else if findState.searching || findState.inkSearching {
+        } else if findState.searching || findState.indexSearching {
             empty = "Searching…"
-        } else if !findReadingText.isEmpty {
-            empty = "No matches yet — still reading handwriting"
         } else {
-            empty = "No matches"
+            empty = findStillReadingText ?? "No matches"
         }
         findResults.show(
             rows: findState.rows,
@@ -284,11 +372,14 @@ extension CanvasViewController {
         findState.current = -1
         findState.currentKey = nil
         findState.inkHits = []
-        findState.inkSearching = false
-        findState.inkMayJump = true
+        findState.scanHits = []
+        findState.indexSearching = false
+        findState.indexMayJump = true
+        findState.searchStarted = ProcessInfo.processInfo.systemUptime
         findTickets.void()
         findThrottle.cancel()
         guard !query.isEmpty else {
+            findState.searchStarted = nil
             findState.searching = false
             findState.pdfHits = [:]
             rebuildFindMatches(jump: false)
@@ -297,12 +388,13 @@ extension CanvasViewController {
         findState.searching = rasterizer.pdfDocument != nil
         // Typed text shows at once; PDF text joins when the background search is back.
         rebuildFindMatches(jump: true)
-        runInkSearch()
+        runIndexSearch()
         findIndex.searchPdf(url: rasterizer.pdfDocument?.url, query: query) { [weak self] hits in
             guard let self, self.findState.open, self.findState.query == query else { return }
             self.findState.searching = false
             self.findState.pdfHits = hits
             self.rebuildFindMatches(jump: true)
+            self.noteFindSearchDone()
         }
     }
 
@@ -310,12 +402,14 @@ extension CanvasViewController {
     /// goes to its first match at or after the page in view.
     private func rebuildFindMatches(jump: Bool) {
         let keys = findState.inkHits.isEmpty ? [] : document.pages.map { findInk?.key(of: $0) }
+        var read = InkFindResults.byPage(findState.inkHits, keys: keys)
+        read.merge(ScanFindResults.byPage(findState.scanHits, pages: document.pages)) { $0 + $1 }
         let matches = FindMerge.matches(
             pages: document.pages,
             pdf: findState.pdfHits,
             query: findState.query,
             filter: findState.filter,
-            extra: InkFindResults.byPage(findState.inkHits, keys: keys)
+            extra: read
         )
         findState.matches = matches
         findState.rows = FindMerge.rows(matches)
@@ -420,17 +514,10 @@ extension CanvasViewController {
             if count > 0 {
                 status = "\(max(findState.current, 0) + 1) of \(count)"
             } else {
-                status = findState.searching || findState.inkSearching ? "Searching…" : "No matches"
+                status = findState.searching || findState.indexSearching ? "Searching…" : "No matches"
             }
         }
-        let scan = rasterizer.pdfDocument != nil && findIndex.pdfIsScan && findState.filter != .handwriting
-        let scanHint = scan ? "This PDF is a scan; only your own notes can be searched." : ""
-        let reading = findReadingText
-        findBar.setStatus(
-            status,
-            hint: reading.isEmpty ? scanHint : reading,
-            canStep: count > 0
-        )
+        findBar.setStatus(status, hint: findReadingText, canStep: count > 0)
     }
 
     /// Called from `sync`: typed text may have changed (re-match), and page views come and go.
@@ -533,7 +620,10 @@ extension CanvasViewController {
             "findInkDone": findInk?.done ?? 0,
             "findInkTotal": findInk?.total ?? 0,
             "findInkIndexedMs": findInk?.indexedMilliseconds ?? -1,
-            "findInkSearching": findState.inkSearching,
+            "findInkSearching": findState.indexSearching,
+            "findScanDone": findScan?.done ?? 0,
+            "findScanTotal": findScan?.total ?? 0,
+            "findScanIndexedMs": findScan?.indexedMilliseconds ?? -1,
             "findCountBySource": Dictionary(grouping: findState.matches, by: \.source.rawValue).mapValues(\.count),
         ]
     }
