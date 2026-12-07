@@ -24,6 +24,7 @@ enum FileMenu {
     static var canMoveDown: () -> Bool = { false }
     static var isWhiteboard: () -> Bool = { false }
     static var canChangePaper: () -> Bool = { false }
+    static var isCurrentBookmarked: () -> Bool = { false }
     static var onInsertPhotos: (() -> Void)?
     static var onInsertFiles: (() -> Void)?
     static var onPasteImage: (() -> Void)?
@@ -111,6 +112,7 @@ enum FileMenu {
         UIMenu(title: "Pages", options: .displayInline, children: [
             UIDeferredMenuElement.uncached { completion in
                 completion([
+                    pageAction(isCurrentBookmarked() ? "Remove bookmark" : "Bookmark this page", .bookmark),
                     pageAction("Insert page before", .insertBefore),
                     pageAction("Insert page after", .insertAfter),
                     pageAction("Duplicate page", .duplicate),

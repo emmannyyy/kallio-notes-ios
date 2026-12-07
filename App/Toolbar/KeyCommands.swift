@@ -69,6 +69,7 @@ enum EditorKeyCommands {
         commands.append(priority("New notebook", action: #selector(CanvasViewController.keyNewNotebook), input: "n", modifiers: .command))
         commands.append(priority("New whiteboard", action: #selector(CanvasViewController.keyNewWhiteboard), input: "n", modifiers: [.command, .shift]))
         commands.append(priority("Save", action: #selector(CanvasViewController.keySave), input: "s", modifiers: .command))
+        commands.append(priority("Bookmark page", action: #selector(CanvasViewController.keyBookmark), input: "d", modifiers: .command))
         commands.append(contentsOf: findCommands())
         for number in 1...9 {
             commands.append(priority("Tab \(number)", action: #selector(CanvasViewController.keySelectTab(_:)), input: "\(number)", modifiers: .command))

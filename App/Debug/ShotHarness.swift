@@ -1,4 +1,5 @@
 #if DEBUG
+import PDFKit
 import SwiftUI
 import UIKit
 import XoppCore
@@ -13,8 +14,9 @@ import XoppSync
 /// - `-xwSplitWidth <points>`: lay the app out in a narrow, compact window, as in Split View.
 /// - `-xwFakeAccount signed-out|member|denied`: a cloud account look with no network (the account
 ///   surfaces pick their own). `-xwFakeDeletion staff|offline` picks how a deletion ends.
-/// - `-xwDoc blank|pdf|board|textpdf`: the notebook to open (default `blank`; the Find screens
-///   use `textpdf`, a PDF with a text layer, and check the find state as they go).
+/// - `-xwDoc blank|pdf|board|textpdf|outline`: the notebook to open (default `blank`; the Find screens
+///   use `textpdf`, a PDF with a text layer, and check the find state as they go; the bookmark and
+///   contents screens use `outline`, a three-page PDF with a table of contents).
 ///
 /// Use with `-xwUITest -xwResetLibrary -xwLibrary -xwHideDebugChrome`. When the screen is ready the
 /// harness writes `Library/Caches/xw-shot-ready.txt`, which the script waits for.
@@ -48,6 +50,10 @@ enum ShotHarness {
         case sidebarPages = "sidebar-pages"
         case sidebarOutline = "sidebar-outline"
         case sidebarBookmarks = "sidebar-bookmarks"
+        case sidebarBookmarksEmpty = "sidebar-bookmarks-empty"
+        case sidebarContents = "sidebar-contents"
+        case ribbons
+        case bookmarkToast = "bookmark-toast"
         case layers
         case find
         case findResults = "find-results"
@@ -96,6 +102,8 @@ enum ShotHarness {
 
     private static var backdrop: UIWindow?
     private static var problems: [String] = []
+    /// Extra facts for the ready file.
+    private static var extras: [String] = []
 
     private static func value(_ name: String) -> String? {
         let args = LaunchArgs.current
@@ -155,7 +163,8 @@ enum ShotHarness {
     private static func openDocument(for surface: Surface) async -> Bool {
         let model = AppModel.shared
         let searching = surface == .findResults || surface == .findEmpty
-        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board" : searching ? "textpdf" : "blank")
+        let outlined: [Surface] = [.sidebarPages, .sidebarBookmarks, .sidebarBookmarksEmpty, .sidebarContents, .ribbons, .bookmarkToast]
+        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board" : searching ? "textpdf" : outlined.contains(surface) ? "outline" : "blank")
         let count = surface == .tabs ? 9 : 1
         for _ in 0..<count {
             let before = model.tabs.count
@@ -166,6 +175,9 @@ enum ShotHarness {
                 // Four pages of real, searchable text (the `-xwPdfText` fixture).
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("find-shot.pdf")
                 guard (try? TextPdf.write(pageCount: 4, to: url)) != nil else { return false }
+                model.importExternal(url)
+            case "outline":
+                guard let url = outlinedPDF() else { return false }
                 model.importExternal(url)
             default: model.newBlank()
             }
@@ -263,14 +275,32 @@ enum ShotHarness {
             } else {
                 problems.append("no File button")
             }
-        case .sidebarPages, .sidebarOutline, .sidebarBookmarks:
+        case .sidebarPages, .sidebarOutline, .sidebarContents, .sidebarBookmarks, .sidebarBookmarksEmpty:
+            if surface == .sidebarPages || surface == .sidebarBookmarks { bookmarkDemo(canvas) }
             canvas.runPageCommand(.sidebar)
             await pause(0.3)
-            if surface == .sidebarOutline { canvas.pageSidebar.select(.outline) }
-            if surface == .sidebarBookmarks {
-                canvas.toggleBookmark(0)
-                canvas.pageSidebar.select(.bookmarks)
+            if surface == .sidebarOutline || surface == .sidebarContents { canvas.pageSidebar.select(.outline) }
+            if surface == .sidebarContents {
+                await pause(0.3)
+                expandContents(canvas)
             }
+            if surface == .sidebarBookmarks || surface == .sidebarBookmarksEmpty { canvas.pageSidebar.select(.bookmarks) }
+            await pause(0.5)
+            checkRibbons(canvas)
+        case .ribbons, .bookmarkToast:
+            // Zoomed out so that page 1 (not bookmarked) and page 2 (bookmarked) are both in view.
+            canvas.zoom(by: 0.5)
+            // A short, wide window needs to go further.
+            if canvas.view.bounds.width > canvas.view.bounds.height { canvas.zoom(by: 0.5) }
+            await pause(0.5)
+            canvas.toggleBookmark(1)
+            if surface == .bookmarkToast {
+                // The ribbon's own activation, as VoiceOver (or a tap) performs it.
+                if !activateRibbon(canvas, page: 3) { canvas.toggleBookmark(2, announce: true) }
+                canvas.showBookmarkToast("Page 3 bookmarked", hold: true)
+            }
+            await pause(0.5)
+            checkRibbons(canvas)
         case .layers:
             canvas.runPageCommand(.layers)
         case .find:
@@ -390,6 +420,80 @@ enum ShotHarness {
         view.subviews.flatMap { child in
             (child as? T).map { [$0] } ?? descendants(of: child, type)
         }
+    }
+
+    // MARK: - Bookmarks and contents (PDF-09, PDF-10)
+
+    /// Page 2 bookmarked with a name, page 3 without one.
+    private static func bookmarkDemo(_ canvas: CanvasViewController) {
+        let pages = canvas.document.pages
+        guard pages.count >= 3 else { return canvas.toggleBookmark(0) }
+        canvas.bookmarks.set(pages[1], label: "Momentum worked example", pages: pages)
+        canvas.toggleBookmark(2)
+        canvas.ribbons.update()
+    }
+
+    /// A three-page PDF with long and nested headings.
+    private static func outlinedPDF() -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Mechanics notes.pdf")
+        guard (try? TextPdf.write(pageCount: 3, to: url)) != nil, let document = PDFDocument(url: url) else { return nil }
+        func entry(_ title: String, page: Int) -> PDFOutline? {
+            guard let target = document.page(at: page) else { return nil }
+            let item = PDFOutline()
+            item.label = title
+            item.destination = PDFDestination(page: target, at: CGPoint(x: 0, y: target.bounds(for: .mediaBox).height))
+            return item
+        }
+        guard let first = entry("1. Forces and motion", page: 0),
+              let nested = entry("1.1 Conservation of momentum in collisions and explosions", page: 1),
+              let second = entry("2. Work, energy and power", page: 2) else { return nil }
+        let root = PDFOutline()
+        root.insertChild(first, at: 0)
+        first.insertChild(nested, at: 0)
+        root.insertChild(second, at: 1)
+        document.outlineRoot = root
+        return document.write(to: url) ? url : nil
+    }
+
+    private static func expandContents(_ canvas: CanvasViewController) {
+        func search(_ view: UIView) -> UIButton? {
+            if let button = view as? UIButton, button.accessibilityLabel?.hasPrefix("Expand ") == true { return button }
+            return view.subviews.lazy.compactMap(search).first
+        }
+        guard let button = search(canvas.pageSidebar.outlinePanel) else { return problems.append("nothing to expand") }
+        button.sendActions(for: .touchUpInside)
+    }
+
+    private static func activateRibbon(_ canvas: CanvasViewController, page: Int) -> Bool {
+        let ribbon = canvas.ribbons.layerView.subviews.first { $0.accessibilityIdentifier == "page-ribbon-\(page)" }
+        return ribbon?.accessibilityActivate() ?? false
+    }
+
+    /// In the live view tree: a finger is claimed by every ribbon that the toolbar and the sidebar leave
+    /// uncovered (worked out from their frames, not from the app's own hit test), a pencil by none.
+    private static func checkRibbons(_ canvas: CanvasViewController) {
+        canvas.view.layoutIfNeeded()
+        canvas.ribbons.update()
+        var claimed = 0
+        for (page, box) in canvas.ribbons.targets {
+            let centre = CGPoint(x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2)
+            if canvas.ribbons.page(at: centre, contact: .pencil) != nil {
+                problems.append("pencil claimed on ribbon \(page + 1)")
+            }
+            let underToolbar = !canvas.toolbar.isHidden && centre.y < canvas.toolbar.frame.maxY
+            let underSidebar = !canvas.pageSidebar.isHidden && canvas.pageSidebar.frame.contains(centre)
+            guard canvas.view.bounds.contains(centre), !underToolbar, !underSidebar else { continue }
+            if canvas.ribbons.page(at: centre, contact: .finger) == page {
+                claimed += 1
+            } else {
+                problems.append("finger not claimed on ribbon \(page + 1)")
+            }
+        }
+        if claimed == 0 { problems.append("no ribbon takes a finger") }
+        let list = canvas.ribbons.targets.keys.sorted().map { String($0 + 1) }.joined(separator: ",")
+        print("xw-shot ribbons: pages [\(list)], finger claims \(claimed)")
+        extras.append("ribbons=\(list)")
+        extras.append("fingerClaims=\(claimed)")
     }
 
     /// Selects `tool` and leaves its options showing, as a first and second tap would.
@@ -532,7 +636,7 @@ enum ShotHarness {
             "orientation=\(landscape ? "landscape" : "portrait")",
             "style=\(window?.traitCollection.userInterfaceStyle == .dark ? "dark" : "light")",
             "contentSize=\(UIApplication.shared.preferredContentSizeCategory.rawValue)",
-        ])
+        ] + extras)
     }
 
     private static func write(_ lines: [String]) {

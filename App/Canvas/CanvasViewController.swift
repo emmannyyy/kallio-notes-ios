@@ -99,6 +99,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let findBar = FindBar()
     let findResults = FindResultsPanel()
     let bookmarks = BookmarkStore()
+    let ribbons = PageRibbonController()
+    let bookmarkToast = BookmarkToast()
     let readText = PdfTextReader()
     var readState = ReadState()
     let readChip = ReadChip()
@@ -242,6 +244,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         view.addSubview(scrollView)
         view.insertSubview(wetView, aboveSubview: scrollView)
         view.insertSubview(laserView, aboveSubview: wetView)
+        // Just above the pages: under the wet ink, the ruler and all chrome.
+        ribbons.attach(self, above: scrollView)
         if let handle = initialPdf {
             rasterizer.pdfDocument = handle
             initialPdf = nil
@@ -296,6 +300,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         installTape()
         installShapeTap()
         loadBookmarks()
+        ribbons.update()
         if session != nil {
             missingPdfName = session?.missingPdf
             if let banner = initialBanner {
@@ -338,6 +343,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // PDF-10: a finger on a bookmark ribbon is for the ribbon only.
+        if gestureRecognizer === shapeTap || gestureRecognizer === readTap || gestureRecognizer === tapeTap,
+           ribbons.claims(touch) != nil {
+            return false
+        }
         if gestureRecognizer === shapeTap {
             shapeTapBeganAt = touch.timestamp
             return true
@@ -470,6 +480,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         #if DEBUG
         RulerDemo.startIfRequested(self)
         #endif
+        // After the chrome is placed: the ribbons keep clear of the "show toolbar" button.
+        ribbons.update()
         if insetChanged, !adjustingLayout {
             // The strip or toolbar moved the page (#67). When every page is already mounted
             // (landscape, short pages) the frame key is unchanged and `sync` returns early, so the
@@ -603,6 +615,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             markFrameDirty()
         }
         textTool?.relayout()
+        ribbons.update()
         if event == .settled {
             scrollView.snapPageOrigins()
         }
@@ -1593,6 +1606,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         payload["bookmarkLabels"] = bookmarks.indexes(in: document.pages).map { bookmarks.label(document.pages[$0]) ?? "" }
         payload["sidebarTab"] = pageSidebar.isHidden ? "" : pageSidebar.tab.rawValue
         payload["outlineRows"] = pageSidebar.outlinePanel.rows.map(\.title)
+        payload["outlineCurrent"] = pageSidebar.outlinePanel.currentTitle
+        payload["ribbons"] = ribbons.targets.keys.sorted()
+        payload["bookmarkToast"] = bookmarkToast.text
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return }
         debug.publish(json)

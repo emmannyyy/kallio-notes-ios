@@ -649,6 +649,8 @@ extension CanvasViewController {
         if selection?.shapeEditOpen == true, selection.handleHit(screen: touch.location(in: view)) { return false }
         let pencil = touch.type == .pencil
         let mouse = touch.type == .indirectPointer
+        // PDF-10: a finger or pointer on a bookmark ribbon toggles it instead of drawing; a pencil draws.
+        if !pencil, ribbons.claims(touch) != nil { return false }
         if editorTool == .read {
             // Read mode: a pen, mouse or finger-draws contact that lands on PDF text selects it;
             // everything else pans (PDF-11 / PDF-12).
@@ -1608,6 +1610,13 @@ extension CanvasViewController {
     }
 
     @objc func keyPen() { keyTool(.pen) }
+
+    /// Cmd+D: bookmark the page in view, or remove its bookmark.
+    @objc func keyBookmark() {
+        guard !EditorKeyCommands.typing(view), !penDown, !document.isWhiteboard else { return }
+        toggleBookmark(currentPageIndex, announce: true)
+    }
+
     @objc func keyShortcuts() {
         guard !EditorKeyCommands.typing(view) else { return }
         ShortcutsSheet.present(from: self)

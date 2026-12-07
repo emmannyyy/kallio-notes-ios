@@ -98,7 +98,7 @@ final class SelectionController {
             canvas?.lockPage(down)
         }
         recognizer.accepts = { [weak canvas, weak self] touch in
-            guard let canvas, !canvas.spacePanHeld else { return false }
+            guard let canvas, !canvas.spacePanHeld, canvas.ribbons.claims(touch) == nil else { return false }
             if touch.type != .pencil, canvas.touchIsOnRuler(touch) { return false }
             let point = touch.location(in: canvas.view)
             if let hit = canvas.view.hitTest(point, with: nil), canvas.touchIsChrome(hit) { return false }
