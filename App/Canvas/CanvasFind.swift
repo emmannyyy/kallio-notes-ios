@@ -172,7 +172,12 @@ extension CanvasViewController {
         } else {
             empty = findState.searching ? "Searching…" : "No matches"
         }
-        findResults.show(rows: findState.rows, currentPage: page, emptyText: empty)
+        findResults.show(
+            rows: findState.rows,
+            currentPage: page,
+            emptyText: empty,
+            version: document.structureGeneration
+        )
     }
 
     private func findQueryChanged(_ text: String) {

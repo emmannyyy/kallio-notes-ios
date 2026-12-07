@@ -34,6 +34,7 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
 
     private(set) var rows: [FindResultRow] = []
     private(set) var currentPage: Int?
+    private var pagesVersion = 0
     private let filterControl = UISegmentedControl(items: FindResultsPanel.filters.map(\.title))
     private let table = UITableView(frame: .zero, style: .plain)
     private let empty = UILabel()
@@ -96,9 +97,11 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
         set { filterControl.selectedSegmentIndex = Self.filters.firstIndex(of: newValue) ?? 0 }
     }
 
-    /// `emptyText` shows when there are no rows. The table reloads only when something changed.
-    func show(rows next: [FindResultRow], currentPage page: Int?, emptyText: String) {
-        let changed = next != rows
+    /// `emptyText` shows when there are no rows. The table reloads only when something changed:
+    /// the rows, or `version` (pages moved, so the thumbnails belong elsewhere).
+    func show(rows next: [FindResultRow], currentPage page: Int?, emptyText: String, version: Int = 0) {
+        let changed = next != rows || version != pagesVersion
+        pagesVersion = version
         let moved = page != currentPage
         let previous = currentPage
         rows = next
