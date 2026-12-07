@@ -20,6 +20,8 @@ final class MultiTouchCommandRecognizer: UIGestureRecognizer, UIGestureRecognize
     var onThreeFingers: ((Bool) -> Void)?
     var penIsDown: () -> Bool = { false }
     var lastPenAt: () -> Double? = { nil }
+    /// A finger on the ruler is not part of a tap or swipe command.
+    var ignoresTouch: (UITouch) -> Bool = { _ in false }
 
     private struct Finger {
         var start = CGPoint.zero
@@ -52,7 +54,7 @@ final class MultiTouchCommandRecognizer: UIGestureRecognizer, UIGestureRecognize
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        for touch in touches {
+        for touch in touches where !ignoresTouch(touch) {
             accept(sample(touch, .began))
         }
     }

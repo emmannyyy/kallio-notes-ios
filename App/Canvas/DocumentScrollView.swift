@@ -20,6 +20,8 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
     private(set) var isSettled = true
     private(set) var isWhiteboard = false
     var onEvent: ((ViewportEvent) -> Void)?
+    /// Every zoom change, a live pinch included. `onEvent` is not enough: the ruler's ticks follow each step.
+    var onZoomChange: (() -> Void)?
 
     /// How many times the UI-test pinch tracker wrote `zoomScale`. A device session wants this at 0.
     private(set) var pinchTrackerApplies = 0
@@ -408,6 +410,7 @@ final class DocumentScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRec
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        onZoomChange?()
         // Writing contentSize or the centring inset while the pinch is active moves the focal point.
         if isZooming { return }
         contentSize = contentView.frame.size

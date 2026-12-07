@@ -6,6 +6,9 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
     var fingerDraws = false
     /// Return false to ignore the touch (a toolbar button, or a finger while fingers scroll).
     var accepts: ((UITouch, UIEvent) -> Bool)?
+    /// A finger or pointer that belongs to something else (the ruler). The Pencil is never asked.
+    var ignoresTouch: ((UITouch) -> Bool)?
+    var isTrackingFinger: Bool { tracked != nil && !trackedIsPencil }
     var onBegin: ((UITouch, UIEvent) -> Void)?
     var onMove: ((UITouch, UIEvent) -> Void)?
     var onEnd: ((UITouch, UIEvent) -> Void)?
@@ -52,7 +55,13 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
         armed = false
     }
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    override func touchesBegan(_ incoming: Set<UITouch>, with event: UIEvent) {
+        var touches = incoming
+        for touch in incoming where touch.type != .pencil && ignoresTouch?(touch) == true {
+            ignore(touch, for: event)
+            touches.remove(touch)
+        }
+        if touches.isEmpty { return }
         if tracked != nil, !trackedIsPencil, let pencil = touches.first(where: { $0.type == .pencil }) {
             takeOver(with: pencil, event: event)
             return

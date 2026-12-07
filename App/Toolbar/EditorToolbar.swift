@@ -866,6 +866,13 @@ final class EditorToolbar: UIView {
         setNeedsLayout()
         onChromeChanged?()
     }
+    /// The canvas owns the ruler; this keeps the button showing what is really there.
+    func reflect(ruler on: Bool) {
+        rulerOn = on
+        morePopover.reflect(ruler: on)
+        reflectMoreButton()
+    }
+
     private func rulerTapped() {
         closeShareMenu()
         morePopover.isHidden = true

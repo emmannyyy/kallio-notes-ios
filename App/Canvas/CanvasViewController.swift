@@ -87,6 +87,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var holdSnap: HoldToSnapController!
     var shapeTool: ShapeToolController!
     var rulerController: RulerController!
+    let rulerGesture = RulerGestureRecognizer()
     var selection: SelectionController!
     var touchCommands: MultiTouchCommandRecognizer!
     var images: ImageInsertController!
@@ -465,6 +466,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         layoutStructureChrome()
         placeChrome()
+        layoutRuler(stripHeight: missingStripHeight)
+        #if DEBUG
+        RulerDemo.startIfRequested(self)
+        #endif
         if insetChanged, !adjustingLayout {
             // The strip or toolbar moved the page (#67). When every page is already mounted
             // (landscape, short pages) the frame key is unchanged and `sync` returns early, so the
@@ -549,6 +554,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         toolbar.closeShareMenu()
         toolbar.closePresetEditors()
         laserController?.clear()
+        if rulerGesture.isHolding {
+            rulerGesture.isEnabled = false
+            rulerGesture.isEnabled = true
+        }
         if penDown {
             strokeGesture.isEnabled = false
             strokeGesture.isEnabled = true
@@ -559,6 +568,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     func releaseHeavyMemory() {
         guard isViewLoaded else { return }
         willDeactivateTab()
+        rulerController?.park(key: session?.notebookId ?? "")
         rasterizer.cancelAll()
         rasterizer.pdfDocument = nil
         rasterizer.images.removeAll()
@@ -1388,9 +1398,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "shapeHints": shapeHints(),
             "savedShapes": savedShapeFacts,
             "savedReads": savedShapeReads,
-            "rulerOn": rulerController?.isOn ?? false,
-            "rulerX": rulerController?.model?.x ?? -1,
-            "rulerY": rulerController?.model?.y ?? -1,
             "insetTop": Double(scrollView.contentInset.top),
             "editorModal": editorModal,
             "missingStripHeight": Double(missingStripHeight),
@@ -1556,6 +1563,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "loadedTabIds": AppModel.shared.loadedTabIds,
             "evictedTabIds": AppModel.shared.tabs.filter { !$0.loaded }.map(\.id),
         ]
+        payload.merge(rulerFacts()) { _, ruler in ruler }
         if document.pages.count <= 5 && elementCount() < 100 {
             payload["documentXMLHash"] = PixelHash.hex(document.saver.xml(document))
         }
