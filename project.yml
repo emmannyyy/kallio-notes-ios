@@ -43,6 +43,8 @@ targets:
         product: XoppLatex
       - package: XoppKit
         product: XoppSync
+      - package: XoppKit
+        product: XoppFind
       - package: Supabase
         product: Supabase
     settings:

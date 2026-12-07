@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "XoppRender", targets: ["XoppRender"]),
         .library(name: "XoppLatex", targets: ["XoppLatex"]),
         .library(name: "XoppSync", targets: ["XoppSync"]),
+        .library(name: "XoppFind", targets: ["XoppFind"]),
     ],
     dependencies: [
         .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.7.3"),
@@ -39,11 +40,15 @@ let package = Package(
             name: "XoppSync",
             dependencies: ["XoppCore"]
         ),
+        .target(
+            name: "XoppFind",
+            dependencies: ["XoppCore", "XoppRender"]
+        ),
         .testTarget(
             name: "XoppCoreTests",
             dependencies: ["XoppCore"],
             path: "Tests",
-            exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests"],
+            exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests", "XoppFindTests"],
             sources: ["XoppCoreTests"],
             resources: [
                 .copy("Fixtures"),
@@ -66,6 +71,11 @@ let package = Package(
             name: "XoppSyncTests",
             dependencies: ["XoppSync", "XoppCore"],
             path: "Tests/XoppSyncTests"
+        ),
+        .testTarget(
+            name: "XoppFindTests",
+            dependencies: ["XoppFind", "XoppCore", "XoppRender"],
+            path: "Tests/XoppFindTests"
         ),
     ],
     swiftLanguageModes: [.v5]
