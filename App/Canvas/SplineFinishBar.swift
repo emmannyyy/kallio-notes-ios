@@ -64,6 +64,11 @@ final class SplineFinishBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// "Done" is drawn 36 pt tall: the bar above and below it still counts.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        snappingToControl(point, hit: super.hitTest(point, with: event))
+    }
+
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         let hintWidth = hint.intrinsicContentSize.width
         return CGSize(width: 16 + hintWidth + 8 + 44 + 4 + 96 + 6, height: 44)

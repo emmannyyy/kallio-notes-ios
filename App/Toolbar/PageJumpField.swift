@@ -52,6 +52,11 @@ final class PageJumpField: UIView, UITextFieldDelegate {
         countLabel.accessibilityLabel = "\(page) / \(self.count)"
     }
 
+    /// The page box is 36 × 32 pt: touches around it still reach it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        snappingToControl(point, hit: super.hitTest(point, with: event))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let box = CGRect(x: 0, y: (bounds.height - 32) / 2, width: 36, height: 32)
