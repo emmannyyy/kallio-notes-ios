@@ -37,6 +37,7 @@ extension CanvasViewController {
         pencil.allowsActions = { [weak self] in self?.penDown != true }
         pencil.onSwitchEraser = { [weak self] in self?.switchEraserFromPencil() }
         pencil.onSwitchPrevious = { [weak self] in self?.switchToPreviousTool() }
+        pencil.currentColor = { [weak self] in self?.inkColor ?? black }
         pencil.onColor = { [weak self] color in
             guard let self, !self.penDown, self.editorTool != .laser else { return }
             self.inkColor = color

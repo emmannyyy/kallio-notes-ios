@@ -5,6 +5,12 @@ import XoppCore
 /// tool's own settings. It floats under the bar and does not change the bar's height.
 final class ToolPopover: UIView {
     let colorButton = UIButton(type: .custom)
+    /// The palette under the colour button.
+    let palette = ColorPopover()
+    /// A colour picked from that palette or the custom picker.
+    var onColor: ((Rgba) -> Void)?
+    var onEndEditing: (() -> Void)?
+    private var shownColor = black
     let sizeReadout = UILabel()
     let ball = UIButton(type: .system)
     let fountain = UIButton(type: .system)
@@ -46,6 +52,8 @@ final class ToolPopover: UIView {
         caret.isUserInteractionEnabled = false
         colorButton.addSubview(caret)
         colorButton.accessibilityIdentifier = "colour-button"
+        colorButton.accessibilityHint = "Opens the colours"
+        colorButton.addTarget(self, action: #selector(togglePalette), for: .touchUpInside)
         addSubview(colorButton)
 
         sizeReadout.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
@@ -114,6 +122,41 @@ final class ToolPopover: UIView {
             highlightButtons.append(button)
             addSubview(button)
         }
+
+        palette.isHidden = true
+        palette.onPick = { [weak self] color in
+            RecentColors.note(color)
+            self?.palette.isHidden = true
+            self?.onColor?(color)
+        }
+        palette.onCustom = { [weak self] in self?.pickCustomColor() }
+        addSubview(palette)
+    }
+
+    @objc private func togglePalette() {
+        guard palette.isHidden else {
+            palette.isHidden = true
+            return
+        }
+        presets?.closeEditors()
+        palette.reload()
+        palette.isHidden = false
+        bringSubviewToFront(palette)
+        setNeedsLayout()
+    }
+
+    private func pickCustomColor() {
+        palette.isHidden = true
+        let openedFor = mode
+        ColorPickerController.present(
+            from: self,
+            color: shownColor,
+            onDone: { [weak self] color in
+                guard let self, self.mode == openedFor else { return }
+                self.onColor?(color)
+            },
+            onClose: { [weak self] in self?.onEndEditing?() }
+        )
     }
 
     @available(*, unavailable)
@@ -121,6 +164,7 @@ final class ToolPopover: UIView {
 
     func embed(_ presets: PenPresetsBar) {
         self.presets = presets
+        presets.onOpenEditor = { [weak self] in self?.palette.isHidden = true }
         if presets.superview !== self {
             presets.removeFromSuperview()
             addSubview(presets)
@@ -160,6 +204,7 @@ final class ToolPopover: UIView {
         let showsFill = mode == .shape || mode == .pen
         fillSlider.isHidden = !(showsFill && fillOn)
         fillReadout.isHidden = !(showsFill && fillOn)
+        shownColor = color
         colorDot.backgroundColor = BarChrome.uiColor(color)
         colorDot.layer.borderWidth = 1
         colorDot.layer.borderColor = UIColor(white: 0, alpha: 0.35).cgColor
@@ -217,6 +262,10 @@ final class ToolPopover: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         _ = arrange(width: bounds.width, apply: true)
+        palette.frame = CGRect(
+            origin: CGPoint(x: 12, y: colorButton.frame.maxY + 4),
+            size: palette.preferredSize
+        )
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
@@ -301,11 +350,14 @@ final class ToolPopover: UIView {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if bounds.contains(point) { return true }
+        if !palette.isHidden, palette.frame.contains(point) { return true }
         if let presets, presets.superview === self, presets.point(inside: presets.convert(point, from: self), with: event) { return true }
         return false
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // The palette lies over the rows below the colour button.
+        if !palette.isHidden, let hit = palette.hitTest(palette.convert(point, from: self), with: event) { return hit }
         if let presets, presets.superview === self {
             let local = presets.convert(point, from: self)
             if let hit = presets.hitTest(local, with: event), hit !== presets { return hit }
@@ -314,6 +366,7 @@ final class ToolPopover: UIView {
     }
 
     private func show(_ tool: CanvasTool) {
+        palette.isHidden = true
         mode = tool
         isHidden = false
         let pen = tool == .pen
