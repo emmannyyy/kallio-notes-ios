@@ -122,6 +122,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     /// The reading of the PDF's scanned pages (`FND-09`), and how long the last search took.
     var findScan: FindScanSession?
     var findLastSearchMilliseconds: Double?
+    /// The part of the scroll view's top inset that is room for the find bar (`findScrollRoom`).
+    private(set) var appliedFindRoom: CGFloat = 0
     var findTickets = FindTickets()
     let findThrottle = FindThrottle()
     var findState = FindState()
@@ -1858,12 +1860,20 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     /// Returns true when the inset changed (toolbar shown/hidden, reminder strip in/out).
     @discardableResult
     private func applyToolbarInset() -> Bool {
-        let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight) + missingStripHeight
+        let base = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight) + missingStripHeight
+        let room = findScrollRoom
+        let top = base + room
         guard abs(scrollView.contentInset.top - top) > 0.5 else { return false }
-        let previous = scrollView.contentInset.top
+        let previousBase = scrollView.contentInset.top - appliedFindRoom
         scrollView.contentInset.top = top
-        scrollView.verticalScrollIndicatorInsets.top = top
-        scrollView.contentOffset.y -= top - previous
+        scrollView.verticalScrollIndicatorInsets.top = base
+        // The toolbar and strip move the page with them. Find's room only adds scroll range above
+        // it, so opening Find moves nothing.
+        scrollView.contentOffset.y -= base - previousBase
+        appliedFindRoom = room
+        if scrollView.contentOffset.y < -top {
+            scrollView.contentOffset.y = -top
+        }
         return true
     }
 

@@ -270,7 +270,16 @@ extension CanvasViewController {
         }
         paintFindHighlights()
         becomeFirstResponder()
+        // Give back the room the bar had above the page.
+        view.setNeedsLayout()
         publishDebug()
+    }
+
+    /// While Find is open the page can be scrolled down by the height of the bar, so a match at the
+    /// very top of the document is not stuck under it.
+    var findScrollRoom: CGFloat {
+        guard findState.open, !findBar.isHidden else { return 0 }
+        return findBar.sizeThatFits(view.bounds.size).height + (toolbar.isHidden ? 60 : 8) + 8
     }
 
     func layoutFindBar(top: CGFloat) {
@@ -461,6 +470,9 @@ extension CanvasViewController {
     /// Scroll so the match sits in view, below the toolbar and the find bar.
     private func revealFindMatch(_ match: FindMatch) {
         guard scrollView.pageViews.indices.contains(match.page), let first = match.boxes.first else { return }
+        // The bar's height follows its status line: lay it, and the room it needs, out first.
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
         let union = match.boxes.dropFirst().reduce(first) {
             Box(minX: min($0.minX, $1.minX), minY: min($0.minY, $1.minY), maxX: max($0.maxX, $1.maxX), maxY: max($0.maxY, $1.maxY))
         }
@@ -468,7 +480,8 @@ extension CanvasViewController {
         let local = CGRect(x: union.minX, y: union.minY, width: union.maxX - union.minX, height: union.maxY - union.minY)
         let rect = pageView.convert(local, to: scrollView)
         let offset = scrollView.contentOffset
-        let topClear = scrollView.contentInset.top + (findBar.isHidden ? 0 : findBar.bounds.height + 16)
+        let baseInset = scrollView.contentInset.top - appliedFindRoom
+        let topClear = findBar.isHidden ? baseInset : max(baseInset, findBar.frame.maxY + 8)
         let visibleTop = offset.y + topClear
         let visibleBottom = offset.y + scrollView.bounds.height - 24
         var target = offset
@@ -489,6 +502,14 @@ extension CanvasViewController {
                 let below = scrollView.bounds.height - 24 - list.maxY
                 target.y = rect.midY - list.maxY - max(rect.height / 2 + 8, below / 3)
                 target = scrollView.clampedContentOffset(target)
+            }
+        }
+        // Use the room above the top of the document only when the bar would cover the match
+        // without it.
+        if target.y < -baseInset {
+            let bar = findBar.convert(findBar.bounds, to: scrollView).offsetBy(dx: -offset.x, dy: -offset.y)
+            if !bar.intersects(rect.offsetBy(dx: -target.x, dy: baseInset)) {
+                target.y = -baseInset
             }
         }
         if target != offset {

@@ -480,6 +480,7 @@ enum ShotHarness {
         expect(fact("findCount") as? Int == 5, "count \(String(describing: fact("findCount")))")
         expect(fact("findRowPages") as? [Int] == [0, 1, 2, 3], "row pages \(String(describing: fact("findRowPages")))")
         expect(fact("findRowCounts") as? [Int] == [2, 1, 1, 1], "row counts \(String(describing: fact("findRowCounts")))")
+        expectCurrentVisible(canvas, "first match, at the top of page 1, is hidden")
 
         guard let filter = descendants(of: canvas.findResults, UISegmentedControl.self).first,
               let table = descendants(of: canvas.findResults, UITableView.self).first else {
@@ -564,6 +565,22 @@ enum ShotHarness {
         expect(missing.isEmpty, "rows without a thumbnail: pages \(missing.map { $0 + 1 })")
     }
 
+    /// The current match is on screen and clear of the bar and the list; says where they all are
+    /// when it is not.
+    private static func expectCurrentVisible(_ canvas: CanvasViewController, _ problem: String) {
+        guard canvas.findDebugFacts["findCurrentVisible"] as? Bool != true else { return }
+        let box = canvas.findDebugFacts["findCurrentBox"] as? [Double] ?? []
+        let page = canvas.findDebugFacts["findCurrentPage"] as? Int ?? -1
+        var match = CGRect.null
+        if box.count == 4, canvas.scrollView.pageViews.indices.contains(page) {
+            let local = CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1])
+            match = canvas.scrollView.pageViews[page].convert(local, to: canvas.view)
+        }
+        problems.append("\(problem) (match \(match.integral) bar \(canvas.findBar.frame.integral) "
+            + "list \(canvas.findResults.frame.integral) inset \(Int(canvas.scrollView.contentInset.top)) "
+            + "offsetY \(Int(canvas.scrollView.contentOffset.y)))")
+    }
+
     private static func fact(_ canvas: CanvasViewController, _ key: String) -> Any? {
         canvas.findDebugFacts[key]
     }
@@ -629,6 +646,7 @@ enum ShotHarness {
         expect(hint?.text == reading, "status line \(hint?.text ?? "none"), wanted \(reading)")
         let early = counts(canvas)["handwriting"] ?? 0
         expect(early >= 1, "pages already read were not searched")
+        expectCurrentVisible(canvas, "current match is hidden while reading")
 
         // More pages arrive: the list grows and the current match stays where it was.
         let page = fact(canvas, "findCurrentPage") as? Int ?? -1
@@ -708,6 +726,7 @@ enum ShotHarness {
         await wait(for: { counts(canvas)["scan"] != nil && counts(canvas)["pdf"] != nil })
         await pause(0.8)
         expect(counts(canvas) == ["pdf": 1, "scan": 3], "sources \(counts(canvas))")
+        expectCurrentVisible(canvas, "first match is hidden")
         expect(readingHint(canvas)?.isHidden != false, "reading line still shown: \(readingHint(canvas)?.text ?? "")")
         choose(canvas, segment: 1)
         await pause(0.4)
@@ -747,6 +766,7 @@ enum ShotHarness {
         let reading = "Reading scanned pages… \(scan.done) of 30"
         expect(readingHint(canvas)?.text == reading, "status line \(readingHint(canvas)?.text ?? "none"), wanted \(reading)")
         expect((counts(canvas)["scan"] ?? 0) >= 1, "pages already read were not searched")
+        expectCurrentVisible(canvas, "current match is hidden while reading")
         type(canvas, "zyzzyva")
         await pause(1.0)
         let empty = descendants(of: canvas.findResults, UILabel.self)
