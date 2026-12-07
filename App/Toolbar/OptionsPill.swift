@@ -38,6 +38,12 @@ final class OptionsPill: UIView {
     var onEndEditing: (() -> Void)?
     /// Narrower than this, the text options wrap into more rows.
     private static let wideText: CGFloat = 640
+    private static let eraserWidth: CGFloat = 412
+
+    /// Chips and swatches are drawn smaller than 44 pt: the gaps around them still count.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        snappingToControl(point, hit: super.hitTest(point, with: event))
+    }
     private var mode: Mode = .note
     private var textFont = TextFonts.default
     private var textSize = TextFonts.defaultSize
@@ -247,9 +253,15 @@ final class OptionsPill: UIView {
 
     private func baseSize(maxWidth: CGFloat) -> CGSize {
         if mode == .text {
-            return CGSize(width: min(640, max(360, maxWidth)), height: 118)
+            // Two rows, plus one for the recent colours when there are any: no empty band below.
+            return CGSize(width: min(640, max(360, maxWidth)), height: recentButtons.isEmpty ? 84 : 112)
         }
-        if mode == .eraser { return CGSize(width: 412, height: 52) }
+        if mode == .eraser {
+            // Narrow (Split View): "Highlighter only" takes a second row.
+            return maxWidth >= Self.eraserWidth
+                ? CGSize(width: Self.eraserWidth, height: 52)
+                : CGSize(width: maxWidth, height: 96)
+        }
         if mode == .select {
             // A narrow window (Split View) puts "Keep width" on its own row.
             return maxWidth >= Self.selectWidth
@@ -268,9 +280,16 @@ final class OptionsPill: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         defer { layoutRecents() }
-        whole.frame = CGRect(x: 8, y: 8, width: 122, height: 36)
-        split.frame = CGRect(x: 138, y: 8, width: 122, height: 36)
-        highlighterOnly.frame = CGRect(x: 268, y: 8, width: 136, height: 36)
+        if bounds.width < Self.eraserWidth {
+            let half = max(0, (bounds.width - 24) / 2)
+            whole.frame = CGRect(x: 8, y: 8, width: half, height: 36)
+            split.frame = CGRect(x: 16 + half, y: 8, width: half, height: 36)
+            highlighterOnly.frame = CGRect(x: 8, y: 52, width: max(0, bounds.width - 16), height: 36)
+        } else {
+            whole.frame = CGRect(x: 8, y: 8, width: 122, height: 36)
+            split.frame = CGRect(x: 138, y: 8, width: 122, height: 36)
+            highlighterOnly.frame = CGRect(x: 268, y: 8, width: 136, height: 36)
+        }
         note.frame = bounds.insetBy(dx: 12, dy: 8)
         if mode == .select {
             layoutSelect()

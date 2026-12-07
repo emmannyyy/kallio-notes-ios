@@ -14,7 +14,9 @@ extension CanvasViewController {
         }
         let top = view.safeAreaInsets.top + (toolbar.isHidden ? 0 : EditorToolbar.barHeight)
         let height = max(0, view.bounds.height - top - view.safeAreaInsets.bottom)
-        layerPanel.frame = CGRect(x: view.bounds.width - 388, y: top + 8, width: 376, height: min(360, height - 16))
+        let layerWidth = min(376, view.bounds.width - 16)
+        let layerInset: CGFloat = layerWidth < 376 ? 8 : 12
+        layerPanel.frame = CGRect(x: view.bounds.width - layerWidth - layerInset, y: top + 8, width: layerWidth, height: min(360, height - 16))
         pageSidebar.frame = CGRect(x: 0, y: top, width: PageSidebar.width, height: height)
         view.bringSubviewToFront(layerPanel)
         view.bringSubviewToFront(pageSidebar)

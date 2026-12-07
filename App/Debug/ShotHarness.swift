@@ -69,6 +69,16 @@ enum ShotHarness {
         case tips
         case whiteboard
         case library
+        case pencilTools = "pencil-tools"
+        case pencilInk = "pencil-ink"
+        case splineBar = "spline-bar"
+        case shareError = "share-error"
+        case missingStrip = "missing-strip"
+        case missingDialog = "missing-dialog"
+        case sidebarSelect = "sidebar-select"
+        case samePdf = "same-pdf"
+        case about
+        case libraryItems = "library-items"
         case signIn = "sign-in"
         case account
         case accountSignedOut = "account-signed-out"
@@ -164,8 +174,10 @@ enum ShotHarness {
         let model = AppModel.shared
         let searching = surface == .findResults || surface == .findEmpty
         let outlined: [Surface] = [.sidebarPages, .sidebarBookmarks, .sidebarBookmarksEmpty, .sidebarContents, .ribbons, .bookmarkToast]
-        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board" : searching ? "textpdf" : outlined.contains(surface) ? "outline" : "blank")
-        let count = surface == .tabs ? 9 : 1
+        let kind = value("-xwDoc") ?? (surface == .whiteboard ? "board"
+            : searching ? "textpdf" : outlined.contains(surface) ? "outline"
+            : surface == .samePdf ? "pdf" : "blank")
+        let count = surface == .tabs ? 9 : surface == .libraryItems ? 4 : 1
         for _ in 0..<count {
             let before = model.tabs.count
             switch kind {
@@ -215,6 +227,39 @@ enum ShotHarness {
         case .editor, .whiteboard, .tabs, .library,
              .signIn, .account, .accountSignedOut, .accountDelete, .accountDeleteConfirm, .accountDeleted, .accessDenied:
             break
+        case .pencilTools:
+            canvas.pencil.debugTriggerSqueeze()
+        case .pencilInk:
+            canvas.pencil.debugTriggerTap(.showInkAttributes)
+        case .splineBar:
+            canvas.setEditorTool(.shape)
+            await pause(0.3)
+            canvas.setSplineBarVisible(true)
+        case .shareError, .missingStrip, .missingDialog:
+            canvas.debugShowNotice(surface.rawValue)
+        case .sidebarSelect:
+            canvas.runPageCommand(.insertAfter)
+            await pause(0.5)
+            canvas.runPageCommand(.sidebar)
+            await pause(0.3)
+            canvas.pageSidebar.selecting = true
+            canvas.pageSidebar.selected = [0]
+            canvas.pageSidebar.reload()
+        case .samePdf:
+            // The harness opened the bundled PDF once: opening it again asks what to do.
+            AppModel.shared.newFromPDF()
+            if !(await wait(for: { AppModel.shared.pendingSamePdf != nil })) { problems.append("no same-PDF dialog") }
+        case .about:
+            let about = UIHostingController(rootView: NavigationStack { AboutLicencesView() })
+            about.modalPresentationStyle = .formSheet
+            canvas.present(about, animated: true)
+        case .libraryItems:
+            AppModel.shared.closeEditor()
+            let shown = await wait(for: {
+                if case .library = AppModel.shared.route { return true }
+                return false
+            })
+            if !shown { problems.append("library did not show") }
         case .pen:
             await openOptions(.pen)
         case .highlighter:

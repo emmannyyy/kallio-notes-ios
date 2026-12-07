@@ -29,7 +29,7 @@ struct BlankNotebookSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Paper")
+                    Text("Style")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(LibraryPalette.muted(scheme))
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
@@ -52,7 +52,8 @@ struct BlankNotebookSheet: View {
             }
             .padding(20)
             .background(LibraryPalette.background(scheme))
-            .navigationTitle("Choose your paper")
+            // Short, so it is not cut between Cancel and Create on a narrow sheet.
+            .navigationTitle("Paper")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -119,8 +120,11 @@ struct BlankNotebookSheet: View {
                 Text(choice.label)
                     .font(.subheadline.weight(selected ? .semibold : .medium))
                     .foregroundStyle(LibraryPalette.text(scheme))
+                    // One line: shrink a little rather than break "Landscape" in two.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 10)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
             .background(LibraryPalette.card(scheme), in: RoundedRectangle(cornerRadius: 10))

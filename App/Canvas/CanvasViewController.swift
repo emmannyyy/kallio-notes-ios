@@ -1154,7 +1154,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     /// Height the reminder strip takes from the canvas. Zero when it is hidden.
     private var missingStripHeight: CGFloat {
-        missingStrip.isHidden ? 0 : MissingPdfStrip.height
+        missingStrip.isHidden ? 0 : MissingPdfStrip.height(forWidth: view.bounds.width)
     }
 
     /// Label on the left, `Choose PDF` and `Dismiss` on the right. With the toolbar hidden the
@@ -1163,7 +1163,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         let bounds = missingStrip.bounds
         guard !missingStrip.isHidden, bounds.height > 0 else { return }
         let trailing: CGFloat = toolbar.isHidden ? 68 : 12
-        let buttonY = (bounds.height - 32) / 2
+        let narrow = bounds.width < MissingPdfStrip.narrowBelow
+        let buttonY = narrow ? bounds.height - 40 : (bounds.height - 32) / 2
         var right = bounds.width - trailing
         if !dismissMissingButton.isHidden {
             dismissMissingButton.frame = CGRect(x: right - 88, y: buttonY, width: 88, height: 32)
@@ -1174,7 +1175,15 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             right -= 124 + 12
         }
         let labelX: CGFloat = 16
-        missingLabel.frame = CGRect(x: labelX, y: 4, width: max(0, right - labelX), height: bounds.height - 8)
+        missingLabel.numberOfLines = narrow ? 3 : 2
+        if narrow {
+            // Text on top across the strip; with no button showing it has the whole height.
+            let buttons = !dismissMissingButton.isHidden || !pickPdfButton.isHidden
+            let height = buttons ? buttonY - 4 : bounds.height - 8
+            missingLabel.frame = CGRect(x: labelX, y: 4, width: max(0, bounds.width - trailing - labelX), height: height)
+        } else {
+            missingLabel.frame = CGRect(x: labelX, y: 4, width: max(0, right - labelX), height: bounds.height - 8)
+        }
     }
 
     private func strokeCounts() -> [Int] {
@@ -2913,3 +2922,26 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 }
 
+
+#if DEBUG
+extension CanvasViewController {
+    /// Screenshot harness (`-xwShow`): notices that only appear when something has gone wrong.
+    func debugShowNotice(_ name: String) {
+        let file = "H2 Economics Prelim 2025 Paper 2 (answers).pdf"
+        switch name {
+        case "missing-strip":
+            missingPdfName = file
+            missingDialogDeferred = true
+            updateMissingBanner()
+        case "missing-dialog":
+            missingPdfName = file
+            updateMissingBanner()
+        case "share-error":
+            showShareError("Couldn’t make the PDF. Check there is free space on this iPad and try again.")
+        default:
+            break
+        }
+        view.setNeedsLayout()
+    }
+}
+#endif

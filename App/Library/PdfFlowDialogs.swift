@@ -61,14 +61,17 @@ struct SamePdfDialog: View {
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 12) {
-                    Spacer()
-                    Button("Start a fresh copy", action: onFreshCopy)
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("same-pdf-fresh")
-                    Button("Continue your notes", action: onContinue)
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("same-pdf-continue")
+                // Side by side while both fit on one line; otherwise stacked, full width.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Spacer()
+                        freshCopyButton(stretched: false)
+                        continueButton(stretched: false)
+                    }
+                    VStack(spacing: 10) {
+                        continueButton(stretched: true)
+                        freshCopyButton(stretched: true)
+                    }
                 }
                 .padding(.top, 6)
             }
@@ -80,5 +83,21 @@ struct SamePdfDialog: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("same-pdf-dialog")
+    }
+
+    private func freshCopyButton(stretched: Bool) -> some View {
+        Button(action: onFreshCopy) {
+            Text("Start a fresh copy").lineLimit(stretched ? nil : 1).frame(maxWidth: stretched ? .infinity : nil)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("same-pdf-fresh")
+    }
+
+    private func continueButton(stretched: Bool) -> some View {
+        Button(action: onContinue) {
+            Text("Continue your notes").lineLimit(stretched ? nil : 1).frame(maxWidth: stretched ? .infinity : nil)
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityIdentifier("same-pdf-continue")
     }
 }

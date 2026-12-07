@@ -23,7 +23,7 @@ final class ShareStatusBanner: UIView {
 
         spinner.hidesWhenStopped = true
         label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.numberOfLines = 2
+        label.numberOfLines = 0
         okButton.setTitle("OK", for: .normal)
         okButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
         okButton.accessibilityIdentifier = "share-error-ok"
@@ -78,7 +78,7 @@ final class ShareStatusBanner: UIView {
         let maxWidth = min(520, max(220, size.width - 32))
         let accessory: CGFloat = showingError ? 52 : 28
         let textMax = max(120, maxWidth - 28 - accessory)
-        let textSize = label.sizeThatFits(CGSize(width: textMax, height: 80))
+        let textSize = label.sizeThatFits(CGSize(width: textMax, height: .greatestFiniteMagnitude))
         let width = min(maxWidth, ceil(textSize.width) + 28 + accessory)
         let height = max(44, ceil(textSize.height) + 20)
         return CGSize(width: width, height: height)
@@ -88,7 +88,7 @@ final class ShareStatusBanner: UIView {
         super.layoutSubviews()
         if showingError {
             let buttonW: CGFloat = 44
-            okButton.frame = CGRect(x: bounds.width - 10 - buttonW, y: (bounds.height - 32) / 2, width: buttonW, height: 32)
+            okButton.frame = CGRect(x: bounds.width - 10 - buttonW, y: (bounds.height - 44) / 2, width: buttonW, height: 44)
             label.frame = CGRect(x: 14, y: 8, width: max(40, okButton.frame.minX - 20), height: bounds.height - 16)
         } else {
             spinner.frame = CGRect(x: 12, y: (bounds.height - 20) / 2, width: 20, height: 20)

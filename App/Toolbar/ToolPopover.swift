@@ -362,7 +362,7 @@ final class ToolPopover: UIView {
             let local = presets.convert(point, from: self)
             if let hit = presets.hitTest(local, with: event), hit !== presets { return hit }
         }
-        return super.hitTest(point, with: event)
+        return snappingToControl(point, hit: super.hitTest(point, with: event))
     }
 
     private func show(_ tool: CanvasTool) {

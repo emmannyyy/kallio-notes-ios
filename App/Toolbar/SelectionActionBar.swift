@@ -1,4 +1,5 @@
 import UIKit
+import XoppCore
 
 /// Copy, cut, paste, duplicate, rotate, recolour, and delete. Sits above the selection,
 /// the same row the web draws as `.selection-actions`.
@@ -68,26 +69,31 @@ final class SelectionActionBar: UIView {
         buttons.first { $0.accessibilityIdentifier == "selection-paste" }?.isEnabled = enabled
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let gap: CGFloat = 4
-        let height: CGFloat = 44
-        var x = gap
-        let y = (bounds.height - height) / 2
-        for button in buttons where !button.isHidden {
-            let width = button.intrinsicContentSize.width + 16
-            button.frame = CGRect(x: x, y: y, width: max(44, width), height: height)
-            x += button.frame.width + gap
-        }
+    private static let gap: CGFloat = 4
+
+    /// Frames for the visible buttons in a bar at most `maxWidth` wide, one row if they fit.
+    private func rows(maxWidth: CGFloat) -> [(UIButton, CGRect)] {
+        let shown = buttons.filter { !$0.isHidden }
+        let frames = wrapRows(
+            widths: shown.map { max(44, $0.intrinsicContentSize.width + 16) },
+            height: 44,
+            maxWidth: maxWidth - Self.gap * 2,
+            spacing: Self.gap,
+            rowSpacing: Self.gap
+        )
+        return zip(shown, frames).map { ($0, $1.offsetBy(dx: Self.gap, dy: Self.gap)) }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for (button, frame) in rows(maxWidth: bounds.width) { button.frame = frame }
+    }
+
+    /// `size.width` is the room there is; zero means the window the bar is in.
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let gap: CGFloat = 4
-        var width = gap
-        for button in buttons where !button.isHidden {
-            width += max(44, button.intrinsicContentSize.width + 16) + gap
-        }
-        return CGSize(width: width, height: 52)
+        let room = size.width > 0 ? size.width : (superview.map { $0.bounds.width - 16 } ?? .greatestFiniteMagnitude)
+        let box = boundingSize(rows(maxWidth: room).map(\.1))
+        return CGSize(width: box.width + Self.gap, height: box.height + Self.gap)
     }
 
     private func make(_ title: String, _ identifier: String, _ action: Selector) -> UIButton {

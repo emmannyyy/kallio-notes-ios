@@ -1,6 +1,13 @@
 import UIKit
 import XoppCore
 
+/// A floating Pencil palette: its 28–36 pt buttons take touches 44 pt wide.
+private final class PaletteView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        snappingToControl(point, hit: super.hitTest(point, with: event))
+    }
+}
+
 /// Pencil double-tap follows `UIPencilInteraction.preferredTapAction`.
 /// A Pencil Pro squeeze shows the tool palette, unless the system action is ignore.
 final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
@@ -168,7 +175,7 @@ final class PencilInteractionController: NSObject, UIPencilInteractionDelegate {
             return nil
         }
         guard let host else { return nil }
-        let palette = UIView(frame: CGRect(x: 24, y: host.safeAreaInsets.top + 56, width: 280, height: 60))
+        let palette = PaletteView(frame: CGRect(x: 24, y: host.safeAreaInsets.top + 56, width: 280, height: 60))
         palette.accessibilityIdentifier = identifier
         palette.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.96)
         palette.layer.cornerRadius = 12

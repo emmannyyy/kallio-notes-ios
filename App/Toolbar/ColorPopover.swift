@@ -46,6 +46,11 @@ final class ColorPopover: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// The swatches are 28 pt: the gaps around them still count.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        snappingToControl(point, hit: super.hitTest(point, with: event))
+    }
+
     /// Reads the recent colours again. Call before showing the palette.
     func reload() {
         let next = RecentColors.all
