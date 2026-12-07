@@ -20,6 +20,8 @@ final class EraserController {
     private let halo = CAShapeLayer()
     private let ring = CAShapeLayer()
     private var gesture: [Edit] = []
+    /// Whether this drag's first sample landed on a tape strip (see `eraseSample`).
+    private var startedOnTape: Bool?
     private var dirty: [Stroke] = []
     private var pageIndex = 0
     private var fromRevision = 0
@@ -44,6 +46,7 @@ final class EraserController {
         isActive = true
         gesture = []
         dirty = []
+        startedOnTape = nil
         flushScheduled = false
         self.pageIndex = pageIndex
         fromRevision = document.pages[pageIndex].revision
@@ -133,9 +136,10 @@ final class EraserController {
     }
 
     private func sample(_ point: CGPoint, document: XoppDocument) {
-        let edits = eraseAt(
+        let edits = eraseSample(
             document, pageIndex: pageIndex, point.x, point.y, width, mode,
-            onlyTool: highlighterOnly ? DrawingTool.highlighter.rawValue : nil
+            onlyTool: highlighterOnly ? DrawingTool.highlighter.rawValue : nil,
+            startedOnTape: &startedOnTape
         )
         guard !edits.isEmpty else { return }
         gesture.append(contentsOf: edits)

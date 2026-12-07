@@ -135,7 +135,7 @@ final class LayerPanel: UIView, UITextFieldDelegate {
     }
 
     private func activeIndex(_ page: Page) -> Int {
-        let fallback = max(0, page.layers.count - 1)
+        let fallback = unchosenLayerIndex(page)
         let index = page.activeLayer ?? fallback
         if index < 0 || index >= page.layers.count { return fallback }
         return index

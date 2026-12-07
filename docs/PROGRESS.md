@@ -860,3 +860,7 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 - **SHP-17**: `shapeTap` (one finger, under 300 ms, Finger draws off, Pen/Highlighter/Shapes) opens the handles without changing the tool; the select recogniser then listens only for contacts on a handle, ink ignores them, a Pencil down elsewhere closes the edit and draws.
 - **Hold-to-snap**: curves are tried before the line check (§5) and a held curve keeps its bend while the end follows the pen.
 - Test hooks (Debug / XW_TEST_HOOKS): `-xwShapeFixture legacy-rect|shots`, replays `hold-triangle` / `hold-curve`, button `debug-save-read` (saves, reads the file back: `savedShapes`, `savedReads`), keys `shapeEdit`, `shapeHints`. UI tests `ShapeEditUITests`; screenshots `ShapeEditScreenshotTests` (needs `TEST_RUNNER_XW_SHOT_TAG`) into `docs/screenshots/shape-edit/`.
+
+## Phase 7: Tape tool removed (TLS-02)
+
+- The iPad app no longer has the Study Tape tool. Strips already in a notebook (strokes on a layer named "Tape") still draw and a finger tap still peeks (not in Read or Select). Select and Eraser remove them (`XoppCore/Edit/TapeLayer.swift`). A page with no chosen layer now edits the layer under a top "Tape" layer.

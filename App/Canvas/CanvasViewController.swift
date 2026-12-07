@@ -67,19 +67,19 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var highlighterStyle: LineStyle = .solid
     var formulaColor = Rgba(r: 0, g: 0, b: 0)
     var inkColor: Rgba {
-        get { editorTool == .tape ? Tape.color : (editorTool == .highlighter ? highlighterColor : penColor) }
+        get { editorTool == .highlighter ? highlighterColor : penColor }
         set {
             if editorTool == .highlighter { highlighterColor = newValue } else { penColor = newValue }
         }
     }
     var inkWidth: Double {
-        get { editorTool == .tape ? Tape.width : (editorTool == .highlighter ? highlighterWidth : penWidth) }
+        get { editorTool == .highlighter ? highlighterWidth : penWidth }
         set {
             if editorTool == .highlighter { highlighterWidth = newValue } else { penWidth = newValue }
         }
     }
     var inkStyle: LineStyle {
-        get { editorTool == .tape ? .solid : (editorTool == .highlighter ? highlighterStyle : penStyle) }
+        get { editorTool == .highlighter ? highlighterStyle : penStyle }
         set {
             if editorTool == .highlighter { highlighterStyle = newValue } else { penStyle = newValue }
         }
@@ -103,14 +103,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     let readCopyButton = UIButton(type: .system)
     let readTap = UITapGestureRecognizer()
     var pickingForAppend = false
-    /// Tape (TLS-02): revealed strips (runtime only), the tool's Remove mode, a press on a strip.
+    /// Strips in an old notebook's "Tape" layer: the peeked ones (runtime only) and the peek tap.
     var tapeRevealed = Set<ObjectIdentifier>()
-    var tapeErase = false
-    var tapeHold: (page: Int, x: Double, y: Double, moved: Bool)?
-    var tapeHoldWork: DispatchWorkItem?
-    var tapeEraseEdits: [Edit] = []
-    /// When the ink path last handled a contact on tape (the finger tap recogniser then skips it).
-    var tapeInkTouchAt: CFTimeInterval = 0
     let tapeTap = UITapGestureRecognizer()
     /// SHP-17: a one-finger tap on a shape while drawing opens its handles (the tool stays).
     let shapeTap = UITapGestureRecognizer()
@@ -2745,6 +2739,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if let index = args.firstIndex(of: "-xwShapeFixture"), args.indices.contains(index + 1) {
             return shapeFixtureDocument(args[index + 1])
         }
+        if args.contains("-xwTapeFixture") {
+            return tapeFixtureDocument()
+        }
         if args.contains("-xwBlank") {
             return blankLinedDocument()
         }
@@ -2794,6 +2791,25 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         if !elements.isEmpty { _ = try? insertElements(doc, pageIndex: 0, elements: elements) }
         return doc
     }
+
+    #if DEBUG || XW_TEST_HOOKS
+    /// UI tests: a notebook as the removed Tape tool left it, then reopened. One ink line under a
+    /// strip on the "Tape" layer, and a second strip with nothing under it. No layer chosen.
+    static func tapeFixtureDocument() -> XoppDocument {
+        let doc = blankLinedDocument()
+        let ink = Rgba(r: 0x33, g: 0x33, b: 0xcc)
+        let tape = Rgba(r: 0x8f, g: 0xa6, b: 0xd6)
+        let line = shapeStroke(.line, Pt(x: 160, y: 200), Pt(x: 360, y: 200), ink, 2.26)
+        _ = try? insertElements(doc, pageIndex: 0, elements: [.stroke(line)])
+        let layer = namedLayer(doc.pages[0], tapeLayerName)
+        let strips = [200.0, 300.0].map { y in
+            Element.stroke(shapeStroke(.line, Pt(x: 150, y: y), Pt(x: 370, y: y), tape, 16))
+        }
+        _ = try? insertElements(doc, pageIndex: 0, elements: strips, preferredLayer: layer)
+        doc.pages[0].activeLayer = nil
+        return doc
+    }
+    #endif
 
     /// UI tests and screenshots: a small mind map near the start and one idea far out.
     static func whiteboardDemoDocument() -> XoppDocument {

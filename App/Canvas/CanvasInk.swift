@@ -11,8 +11,6 @@ enum CanvasInkGesture {
     case edge
     case laser
     case read
-    case tapeHold
-    case tapeErase
 }
 
 extension CanvasViewController {
@@ -66,12 +64,6 @@ extension CanvasViewController {
         }
         toolbar.onTool = { [weak self] tool in
             self?.setEditorTool(tool)
-        }
-        toolbar.onTapeErase = { [weak self] on in
-            guard let self, !self.penDown else { return }
-            self.tapeErase = on
-            self.toolbar.reflect(tapeErase: on)
-            self.publishDebug()
         }
         toolbar.onEraserMode = { [weak self] mode in
             guard let self, !self.penDown else { return }
@@ -673,7 +665,7 @@ extension CanvasViewController {
             return !isChrome(hit)
         }
         switch editorTool {
-        case .pen, .highlighter, .eraser, .shape, .laser, .tape:
+        case .pen, .highlighter, .eraser, .shape, .laser:
             break
         case .select, .text, .latex, .read:
             return false
@@ -735,24 +727,6 @@ extension CanvasViewController {
             if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
             readBegan(screen: touch.preciseLocation(in: wetView))
             return
-        }
-        if editorTool == .tape {
-            let screen = touch.preciseLocation(in: wetView)
-            let point = pagePoint(screen, on: pageView)
-            if tapeErase {
-                inkGesture = .tapeErase
-                tapeEraseEdits = []
-                if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
-                self.anchor = makeAnchor(pageView)
-                tapeEraseSample(pageIndex: pageView.index, x: Double(point.x), y: Double(point.y))
-                return
-            }
-            if beginTapeHold(pageIndex: pageView.index, x: Double(point.x), y: Double(point.y)) {
-                inkGesture = .tapeHold
-                if strokeGesture.state == .began || strokeGesture.state == .changed { setPenDown(true) }
-                self.anchor = makeAnchor(pageView)
-                return
-            }
         }
         if editorTool == .eraser {
             let anchor = StrokeAnchor(
@@ -829,8 +803,7 @@ extension CanvasViewController {
             sample: sample,
             view: InkGeometry.inkView(anchor: anchor),
             clip: InkGeometry.pageClip(anchor: anchor),
-            // Tape is one even width: no fountain pressure.
-            penType: editorTool == .tape ? .ball : penType,
+            penType: penType,
             stabilizer: stabilizerLevel,
             pointer: touch.type == .pencil ? "pen" : (touch.type == .indirectPointer ? "mouse" : "touch")
         )
@@ -847,19 +820,6 @@ extension CanvasViewController {
     private func inkMoved(_ touch: UITouch, _ event: UIEvent) {
         if inkGesture == .read {
             readMoved(screen: touch.preciseLocation(in: wetView))
-            return
-        }
-        if inkGesture == .tapeHold || inkGesture == .tapeErase, let anchor {
-            let points = (event.coalescedTouches(for: touch) ?? [touch]).map { sample in
-                InkGeometry.pagePoint(screen: sample.preciseLocation(in: wetView), anchor: anchor)
-            }
-            for point in points {
-                if inkGesture == .tapeHold {
-                    moveTapeHold(x: Double(point.x), y: Double(point.y))
-                } else {
-                    tapeEraseSample(pageIndex: anchor.pageIndex, x: Double(point.x), y: Double(point.y))
-                }
-            }
             return
         }
         if inkGesture == .laser, let anchor {
@@ -928,16 +888,6 @@ extension CanvasViewController {
     }
 
     private func inkEnded(_ touch: UITouch, _ event: UIEvent) {
-        if inkGesture == .tapeHold || inkGesture == .tapeErase {
-            let hold = inkGesture == .tapeHold
-            inkGesture = .draw
-            setPenDown(false)
-            anchor = nil
-            if hold { endTapeHold() } else { endTapeErase() }
-            applyPendingFingerOff()
-            publishDebug()
-            return
-        }
         if inkGesture == .read {
             inkGesture = .draw
             setPenDown(false)
@@ -1049,8 +999,6 @@ extension CanvasViewController {
         }
         if inkGesture == .ruler { rulerController.endDrag() }
         if inkGesture == .read { readCancelled() }
-        if inkGesture == .tapeHold { cancelTapeHold() }
-        if inkGesture == .tapeErase { endTapeErase() }
         if inkGesture == .shape { shapeTool.cancel() }
         if inkGesture == .edge {
             rulerController.clearLabel()
@@ -1089,14 +1037,10 @@ extension CanvasViewController {
         }
         var drew = false
         var needsTiles = false
-        // Tape goes on the page's "Tape" layer (made on top the first time), web `namedLayer`.
-        let layer = editorTool == .tape && document.pages.indices.contains(pageIndex)
-            ? namedLayer(document.pages[pageIndex], Tape.layerName)
-            : nil
         coordinator.commit(
             pageIndex: pageIndex,
             stroke: stroke,
-            layer: layer,
+            layer: nil,
             append: { [weak self] stroke, layer, fromRevision in
                 guard let self, self.scrollView.pageViews.indices.contains(pageIndex) else {
                     return AppendStrokeResult(committed: false, tileCount: 0, missed: [])
@@ -1525,8 +1469,6 @@ extension CanvasViewController {
             } else {
                 formulaColor = penColor
             }
-        case .tape:
-            drawingTool = .pen
         case .eraser, .select, .text, .shape, .laser, .read:
             break
         }
@@ -1542,6 +1484,8 @@ extension CanvasViewController {
         let style = tool == .highlighter ? highlighterStyle : penStyle
         toolbar.setInk(color: color, width: width, style: style)
         toolbar.reflect(tool: tool, mode: eraser?.mode ?? .stroke)
+        // Select acts on tape strips, so it shows them whole.
+        if tool == .select { hidePeekedTape() }
         selection?.setEnabled(tool == .select)
         if (tool == .read) != !readChip.isHidden {
             readModeChanged()

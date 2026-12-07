@@ -157,7 +157,7 @@ public func addLayer(
             page.activeLayer = 0
         })
     }
-    let current = page.activeLayer ?? page.layers.count - 1
+    let current = page.activeLayer ?? unchosenLayerIndex(page)
     let index = placement == .below ? current : current + 1
     let layer = blankLayer()
     spliceLayers(page, index, 0, [layer])
@@ -295,7 +295,7 @@ public func makeInsertedPage(_ source: Page) throws -> Page {
 public func duplicatePageModel(_ source: Page) throws -> Page {
     let copy = try parsePage(cloneElement(source.node))
     for layer in copy.layers { layer.visible = true }
-    let active = source.activeLayer ?? max(0, copy.layers.count - 1)
+    let active = source.activeLayer ?? unchosenLayerIndex(copy)
     let last = max(0, copy.layers.count - 1)
     copy.activeLayer = max(0, min(active, last))
     return copy
