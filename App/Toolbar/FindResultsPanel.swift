@@ -139,6 +139,14 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
         cell.setImage(imageForPage?(page))
     }
 
+    /// Pages of rows on screen that still show an empty thumbnail (screenshot checks).
+    var pagesWithoutThumbnail: [Int] {
+        table.visibleCells.compactMap { cell in
+            guard let cell = cell as? FindResultCell, !cell.hasImage else { return nil }
+            return cell.page
+        }
+    }
+
     /// The height the content wants, never more than `maxHeight`.
     func height(maxHeight: CGFloat) -> CGFloat {
         let body = rows.isEmpty ? Self.emptyHeight : CGFloat(rows.count) * Self.rowHeight
@@ -172,6 +180,16 @@ final class FindResultsPanel: UIView, UITableViewDataSource, UITableViewDelegate
         return cell
     }
 
+    /// The table prepares some cells before they show: a thumbnail that arrived (or whose render
+    /// was cancelled) in between would never reach the cell, so look again as it appears.
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        guard rows.indices.contains(indexPath.row), let cell = cell as? FindResultCell else { return }
+        let page = rows[indexPath.row].page
+        let image = imageForPage?(page)
+        cell.setImage(image)
+        if image == nil { onNeedImage?(page) }
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: false)
         guard rows.indices.contains(indexPath.row) else { return }
@@ -186,6 +204,8 @@ private final class FindResultCell: UITableViewCell {
     private let snippet = UILabel()
     private let chip = UILabel()
     private var isCurrentRow = false
+    private(set) var page = 0
+    var hasImage: Bool { thumbnail.image != nil }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -250,6 +270,7 @@ private final class FindResultCell: UITableViewCell {
         }
         snippet.attributedText = attributed
         chip.text = row.source.title
+        page = row.page
         setImage(image)
         accessibilityIdentifier = "find-result-\(row.page + 1)"
         accessibilityLabel = "\(name), \(count), \(row.source.title). \(text)"

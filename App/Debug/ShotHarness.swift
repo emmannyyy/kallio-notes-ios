@@ -482,6 +482,7 @@ enum ShotHarness {
         expect(!field.isFirstResponder, "keyboard still up after a row tap")
         let ids = table.visibleCells.compactMap(\.accessibilityIdentifier)
         expect(ids.contains("find-result-2"), "row ids \(ids)")
+        await checkThumbnails(canvas)
     }
 
     /// Open Find, type the query and open the results list, through the real controls.
@@ -534,6 +535,14 @@ enum ShotHarness {
         }
     }
 
+    /// Every row on screen gets its page thumbnail.
+    private static func checkThumbnails(_ canvas: CanvasViewController) async {
+        if canvas.document.isWhiteboard { return }
+        await wait(seconds: 8) { canvas.findResults.pagesWithoutThumbnail.isEmpty }
+        let missing = canvas.findResults.pagesWithoutThumbnail
+        expect(missing.isEmpty, "rows without a thumbnail: pages \(missing.map { $0 + 1 })")
+    }
+
     private static func fact(_ canvas: CanvasViewController, _ key: String) -> Any? {
         canvas.findDebugFacts[key]
     }
@@ -578,6 +587,7 @@ enum ShotHarness {
         let box = fact(canvas, "findCurrentBox") as? [Double] ?? []
         expect(box.count == 4 && box[1] > 300 && box[3] < 360 && box[0] < 80, "highlight box \(box)")
         expect(fact(canvas, "findCurrentVisible") as? Bool == true, "current match is hidden (page 1)")
+        await checkThumbnails(canvas)
         checkFindLayout(canvas)
     }
 
@@ -622,6 +632,7 @@ enum ShotHarness {
         // The keyboard would hide the list in landscape.
         canvas.findBar.field.resignFirstResponder()
         await pause(0.8)
+        await checkThumbnails(canvas)
         checkFindLayout(canvas)
     }
 
