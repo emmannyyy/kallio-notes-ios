@@ -55,6 +55,10 @@ final class FindInkSession {
 
     var isReading: Bool { done < total }
 
+    /// The pages read here (not from the cache) and the seconds they took.
+    var measured: (pages: Int, seconds: Double) { reader?.measured ?? (0, 0) }
+    private var reader: MeasuredRecognizer?
+
     let notebookID: String?
     let space: String
     private let document: XoppDocument
@@ -223,7 +227,9 @@ final class FindInkSession {
     }
 
     private func makeIndexer(_ stored: InkIndex?) -> InkIndexer {
-        let made = InkIndexer(recognizer: Self.recognizer, store: store, preloaded: stored)
+        let reader = MeasuredRecognizer(Self.recognizer)
+        self.reader = reader
+        let made = InkIndexer(recognizer: reader, store: store, preloaded: stored)
         if !pauses.isEmpty { made.pause() }
         made.onProgress = { [weak self] done, total in self?.progressed(done, total) }
         made.onPageReindexed = { [weak self] index in

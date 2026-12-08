@@ -20,6 +20,16 @@ public struct FindIndexLocation: Sendable {
         InkIndexStore(directory: directory(space: space), notebookID: notebookID)
     }
 
+    /// Words read from scanned PDFs, one file per PDF (by its hash), shared by every notebook
+    /// that uses the PDF: never removed with a notebook.
+    public var scans: URL {
+        root.appendingPathComponent(uiTest ? Self.testPrefix + "pdf" : "pdf", isDirectory: true)
+    }
+
+    public func removeScans() {
+        try? FileManager.default.removeItem(at: scans)
+    }
+
     /// For a deleted account: what was read from its notebooks goes with it.
     public func removeSpace(_ space: String) {
         try? FileManager.default.removeItem(at: directory(space: space))

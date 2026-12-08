@@ -1208,6 +1208,7 @@ extension CanvasViewController {
         penDown = down
         // No page is started on while the nib is down.
         findInk?.setPaused(.pen, down)
+        findScan?.setPaused(.pen, down)
         scrollView.panGestureRecognizer.isEnabled = !down
         scrollView.pinchGestureRecognizer?.isEnabled = !down
     }

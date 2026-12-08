@@ -891,3 +891,10 @@ Contract: kallio-qa `specs/shape-edit-handles.md` (strict §1.2 detection, conic
 - Find: handwriting matches (matched off the main thread) with the `Handwriting` filter, "Reading handwriting… N of M pages", and live updates at most twice a second.
 - `-xwHandwriting 2|50` opens the synthetic handwriting notebook (Debug only; `handwriting.xopp` is excluded from Release). Harness screens `find-ink`, `find-ink-progress`, `find-ink-waiting`, `find-ink-timing`.
 
+## Phase 7: Find stage 3b, scanned PDFs (FND-09)
+
+- A notebook with a PDF background has a `FindScanSession` (`ScanIndexer`): PDF pages with no text layer are read in the background, nearest the one in view, cached per PDF hash in `Library/Caches/FindIndex/pdf` (shared; never removed with a notebook, removed on account deletion). Same pen / background pauses; a replaced PDF gets a new session.
+- Scan hits are found under `Text` with a `Scan` chip; "Reading scanned pages… N of M". The old "This PDF is a scan" hint is gone.
+- Debug builds only: the Latency HUD has two Find lines (pages read, time to all read, ms a page, last search).
+- `-xwPdfScan <pages>` opens a scanned PDF (page 1 keeps text). Harness screens `find-scan`, `find-scan-progress`, `find-scan-timing`, `find-hud`.
+

@@ -1,8 +1,8 @@
 import XCTest
 
-/// FND-01..08: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
+/// FND-01..09: Find in the document (web `FindBar`): PDF text and typed text, next / previous,
 /// highlights that stay while inking, Esc / ✕ closes; the toolbar button, the results list, the
-/// source filter, and handwriting.
+/// source filter, handwriting, and scanned PDF pages.
 final class FindTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -111,9 +111,11 @@ final class FindTests: XCTestCase {
         let box = (QAHelpers.json(debug.label)["findCurrentBox"] as? [Double]) ?? []
         XCTAssertEqual(box.first ?? -1, 90, accuracy: 2, debug.label)
         XCTAssertEqual(status(app), "1 of 1")
-        let hint = app.staticTexts["find-hint"]
-        XCTAssertTrue(hint.waitForExistence(timeout: 5))
-        XCTAssertEqual(hint.label, "This PDF is a scan; only your own notes can be searched.")
+        // The two blank scanned pages are read, then the reading line goes.
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 90) { report in
+            QAHelpers.intValue(report, "findScanTotal") == 2 && QAHelpers.intValue(report, "findScanDone") == 2
+        }, debug.label)
+        XCTAssertFalse(app.staticTexts["find-hint"].exists && app.staticTexts["find-hint"].isHittable)
 
         // Undo the note: the match goes with it.
         app.buttons["find-close"].tap()
@@ -278,6 +280,37 @@ final class FindTests: XCTestCase {
             QAHelpers.intValue(report, "findInkDone") == 50 && (self.countBySource(report)["handwriting"] ?? 0) >= 50
         }, debug.label)
         XCTAssertFalse(hint.exists && hint.isHittable, "the reading line stayed")
+    }
+
+    func testFND09_ScannedPagesAreFoundUnderText() {
+        // Page 1 has a text layer; pages 2-4 are pictures.
+        let (app, debug) = QAHelpers.launchCanvas(blank: false, extra: ["-xwPdfScan", "4"])
+        XCTAssertTrue(QAHelpers.waitUntil(debug, timeout: 90) { report in
+            QAHelpers.intValue(report, "findScanTotal") == 3 && QAHelpers.intValue(report, "findScanDone") == 3
+        }, debug.label)
+        app.buttons["toolbar-find"].tap()
+        let field = app.textFields["find-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("momentum")
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            self.countBySource(report) == ["pdf": 1, "scan": 3] && report["findCurrentVisible"] as? Bool == true
+        }, debug.label)
+        app.buttons["find-results-toggle"].tap()
+        let filter = app.segmentedControls["find-source"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        XCTAssertTrue(row(app, 3).label.contains(", Scan."), row(app, 3).label)
+        filter.buttons["Text"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 4 }, debug.label)
+        filter.buttons["Handwriting"].tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { QAHelpers.intValue($0, "findCount") == 0 }, debug.label)
+        filter.buttons["All"].tap()
+        row(app, 3).tap()
+        XCTAssertTrue(QAHelpers.waitUntil(debug) { report in
+            QAHelpers.intValue(report, "findCurrentPage") == 2 && report["findCurrentVisible"] as? Bool == true
+        }, debug.label)
+        // The highlight sits over the picture's second line.
+        let box = (QAHelpers.json(debug.label)["findCurrentBox"] as? [Double]) ?? []
+        XCTAssertTrue(box.count == 4 && box[0] < 80 && box[1] > 135 && box[3] < 172, debug.label)
     }
 }
 
