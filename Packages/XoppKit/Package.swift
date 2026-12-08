@@ -41,7 +41,7 @@ let package = Package(
         ),
         .target(
             name: "XoppSync",
-            dependencies: ["XoppCore"]
+            dependencies: ["XoppCore", "KallioKit"]
         ),
         .target(
             name: "XoppFind",
@@ -90,7 +90,7 @@ let package = Package(
         ),
         .testTarget(
             name: "XoppSyncTests",
-            dependencies: ["XoppSync", "XoppCore"],
+            dependencies: ["XoppSync", "XoppCore", "XoppKallio"],
             path: "Tests/XoppSyncTests"
         ),
         .testTarget(
@@ -111,7 +111,7 @@ let package = Package(
         ),
         .testTarget(
             name: "XoppKallioTests",
-            dependencies: ["XoppKallio", "XoppCore", "KallioKit", "XoppRender", "XoppLatex"],
+            dependencies: ["XoppKallio", "XoppCore", "KallioKit", "XoppRender", "XoppLatex", "XoppSync"],
             path: "Tests/XoppKallioTests",
             resources: [.copy("Fixtures")]
         ),
