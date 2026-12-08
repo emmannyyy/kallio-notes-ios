@@ -664,7 +664,8 @@ public func strokeWithShape(_ stroke: Stroke, _ shape: EditableShape) -> Stroke 
         dashes: stroke.dashes,
         fn: stroke.fn,
         ts: stroke.ts,
-        kshape: shape.kind.rawValue
+        kshape: shape.kind.rawValue,
+        id: stroke.id
     )
 }
 

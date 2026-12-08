@@ -160,7 +160,8 @@ public func imagePixelSize(_ box: ImageBox) -> (w: Double, h: Double)? {
     if let legacy = box.legacy, let w = legacy.naturalWidth, let h = legacy.naturalHeight, w > 0, h > 0 {
         return (w, h)
     }
-    guard !box.payload.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+    // A provided payload is already bytes: no base64 round trip.
+    guard box.payload.isProvided || !box.payload.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           let bytes = box.payload.decodedData() else { return nil }
     if let png = pngSize(bytes) { return (Double(png.w), Double(png.h)) }
     if let jpeg = jpegSize(bytes) { return (Double(jpeg.w), Double(jpeg.h)) }

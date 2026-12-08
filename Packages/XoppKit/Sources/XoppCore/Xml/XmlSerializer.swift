@@ -76,7 +76,7 @@ public func serializeXml(_ document: XmlDocument) -> Data {
     return data
 }
 
-func serializeElement(_ element: XmlElement) -> Data {
+public func serializeElement(_ element: XmlElement) -> Data {
     var data = Data()
     writeNode(.element(element), to: &data, pages: nil)
     return data

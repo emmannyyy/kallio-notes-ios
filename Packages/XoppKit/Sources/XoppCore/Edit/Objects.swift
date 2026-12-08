@@ -32,7 +32,8 @@ public func createTexImage(
     cssHeight: Double,
     pngWidth: Double,
     pngHeight: Double,
-    png: Data
+    png: Data,
+    id: UInt64 = newElementId()
 ) -> Element {
     .image(ImageBox(
         kind: .teximage,
@@ -46,7 +47,8 @@ public func createTexImage(
             naturalHeight: pngHeight
         ),
         payload: PayloadRef(XmlText(png.base64EncodedString())),
-        latex: latex
+        latex: latex,
+        id: id
     ))
 }
 
@@ -75,9 +77,10 @@ public func cappedImagePixels(width: Int, height: Int, maxEdge: Int = 2400) -> (
 
 /// Whether any text box in the document has a wrap width (newer Xournal++ files). TXT-05: only
 /// such files get a new box's `wrap` attribute; elsewhere the wraps are baked in as newlines.
+/// Only loaded pages are looked at, so asking does not load a lazy notebook.
 public func usesWrap(_ document: XoppDocument) -> Bool {
     document.pages.contains { page in
-        page.layers.contains { layer in
+        page.isLoaded && page.layers.contains { layer in
             layer.elements.contains { element in
                 if case .text(let box) = element { return box.wrap != nil }
                 return false
@@ -101,7 +104,8 @@ public func revisedText(_ existing: TextBox, text: String, font: String, size: D
         justify: existing.justify,
         url: existing.url,
         fn: existing.fn,
-        ts: existing.ts
+        ts: existing.ts,
+        id: existing.id
     ))
 }
 
@@ -121,6 +125,7 @@ public func revisedText(_ existing: TextBox, text: String, font: String, size: D
         justify: existing.justify,
         url: existing.url,
         fn: existing.fn,
-        ts: existing.ts
+        ts: existing.ts,
+        id: existing.id
     ))
 }
