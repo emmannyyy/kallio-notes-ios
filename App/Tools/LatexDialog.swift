@@ -1,3 +1,4 @@
+import KallioEditor
 import UIKit
 import XoppCore
 import XoppLatex
@@ -16,9 +17,7 @@ final class LatexDialog: UIView, UITextViewDelegate {
     static let maxPreviewZoom: CGFloat = 2
 
     private static let danger = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0xff / 255, green: 0x6b / 255, blue: 0x6b / 255, alpha: 1)
-            : UIColor(red: 0xc4 / 255, green: 0x37 / 255, blue: 0x37 / 255, alpha: 1)
+        BarChrome.uiColor(KallioPalette.danger.rgba(dark: traits.userInterfaceStyle == .dark))
     }
 
     private let dim = UIView()

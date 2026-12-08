@@ -4,25 +4,25 @@ import XoppRender
 
 /// Pen-up: model edit (revision + 1) → append into tiles → clear the wet overlay, one transaction.
 /// If the stroke cannot be appended, the caller re-renders the crossed tiles and keeps the overlay until they land.
-final class CommitCoordinator {
-    private(set) var history: History
+public final class CommitCoordinator {
+    public private(set) var history: History
     private var document: XoppDocument
     private var publishedUndo = false
     private var publishedRedo = false
-    var onHistory: ((Bool, Bool) -> Void)?
-    var onEdit: (() -> Void)?
+    public var onHistory: ((Bool, Bool) -> Void)?
+    public var onEdit: (() -> Void)?
 
-    init(document: XoppDocument, history: History? = nil) {
+    public init(document: XoppDocument, history: History? = nil) {
         self.document = document
         self.history = history ?? History()
     }
 
-    var undoCount: Int { history.undoCount }
-    var redoCount: Int { history.redoCount }
-    var canUndo: Bool { history.canUndo }
-    var canRedo: Bool { history.canRedo }
+    public var undoCount: Int { history.undoCount }
+    public var redoCount: Int { history.redoCount }
+    public var canUndo: Bool { history.canUndo }
+    public var canRedo: Bool { history.canRedo }
 
-    func reset(document: XoppDocument) {
+    public func reset(document: XoppDocument) {
         self.document = document
         let wasUndo = publishedUndo
         let wasRedo = publishedRedo
@@ -34,18 +34,18 @@ final class CommitCoordinator {
         }
     }
 
-    func peekUndoStrokes() -> [(page: Int, layer: Int, stroke: Stroke)] {
+    public func peekUndoStrokes() -> [(page: Int, layer: Int, stroke: Stroke)] {
         strokes(in: history.peekUndoEdits())
     }
 
-    func peekRedoStrokes() -> [(page: Int, layer: Int, stroke: Stroke)] {
+    public func peekRedoStrokes() -> [(page: Int, layer: Int, stroke: Stroke)] {
         strokes(in: history.peekRedoEdits())
     }
 
     /// `append` runs after the stroke is in the model. The third value is the page revision
     /// from before the insert. `renderNow` paints up to four tiles on this thread.
     /// `holdWet` keeps the overlay for tiles that will arrive later.
-    func commit(
+    public func commit(
         pageIndex: Int,
         stroke: Stroke,
         layer: Int? = nil,
@@ -84,7 +84,7 @@ final class CommitCoordinator {
         onEdit?()
     }
 
-    func push(_ edits: [Edit]) {
+    public func push(_ edits: [Edit]) {
         history.push(edits)
         publishHistory()
         onEdit?()
@@ -92,14 +92,14 @@ final class CommitCoordinator {
 
     /// Page and layer edits. Goes through the same publish as an element edit, so the
     /// Undo button tracks the last structural step.
-    func pushStructure(_ step: StructureStep, pages: [Int]) {
+    public func pushStructure(_ step: StructureStep, pages: [Int]) {
         history.pushStructure(step, document: document, pages: pages)
         publishHistory()
         onEdit?()
     }
 
     @discardableResult
-    func undo() -> [Int] {
+    public func undo() -> [Int] {
         let pages = history.undo(document)
         publishHistory()
         onEdit?()
@@ -107,7 +107,7 @@ final class CommitCoordinator {
     }
 
     @discardableResult
-    func redo() -> [Int] {
+    public func redo() -> [Int] {
         let pages = history.redo(document)
         publishHistory()
         onEdit?()

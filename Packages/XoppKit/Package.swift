@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "XoppLatex", targets: ["XoppLatex"]),
         .library(name: "XoppSync", targets: ["XoppSync"]),
         .library(name: "XoppFind", targets: ["XoppFind"]),
+        .library(name: "KallioEditor", targets: ["KallioEditor"]),
     ],
     dependencies: [
         .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.7.3"),
@@ -44,12 +45,22 @@ let package = Package(
             name: "XoppFind",
             dependencies: ["XoppCore", "XoppRender"]
         ),
+        // Platform-neutral editor logic shared by the iPad and Mac apps.
+        .target(
+            name: "KallioEditor",
+            dependencies: ["XoppCore", "XoppRender"]
+        ),
+        .testTarget(
+            name: "KallioEditorTests",
+            dependencies: ["KallioEditor", "XoppCore", "XoppRender"],
+            path: "Tests/KallioEditorTests"
+        ),
         .testTarget(
             name: "XoppCoreTests",
             // XoppRender is for FixtureGenerator's reference renders.
             dependencies: ["XoppCore", "XoppRender"],
             path: "Tests",
-            exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests", "XoppFindTests"],
+            exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests", "XoppFindTests", "KallioEditorTests"],
             sources: ["XoppCoreTests"],
             resources: [
                 .copy("Fixtures"),

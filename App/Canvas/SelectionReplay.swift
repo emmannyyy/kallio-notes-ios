@@ -1,4 +1,5 @@
 #if DEBUG
+import KallioEditor
 import UIKit
 import XoppCore
 

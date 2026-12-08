@@ -1,3 +1,4 @@
+import KallioEditor
 import UIKit
 import XoppCore
 

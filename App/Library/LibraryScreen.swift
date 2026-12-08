@@ -303,7 +303,7 @@ struct LibraryScreen: View {
                 Button { toggleSelecting() } label: {
                     pill {
                         if iconOnly && !store.selecting {
-                            KallioGlyph(icon: .select, size: 18)
+                            KallioGlyph(icon: .selectItems, size: 18)
                         } else {
                             Text(store.selecting ? "Done" : "Select")
                                 .font(.subheadline.weight(.medium))

@@ -6,22 +6,32 @@ import XoppRender
 /// One serial queue for previews and tiles. The newest high-priority job runs first.
 /// A superseded job is dropped, including one that already started: the caller checks `isCurrent`.
 /// Each tile render makes one `BitmapContext` here and drops it before the image is delivered.
-final class PageRasterizer {
-    static let tileBudgetBytes = 128 * 1024 * 1024
-    static let previewBudgetBytes = 60 * 1024 * 1024
+public final class PageRasterizer {
+    public static let tileBudgetBytes = 128 * 1024 * 1024
+    public static let previewBudgetBytes = 60 * 1024 * 1024
 
-    struct TileKey: Hashable {
-        var page: Int
-        var column: Int
-        var row: Int
-        var scaleKey: Int
-        var revision: Int
+    public struct TileKey: Hashable {
+        public var page: Int
+        public var column: Int
+        public var row: Int
+        public var scaleKey: Int
+        public var revision: Int
         /// Backdrop generation. Changes when a PDF is attached or the store is cleared.
-        var backdrop: Int
+        public var backdrop: Int
         /// Page-list generation. A delete or move must not reuse another page's tiles.
-        var structure: Int
+        public var structure: Int
 
-        var id: String {
+        public init(page: Int, column: Int, row: Int, scaleKey: Int, revision: Int, backdrop: Int, structure: Int) {
+            self.page = page
+            self.column = column
+            self.row = row
+            self.scaleKey = scaleKey
+            self.revision = revision
+            self.backdrop = backdrop
+            self.structure = structure
+        }
+
+        public var id: String {
             TileCacheIdentity.id(
                 page: page,
                 column: column,
@@ -33,7 +43,7 @@ final class PageRasterizer {
             )
         }
 
-        static func scaleKey(for scale: Double) -> Int {
+        public static func scaleKey(for scale: Double) -> Int {
             Int((scale * 1000).rounded())
         }
     }
@@ -47,11 +57,13 @@ final class PageRasterizer {
     private var pumping = false
     private var sequence = 0
     /// Fired on the main thread once a job has landed and nothing else is queued.
-    var onBecameIdle: (() -> Void)?
-    var pdfDocument: PdfDocumentHandle?
-    let images = ImageCache()
-    var assets = PdfAssetBag()
-    let backdrops = BackdropStore()
+    public var onBecameIdle: (() -> Void)?
+    public var pdfDocument: PdfDocumentHandle?
+    public let images = ImageCache()
+    public var assets = PdfAssetBag()
+    public let backdrops = BackdropStore()
+
+    public init() {}
 
     private final class Job {
         let id: String
@@ -72,7 +84,7 @@ final class PageRasterizer {
     /// `isCurrent` is false once a newer job for the same id, or a cancel, has landed.
     /// `finishOnMain` clears `running` on the main thread and then runs the body, so a
     /// scroll cannot enqueue a second copy of a tile whose bitmap is still in flight.
-    func enqueue(
+    public func enqueue(
         id: String,
         priority: Int,
         work: @escaping (
@@ -115,13 +127,13 @@ final class PageRasterizer {
     }
 
     /// No queued tile or preview, and nothing waiting to land on the main thread.
-    var isIdle: Bool {
+    public var isIdle: Bool {
         lock.lock()
         defer { lock.unlock() }
         return pending.isEmpty && running.isEmpty
     }
 
-    func hasCurrentJob(id: String) -> Bool {
+    public func hasCurrentJob(id: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard let token = tokens[id] else { return false }
@@ -131,7 +143,7 @@ final class PageRasterizer {
 
     /// Drop queued work whose id is not in `keep`, and forget those ids so the map cannot grow
     /// with every tile a long PDF has ever asked for. An in-flight job's token no longer matches.
-    func cancel(idsNotIn keep: Set<String>) {
+    public func cancel(idsNotIn keep: Set<String>) {
         lock.lock()
         pending.removeAll { !keep.contains($0.id) }
         for id in tokens.keys where !keep.contains(id) {
@@ -141,7 +153,7 @@ final class PageRasterizer {
     }
 
     /// Drop one queued preview or tile. An in-flight job's token no longer matches, so it does not land.
-    func cancel(id: String) {
+    public func cancel(id: String) {
         lock.lock()
         pending.removeAll { $0.id == id }
         tokens.removeValue(forKey: id)
@@ -150,7 +162,7 @@ final class PageRasterizer {
 
     /// Drop every tile job for one page. A selection lift does this so a job already
     /// queued at the same revision cannot paint the ink back under the sprite.
-    func cancelPage(_ page: Int) {
+    public func cancelPage(_ page: Int) {
         let prefix = "t.\(page)."
         lock.lock()
         pending.removeAll { $0.id.hasPrefix(prefix) }
@@ -160,14 +172,14 @@ final class PageRasterizer {
         lock.unlock()
     }
 
-    func cancelAll() {
+    public func cancelAll() {
         lock.lock()
         pending.removeAll()
         tokens.removeAll()
         lock.unlock()
     }
 
-    func renderTile(
+    public func renderTile(
         key: TileKey,
         snapshot: PageSnapshot,
         region: CGRect,
@@ -214,7 +226,7 @@ final class PageRasterizer {
 
     /// The tile paint, on the caller's thread. Used when pen-up has to fill at most four tiles
     /// before the wet overlay can be cleared. Lined pages do not touch the PDF cache.
-    func renderTileImage(
+    public func renderTileImage(
         snapshot: PageSnapshot,
         page: Int,
         region: CGRect,
@@ -249,7 +261,7 @@ final class PageRasterizer {
         return image
     }
 
-    func renderPreview(
+    public func renderPreview(
         page: Int,
         snapshot: PageSnapshot,
         pixelWidth: Int,
@@ -295,7 +307,7 @@ final class PageRasterizer {
         }
     }
 
-    func previewID(page: Int, revision: Int, backdrop: Int, structure: Int) -> String {
+    public func previewID(page: Int, revision: Int, backdrop: Int, structure: Int) -> String {
         "p.\(page).\(revision).b\(backdrop).s\(structure)"
     }
 

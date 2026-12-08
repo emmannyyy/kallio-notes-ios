@@ -1,23 +1,9 @@
+import KallioEditor
 import QuartzCore
 import UIKit
 import os
 import XoppCore
 import XoppRender
-
-/// What the input pipeline asks the overlay to do. The view is the only implementor.
-protocol WetInkSurface: AnyObject {
-    var canvasWidth: Int { get }
-    var canvasHeight: Int { get }
-    /// One dirty rectangle, in overlay pixels. The pipeline calls this once per touch delivery.
-    func invalidatePixels(_ rect: CGRect)
-    func setHighlighterCompositing(_ on: Bool)
-    /// True when a dirty rectangle is still waiting to be cleared or is on screen.
-    var hasInk: Bool { get }
-    /// Drop the overlay's ink box. The backing store stays. Tiles already show the stroke.
-    func clearInk()
-    /// Paint the current ink into a sibling layer so a new stroke can use a clean overlay.
-    func handOff(render: (CGContext, CGRect) -> Void)
-}
 
 /// `display()` covers the backing-store copy as well as `draw(_:)`.
 final class WetInkLayer: CALayer {
