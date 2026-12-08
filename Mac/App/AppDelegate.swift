@@ -9,12 +9,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         LaunchArgs.runSmokeIfRequested()
         #endif
+        Bench.runIfRequested()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        // The smoke run and the unit tests open their own documents; an untitled
-        // window at launch would only add a window to the smoke line.
+        // The smoke run, the benchmark and the unit tests open their own documents; an
+        // untitled window at launch would only add a window to the smoke line.
         LaunchArgs.smokePath == nil
+            && LaunchArgs.benchPath == nil
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
 

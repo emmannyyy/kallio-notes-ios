@@ -45,6 +45,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         super.init(window: window)
         window.delegate = self
+        editorViewController.loadViewIfNeeded()
+        window.initialFirstResponder = editorViewController.canvasViewController.documentView
     }
 
     @available(*, unavailable)
@@ -57,6 +59,26 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         didSet {
             editorViewController.notebook = document as? NotebookDocument
         }
+    }
+
+    /// Zoom and page items work wherever the focus is, a sidebar included.
+    private static let canvasActions: Set<Selector> = [
+        #selector(CanvasViewController.zoomIn(_:)),
+        #selector(CanvasViewController.zoomOut(_:)),
+        #selector(CanvasViewController.zoomActualSize(_:)),
+        #selector(CanvasViewController.zoomFitWidth(_:)),
+        #selector(CanvasViewController.nextPage(_:)),
+        #selector(CanvasViewController.previousPage(_:)),
+        #selector(CanvasViewController.firstPage(_:)),
+        #selector(CanvasViewController.lastPage(_:)),
+        #selector(CanvasViewController.goToPage(_:)),
+    ]
+
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        if Self.canvasActions.contains(action) {
+            return editorViewController.canvasViewController
+        }
+        return super.supplementalTarget(forAction: action, sender: sender)
     }
 
     override func windowTitle(forDocumentDisplayName displayName: String) -> String {
