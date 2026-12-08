@@ -99,6 +99,8 @@ private final class BenchRun {
         guard let window = controller.window else { return finish() }
         window.setFrameAutosaveName("")
         window.tabbingMode = .disallowed
+        // The same canvas size on every machine, whatever the user left the Notes panel at.
+        controller.notesItem.isCollapsed = true
         let origin = NSScreen.main?.visibleFrame.origin ?? .zero
         window.setFrame(NSRect(x: origin.x, y: origin.y, width: 1440, height: 900), display: true)
         NSApp.setActivationPolicy(.regular)
