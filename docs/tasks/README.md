@@ -15,3 +15,11 @@ needs it).
 | 002 | Mac target and app shell | DeepSeek V4.1 Flash | |
 | 003 | Mac canvas: tiles, zoom, scroll, bench | Sonnet 5.5 (hard: rendering) | |
 | 006 | Mac Notes panel | DeepSeek V4.1 Flash | |
+
+Cards `1xx-kallio-*` belong to Phase 9 Lead F (the `.kallio` format, modules `KallioKit` and `XoppKallio`). Spec:
+`kallio-qa/specs/kallio-format.md`. Rules pasted into every card: [1xx-RULES.md](1xx-RULES.md).
+
+| Card | Topic | Model | First review |
+|---|---|---|---|
+| 101 | [ZIP container](101-kallio-zip.md) | DeepSeek V4.1 Flash | |
+| 102 | [Page codec and manifest](102-kallio-codec.md) | DeepSeek V4.1 Flash | |
