@@ -33,7 +33,7 @@ enum InkDemo {
         let canvas = editor.canvasViewController
         let state = editor.state
         // The demo's pen settings are not the user's: put theirs back before quitting.
-        let saved = (type: state.penType, color: state.penColor, width: state.penWidth)
+        let saved = (type: state.penType, color: state.penColor, width: state.penWidth, highlight: state.highlighterWidth)
         state.penColor = Rgba(r: 0x33, g: 0x33, b: 0xcc)
 
         func after(_ seconds: Double, _ body: @escaping () -> Void) {
@@ -62,6 +62,7 @@ enum InkDemo {
             state.penType = saved.type
             state.penColor = saved.color
             state.penWidth = saved.width
+            state.highlighterWidth = saved.highlight
             print("KALLIO_INKDEMO \(ok ? "ok" : "fail") \(path)")
             fflush(stdout)
             notebook.updateChangeCount(.changeCleared)
