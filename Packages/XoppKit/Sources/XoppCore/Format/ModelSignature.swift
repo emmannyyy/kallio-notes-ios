@@ -173,6 +173,7 @@ private func signatureLegacy(_ frame: LegacyFrame) -> JSONValue {
 /// Joined payload characters. Reads source bytes into the returned string and does not
 /// write them back onto a range node.
 private func payloadCharacters(_ payload: PayloadRef) -> String {
+    if payload.isProvided { return payload.text }
     if payload.textNodes.isEmpty { return "" }
     if payload.textNodes.count == 1 { return payload.textNodes[0].copiedCharacters() }
     return payload.textNodes.map { $0.copiedCharacters() }.joined()

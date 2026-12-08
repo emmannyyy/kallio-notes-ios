@@ -371,11 +371,11 @@ public func milestoneStrokes(page index: Int) -> [Stroke] {
 }
 
 /// At most 5 decimal places, the way `create.ts` `num` writes a page size.
-func roundedPageSize(_ n: Double) -> Double {
+public func roundedPageSize(_ n: Double) -> Double {
     (n * 100_000).rounded() / 100_000
 }
 
-func formatCreateNumber(_ n: Double) -> String {
+public func formatCreateNumber(_ n: Double) -> String {
     let rounded = roundedPageSize(n)
     var s = String(format: "%.10f", locale: Locale(identifier: "en_US_POSIX"), rounded)
     if s.contains(".") {

@@ -167,7 +167,11 @@ private func imageGeometryAttrs(_ box: ImageBox) -> [XmlAttr] {
 
 /// The payload's own text nodes, cloned. Never reads `.text`: a source range stays a range,
 /// and several ranges are written one after another (the same bytes as one joined string).
+/// A provided payload has no nodes, so its base64 is written.
 private func payloadNodes(_ payload: PayloadRef) -> [XmlNode] {
+    if payload.isProvided {
+        return [.text(XmlText(payload.text))]
+    }
     if payload.textNodes.isEmpty {
         return [.text(XmlText(""))]
     }

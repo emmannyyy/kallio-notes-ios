@@ -71,6 +71,8 @@ public final class Stroke: Equatable, Sendable {
     public let kshape: String?
     /// Point box, computed once in `init`. Empty strokes have none.
     public let bounds: StrokeBounds?
+    /// Kept when the stroke is moved or restyled, new when it is copied or cut. Not part of `==`.
+    public let id: UInt64
 
     public init(
         tool: String,
@@ -82,8 +84,10 @@ public final class Stroke: Equatable, Sendable {
         dashes: [Double] = [],
         fn: String? = nil,
         ts: String? = nil,
-        kshape: String? = nil
+        kshape: String? = nil,
+        id: UInt64 = newElementId()
     ) {
+        self.id = id
         self.tool = tool
         self.color = color
         self.width = width
@@ -145,6 +149,7 @@ public final class TextBox: Sendable {
     public let url: String?
     public let fn: String?
     public let ts: String?
+    public let id: UInt64
 
     public init(
         kind: TextKind,
@@ -158,8 +163,10 @@ public final class TextBox: Sendable {
         justify: Bool = false,
         url: String? = nil,
         fn: String? = nil,
-        ts: String? = nil
+        ts: String? = nil,
+        id: UInt64 = newElementId()
     ) {
+        self.id = id
         self.kind = kind
         self.font = font
         self.size = size
@@ -206,19 +213,33 @@ public struct LegacyFrame: Hashable, Sendable {
 public final class PayloadRef: @unchecked Sendable {
     /// Direct text children, in order. Empty when the image has no inline payload.
     public let textNodes: [XmlText]
+    private let provider: (@Sendable () -> Data?)?
 
     public init(_ textNode: XmlText) {
         self.textNodes = [textNode]
+        self.provider = nil
     }
 
     public init(textNodes: [XmlText]) {
         self.textNodes = textNodes
+        self.provider = nil
     }
+
+    /// A payload whose bytes come from elsewhere (a `.kallio` asset). `textNodes` is empty.
+    /// The provider is called on every read; the caller caches.
+    public init(provider: @escaping @Sendable () -> Data?) {
+        self.textNodes = []
+        self.provider = provider
+    }
+
+    /// True when made with `init(provider:)`.
+    public var isProvided: Bool { provider != nil }
 
     public var textNode: XmlText? { textNodes.first }
 
     /// Joined payload, whitespace preserved. Does not cache a copy on a source range.
     public var text: String {
+        if let provider { return provider()?.base64EncodedString() ?? "" }
         if textNodes.count == 1 { return textNodes[0].text }
         if textNodes.isEmpty { return "" }
         return textNodes.map(\.text).joined()
@@ -227,6 +248,7 @@ public final class PayloadRef: @unchecked Sendable {
     /// Base64-decoded payload. A source range is decoded from those bytes
     /// (whitespace skipped) and is not copied into a `String`.
     public func decodedData() -> Data? {
+        if let provider { return provider() ?? Data() }
         if textNodes.isEmpty { return Data() }
         if textNodes.count == 1, textNodes[0].holdsSourceRange {
             return textNodes[0].withSourceBytes { buffer in
@@ -272,6 +294,7 @@ public final class ImageBox: Sendable {
     public let payload: PayloadRef
     public let latex: String?
     public let attachment: String?
+    public let id: UInt64
 
     public init(
         kind: ImageKind,
@@ -279,8 +302,10 @@ public final class ImageBox: Sendable {
         legacy: LegacyFrame?,
         payload: PayloadRef,
         latex: String? = nil,
-        attachment: String? = nil
+        attachment: String? = nil,
+        id: UInt64 = newElementId()
     ) {
+        self.id = id
         self.kind = kind
         self.matrix = matrix
         self.legacy = legacy
@@ -312,5 +337,68 @@ public enum Element {
     public var stroke: Stroke? {
         if case .stroke(let stroke) = self { return stroke }
         return nil
+    }
+
+    /// The element's id; nil for `.unknown`.
+    public var id: UInt64? {
+        switch self {
+        case .stroke(let stroke):
+            return stroke.id
+        case .text(let box):
+            return box.id
+        case .image(let box):
+            return box.id
+        case .unknown:
+            return nil
+        }
+    }
+
+    /// The same element with another id (a new object with every other field equal).
+    /// `.unknown` is returned as is.
+    public func withId(_ id: UInt64) -> Element {
+        switch self {
+        case .stroke(let stroke):
+            return .stroke(Stroke(
+                tool: stroke.tool,
+                color: stroke.color,
+                width: stroke.width,
+                points: stroke.points,
+                fill: stroke.fill,
+                cap: stroke.cap,
+                dashes: stroke.dashes,
+                fn: stroke.fn,
+                ts: stroke.ts,
+                kshape: stroke.kshape,
+                id: id
+            ))
+        case .text(let box):
+            return .text(TextBox(
+                kind: box.kind,
+                font: box.font,
+                size: box.size,
+                color: box.color,
+                matrix: box.matrix,
+                text: box.text,
+                wrap: box.wrap,
+                align: box.align,
+                justify: box.justify,
+                url: box.url,
+                fn: box.fn,
+                ts: box.ts,
+                id: id
+            ))
+        case .image(let box):
+            return .image(ImageBox(
+                kind: box.kind,
+                matrix: box.matrix,
+                legacy: box.legacy,
+                payload: box.payload,
+                latex: box.latex,
+                attachment: box.attachment,
+                id: id
+            ))
+        case .unknown:
+            return self
+        }
     }
 }

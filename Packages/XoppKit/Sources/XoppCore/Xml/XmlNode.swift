@@ -137,13 +137,66 @@ public final class XmlComment {
 
 public final class XmlElement {
     public let name: String
-    public var attrs: [XmlAttr]
-    public var children: [XmlNode]
+    private var storedAttrs: [XmlAttr]
+    private var storedChildren: [XmlNode]
+    /// Set only on a deferred element that nothing has read or written yet. Main thread only.
+    private var pending: (() -> (attrs: [XmlAttr], children: [XmlNode]))?
+
+    // `_modify` keeps `attrs.append` and `children.insert` in place instead of copying the array.
+    public var attrs: [XmlAttr] {
+        get {
+            fillIfNeeded()
+            return storedAttrs
+        }
+        set {
+            fillIfNeeded()
+            storedAttrs = newValue
+        }
+        _modify {
+            fillIfNeeded()
+            yield &storedAttrs
+        }
+    }
+
+    public var children: [XmlNode] {
+        get {
+            fillIfNeeded()
+            return storedChildren
+        }
+        set {
+            fillIfNeeded()
+            storedChildren = newValue
+        }
+        _modify {
+            fillIfNeeded()
+            yield &storedChildren
+        }
+    }
 
     public init(name: String, attrs: [XmlAttr] = [], children: [XmlNode] = []) {
         self.name = name
-        self.attrs = attrs
-        self.children = children
+        self.storedAttrs = attrs
+        self.storedChildren = children
+    }
+
+    /// An element whose attributes and children are produced by `fill` on first access to `attrs`
+    /// or `children` (read or write). `fill` runs at most once, then is released.
+    public init(name: String, deferred fill: @escaping () -> (attrs: [XmlAttr], children: [XmlNode])) {
+        self.name = name
+        self.storedAttrs = []
+        self.storedChildren = []
+        self.pending = fill
+    }
+
+    public var isFilled: Bool { pending == nil }
+
+    private func fillIfNeeded() {
+        guard let fill = pending else { return }
+        // Cleared first, so a fill that reads its own element cannot run twice.
+        pending = nil
+        let result = fill()
+        storedAttrs = result.attrs
+        storedChildren = result.children
     }
 
     public func value(forAttribute name: String) -> String? {

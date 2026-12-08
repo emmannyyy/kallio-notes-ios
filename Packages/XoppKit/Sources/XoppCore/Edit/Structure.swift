@@ -14,9 +14,7 @@ public func carryPdfFilename(_ document: XoppDocument, previous: [Page] = []) {
         break
     }
     guard let source else { return }
-    guard let node = first.node.children.lazy.compactMap(\.element).first(where: { $0.name == "background" }) else {
-        return
-    }
+    guard let node = first.existingBackgroundElement else { return }
     var attrs = node.attrs.filter { $0.name != "domain" && $0.name != "filename" }
     let typeIndex = attrs.firstIndex { $0.name == "type" } ?? -1
     let at = min(attrs.count, max(0, typeIndex + 1))
@@ -256,11 +254,10 @@ public func setLayerVisible(_ page: Page, _ index: Int, _ visible: Bool) {
 }
 
 private func backgroundForInsert(_ source: Page) -> XmlElement {
-    let existing = source.node.children.compactMap(\.element).first { $0.name == "background" }
     if case .pdf = source.background {
         return linedWhiteBackground()
     }
-    guard let existing else { return linedWhiteBackground() }
+    guard let existing = source.existingBackgroundElement else { return linedWhiteBackground() }
     return cloneElement(existing)
 }
 
@@ -279,8 +276,8 @@ public func makeInsertedPage(_ source: Page) throws -> Page {
     let node = XmlElement(
         name: "page",
         attrs: [
-            XmlAttr(name: "width", value: source.node.value(forAttribute: "width") ?? String(source.width)),
-            XmlAttr(name: "height", value: source.node.value(forAttribute: "height") ?? String(source.height)),
+            XmlAttr(name: "width", value: formatCreateNumber(source.width)),
+            XmlAttr(name: "height", value: formatCreateNumber(source.height)),
         ],
         children: [
             .element(backgroundForInsert(source)),
@@ -483,10 +480,39 @@ public func changePagePaper(
     }
     let next = try parsePage(node)
     for (layer, old) in zip(next.layers, page.layers) { layer.visible = old.visible }
+    carryIdentity(from: page, to: next)
     next.activeLayer = page.activeLayer
     var after = document.pages
     after[index] = next
     return orderStep(document, document.pages, after)
+}
+
+/// The same page with new paper: it keeps the page, layer and element ids, matched by position.
+/// An image also keeps its `PayloadRef`, so a provided payload is not turned into a base64 copy.
+private func carryIdentity(from old: Page, to next: Page) {
+    next.id = old.id
+    guard next.layers.count == old.layers.count else { return }
+    for (layer, before) in zip(next.layers, old.layers) {
+        layer.id = before.id
+        guard layer.elements.count == before.elements.count else { continue }
+        layer.elements = zip(layer.elements, before.elements).map(carryIdentity)
+    }
+}
+
+private func carryIdentity(_ parsed: Element, from old: Element) -> Element {
+    guard let id = old.id else { return parsed }
+    if case .image(let box) = parsed, case .image(let before) = old {
+        return .image(ImageBox(
+            kind: box.kind,
+            matrix: box.matrix,
+            legacy: box.legacy,
+            payload: before.payload,
+            latex: box.latex,
+            attachment: box.attachment,
+            id: id
+        ))
+    }
+    return parsed.withId(id)
 }
 
 private func setAttribute(_ element: XmlElement, _ name: String, _ value: String) {

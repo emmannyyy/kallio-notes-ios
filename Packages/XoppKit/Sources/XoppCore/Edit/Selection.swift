@@ -97,11 +97,16 @@ public func restyleSelection(
 }
 
 public func copySelection(_ document: XoppDocument, _ selection: Selection) -> [Element] {
+    selectedElements(document, selection).map { cloneElement($0) }
+}
+
+/// The selected elements themselves, in layer order, without `.unknown`.
+private func selectedElements(_ document: XoppDocument, _ selection: Selection) -> [Element] {
     guard let page = item(document.pages, selection.pageIndex),
           let layer = item(page.layers, selection.layerIndex) else { return [] }
     return Set(selection.indexes).sorted().compactMap { index -> Element? in
         guard let element = item(layer.elements, index), element.kind != "unknown" else { return nil }
-        return cloneElement(element)
+        return element
     }
 }
 
@@ -113,7 +118,8 @@ public func pasteClipboard(
     layerIndex: Int? = nil
 ) throws -> Edit {
     let nudge = pasteNudge * Double(max(1, generation))
-    let copies = clipboard.map { translateElement($0, nudge, nudge) }
+    // Cloned first: pasting the same clipboard twice must give new ids each time.
+    let copies = clipboard.map { translateElement(cloneElement($0), nudge, nudge) }
     return try insertElements(document, pageIndex: pageIndex, elements: copies, preferredLayer: layerIndex)
 }
 
@@ -153,7 +159,8 @@ public func moveSelectionToPage(
     _ dy: Double,
     layerIndex: Int? = nil
 ) throws -> MovedSelection {
-    let moved = copySelection(document, selection).map { translateElement($0, dx, dy) }
+    // A move, not a copy: the originals are translated, so they keep their ids.
+    let moved = selectedElements(document, selection).map { translateElement($0, dx, dy) }
     guard !moved.isEmpty, item(document.pages, pageIndex) != nil else {
         return MovedSelection(edits: [], selection: nil)
     }

@@ -59,7 +59,8 @@ public func translateElement(_ element: Element, _ dx: Double, _ dy: Double) -> 
             dashes: stroke.dashes,
             fn: stroke.fn,
             ts: stroke.ts,
-            kshape: stroke.kshape
+            kshape: stroke.kshape,
+            id: stroke.id
         ))
     case .text(let box):
         var matrix = box.matrix
@@ -77,7 +78,8 @@ public func translateElement(_ element: Element, _ dx: Double, _ dy: Double) -> 
             justify: box.justify,
             url: box.url,
             fn: box.fn,
-            ts: box.ts
+            ts: box.ts,
+            id: box.id
         ))
     case .image(let box):
         var matrix = box.matrix
@@ -97,7 +99,8 @@ public func translateElement(_ element: Element, _ dx: Double, _ dy: Double) -> 
             legacy: legacy,
             payload: box.payload,
             latex: box.latex,
-            attachment: box.attachment
+            attachment: box.attachment,
+            id: box.id
         ))
     case .unknown(let name, let node):
         return .unknown(name: name, node: node)
@@ -132,7 +135,8 @@ public func resizeImage(_ element: Element, _ box: Box) -> Element? {
         ),
         payload: image.payload,
         latex: image.latex,
-        attachment: image.attachment
+        attachment: image.attachment,
+        id: image.id
     ))
 }
 
@@ -149,7 +153,8 @@ public func recolorElement(_ element: Element, _ color: Rgba) -> Element? {
             dashes: stroke.dashes,
             fn: stroke.fn,
             ts: stroke.ts,
-            kshape: stroke.kshape
+            kshape: stroke.kshape,
+            id: stroke.id
         ))
     case .text(let box):
         return .text(TextBox(
@@ -164,7 +169,8 @@ public func recolorElement(_ element: Element, _ color: Rgba) -> Element? {
             justify: box.justify,
             url: box.url,
             fn: box.fn,
-            ts: box.ts
+            ts: box.ts,
+            id: box.id
         ))
     default:
         return nil
@@ -231,7 +237,8 @@ public func transformElement(_ element: Element, _ t: Matrix) -> Element? {
             dashes: stroke.dashes,
             fn: stroke.fn,
             ts: stroke.ts,
-            kshape: stroke.kshape
+            kshape: stroke.kshape,
+            id: stroke.id
         ))
     case .text(let box):
         return .text(TextBox(
@@ -246,7 +253,8 @@ public func transformElement(_ element: Element, _ t: Matrix) -> Element? {
             justify: box.justify,
             url: box.url,
             fn: box.fn,
-            ts: box.ts
+            ts: box.ts,
+            id: box.id
         ))
     case .image(let box):
         guard let matrix = imageMatrix(box) else { return nil }
@@ -268,7 +276,8 @@ public func transformElement(_ element: Element, _ t: Matrix) -> Element? {
             legacy: legacy,
             payload: box.payload,
             latex: box.latex,
-            attachment: box.attachment
+            attachment: box.attachment,
+            id: box.id
         ))
     }
 }
@@ -297,7 +306,8 @@ public func setStrokeWidth(_ element: Element, _ width: Double) -> Element? {
         dashes: stroke.dashes,
         fn: stroke.fn,
         ts: stroke.ts,
-        kshape: stroke.kshape
+        kshape: stroke.kshape,
+        id: stroke.id
     ))
 }
 
@@ -315,7 +325,8 @@ public func setTextSize(_ element: Element, _ size: Double) -> Element? {
         justify: box.justify,
         url: box.url,
         fn: box.fn,
-        ts: box.ts
+        ts: box.ts,
+        id: box.id
     ))
 }
 
@@ -357,7 +368,8 @@ public func scaleElement(
             dashes: stroke.dashes,
             fn: stroke.fn,
             ts: stroke.ts,
-            kshape: stroke.kshape
+            kshape: stroke.kshape,
+            id: stroke.id
         ))
     case .text(let box):
         var matrix = box.matrix
@@ -380,7 +392,8 @@ public func scaleElement(
             justify: box.justify,
             url: box.url,
             fn: box.fn,
-            ts: box.ts
+            ts: box.ts,
+            id: box.id
         ))
     case .image:
         if !isRotatedImage(element), case .image(let box) = element, let legacy = box.legacy, box.matrix == nil {

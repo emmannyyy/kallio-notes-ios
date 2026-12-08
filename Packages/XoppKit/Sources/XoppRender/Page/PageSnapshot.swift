@@ -34,7 +34,7 @@ public struct PageSnapshot: @unchecked Sendable {
         return Stroke(
             tool: stroke.tool, color: color, width: stroke.width, points: stroke.points,
             fill: stroke.fill, cap: stroke.cap, dashes: stroke.dashes, fn: stroke.fn, ts: stroke.ts,
-            kshape: stroke.kshape
+            kshape: stroke.kshape, id: stroke.id
         )
     }
 
