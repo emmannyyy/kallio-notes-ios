@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="Kallio Notes fixtures" fileversion="5">
+<title>Formula with a matrix</title>
+<page width="300" height="200">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer>
+<teximage text="\frac{s}{t} \neq 0" matrix="1.5 0 0 1.5 70 60">JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA5MCA0MF0gL0NvbnRlbnRzIDQgMCBSIC9SZXNvdXJjZXMgPDwgPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAxMDIgPj4Kc3RyZWFtCjAuMTIgMC4xNiAwLjI3IHJnIDYgMTggNDAgMyByZSBmIDE0IDI2IDIyIDkgcmUgZiAxNiA1IDE4IDkgcmUgZgowLjEyIDAuMTYgMC4yNyBSRyAzIHcgNTYgNiBtIDgwIDM0IGwgUwplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA1CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDIxNyAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDUgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjM3MAolJUVPRgo=</teximage>
+</layer>
+</page>
+</xournal>

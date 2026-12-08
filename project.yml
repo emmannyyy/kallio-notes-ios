@@ -32,7 +32,10 @@ targets:
     platform: iOS
     sources:
       - path: App
-      - path: Packages/XoppKit/Tests/Fixtures/public/strokes/doc.xopp
+        excludes:
+          - Resources/Sample
+      # Kallio Notes' own sample notebook (made by FixtureGenerator), imported by UI tests.
+      - path: App/Resources/Sample/doc.xopp
         buildPhase: resources
       - path: Packages/XoppKit/Tests/XoppFindTests/Fixtures/handwriting.xopp
         buildPhase: resources
@@ -70,7 +73,7 @@ targets:
         "CODE_SIGNING_REQUIRED[sdk=iphonesimulator*]": NO
       configs:
         Release:
-          # doc.xopp is a Xournal++ test file that only UI tests load (NOTICE.md): never ship it.
+          # doc.xopp is the sample notebook that only UI tests load: not shipped.
           # handwriting.xopp is the synthetic handwriting that tests and screenshots search.
           EXCLUDED_SOURCE_FILE_NAMES: doc.xopp handwriting.xopp
     entitlements:

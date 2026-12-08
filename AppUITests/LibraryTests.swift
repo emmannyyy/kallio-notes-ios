@@ -31,7 +31,7 @@ final class LibraryTests: XCTestCase {
         choose.tap()
         let debug = debugLabel(app)
         XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
-            number(report, "pageCount") == 1 && strokes(report) == [12]
+            number(report, "pageCount") == 1 && strokes(report) == [7]
         }, debug.label)
     }
 

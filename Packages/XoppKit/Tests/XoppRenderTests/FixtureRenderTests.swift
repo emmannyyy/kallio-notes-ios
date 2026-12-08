@@ -5,39 +5,30 @@ import XCTest
 import XoppCore
 @testable import XoppRender
 
-/// Whole-page renders against the Xournal++ reference PNGs that ship with the public fixtures.
-/// A fixture with no `ref/` is skipped: the installed Xournal++ 1.2 cannot open fileversion-5 text.
+/// Whole-page renders of the generated fixtures against the PNGs in `Fixtures/kallio/<id>/ref`.
+/// A page with no reference there is skipped.
 final class FixtureRenderTests: XCTestCase {
     func testFixturesMatchTheReference() throws {
         // Inside the reference ink box, grown by 4 px.
-        // Mismatch limit is the measured figure plus 0.5 percentage points.
-        // Coverage limit is the measured ink-mass gap plus 0.05. A blank page scores 1.
-        let shared: [(id: String, pages: [String], limit: Double, coverage: Double)] = [
-            ("strokes", ["p.png"], 0.0154, 0.09),
-            ("layers", ["p.png"], 0.0362, 0.13),
-            ("text-fileversion-4", ["p.png"], 0.0365, 0.21),
-            ("image-fileversion-4", ["p.png"], 0.0212, 0.06),
-            ("latex-fileversion-4", ["p.png"], 0.1595, 0.42),
-            ("linebreaksLatex", ["p.png"], 0.0245, 0.35),
-        ]
-        let pageLimits: [(Double, Double)] = [
-            (0.2419, 0.18), (0.2865, 0.19), (0.2886, 0.19), (0.2733, 0.19), (0.2864, 0.19),
-            (0.3088, 0.21), (0.2381, 0.18), (0.3103, 0.19), (0.3056, 0.20), (0.2527, 0.20),
-        ]
-        var cases = shared
-        for (offset, limits) in pageLimits.enumerated() {
-            cases.append(("pages", ["p-\(offset + 1).png"], limits.0, limits.1))
+        // Mismatch is the share of differing pixels; coverage is the gap in ink mass. A blank page scores 1.
+        let limit = 0.01
+        let coverageLimit = 0.05
+        let single = ["strokes", "layers", "text-v4", "images-v4", "latex-v4", "latex-multiline"]
+        var cases: [(id: String, pages: [String], limit: Double, coverage: Double)] =
+            single.map { ($0, ["p.png"], limit, coverageLimit) }
+        for number in 1...10 {
+            cases.append(("pages", ["p-\(number).png"], limit, coverageLimit))
         }
         var pagesDocument: XoppDocument?
         var pagesAssets = PdfAssetBag()
+        var compared = 0
         for item in cases {
             let document: XoppDocument
             let assets: PdfAssetBag
             if item.id == "pages" {
                 if pagesDocument == nil {
                     pagesDocument = try loadDocument("pages")
-                    let sidecar = fixturesRoot().appendingPathComponent("pages/pages.xopp.bg_1.png")
-                    pagesAssets.files["bg_1.png"] = try Data(contentsOf: sidecar)
+                    pagesAssets = try pageSidecars()
                 }
                 document = pagesDocument!
                 assets = pagesAssets
@@ -52,6 +43,7 @@ final class FixtureRenderTests: XCTestCase {
                     print("m2d skip \(item.id) \(name): no reference")
                     continue
                 }
+                compared += 1
                 let pageNumber = item.id == "pages" ? (Int(name.dropFirst(2).dropLast(4)) ?? 1) - 1 : index
                 let page = document.pages[pageNumber]
                 let ours = try render(page, cache: cache, assets: assets)
@@ -97,18 +89,29 @@ final class FixtureRenderTests: XCTestCase {
                     String(format: "%@ %@ coverage gap %.4f", item.id, name, coverage)
                 )
             }
-            if item.id == "image-fileversion-4" || item.id == "latex-fileversion-4" {
-                let again = ImageCache()
-                _ = try render(document.pages[0], cache: again, assets: assets)
-                _ = try render(document.pages[0], cache: again, assets: assets)
-                XCTAssertEqual(again.decodes, 1, item.id)
-            }
+        }
+        try XCTSkipIf(compared == 0, "no reference renders under Fixtures/kallio")
+    }
+
+    func testImagePayloadIsDecodedOnce() throws {
+        for id in ["images-v4", "latex-v4"] {
+            let page = try loadDocument(id).pages[0]
+            let cache = ImageCache()
+            _ = try render(page, cache: cache, assets: PdfAssetBag())
+            _ = try render(page, cache: cache, assets: PdfAssetBag())
+            XCTAssertEqual(cache.decodes, 1, id)
         }
     }
 
     func testTextInkOriginIsWithinOnePixel() throws {
-        // links-fileversion-5's reference PNG is solid white, so it has no ink box to match.
-        for id in ["text-fileversion-4", "layers", "latex-fileversion-4", "linebreaksLatex"] {
+        var compared = 0
+        for id in ["text-v4", "layers", "latex-v4", "latex-multiline"] {
+            let referenceURL = fixturesRoot().appendingPathComponent("\(id)/ref/p.png")
+            guard FileManager.default.fileExists(atPath: referenceURL.path) else {
+                print("m2d skip \(id): no reference")
+                continue
+            }
+            compared += 1
             let document = try loadDocument(id)
             let page = document.pages[0]
             let cache = ImageCache()
@@ -121,7 +124,7 @@ final class FixtureRenderTests: XCTestCase {
                 node: page.node
             )
             let paper = try render(paperPage, cache: ImageCache(), assets: PdfAssetBag())
-            let reference = try loadPNG(fixturesRoot().appendingPathComponent("\(id)/ref/p.png"))
+            let reference = try loadPNG(referenceURL)
             let pageRect = CGRect(x: 0, y: 0, width: full.width, height: full.height)
             let ours = try XCTUnwrap(inkBox(full, against: paper, in: pageRect, threshold: 24), id)
             let ref = try XCTUnwrap(inkBox(reference, against: paper, in: pageRect, threshold: 24), id)
@@ -129,32 +132,28 @@ final class FixtureRenderTests: XCTestCase {
             assertEdges(ours, ref, id, tolerance: 1)
             try assertEachElement(page, full: full, paper: paper, reference: reference, cache: cache, id: id)
         }
+        try XCTSkipIf(compared == 0, "no reference renders under Fixtures/kallio")
     }
 
-    /// The reference PNG for this page is transparent except the word "p11".
-    /// The pixmap itself is still drawn; a corner of the sidecar is not white.
+    /// The last page's paper is the apricot sidecar picture, stretched over the page.
     func testPixmapPageDrawsTheSidecar() throws {
         let document = try loadDocument("pages")
-        let sidecar = try Data(contentsOf: fixturesRoot().appendingPathComponent("pages/pages.xopp.bg_1.png"))
-        let bitmap = try render(
-            document.pages[10],
-            cache: ImageCache(),
-            assets: PdfAssetBag(files: ["bg_1.png": sidecar])
-        )
+        let bitmap = try render(document.pages[9], cache: ImageCache(), assets: try pageSidecars())
         let corner = bitmap.pixel(x: 2, y: 2)
-        XCTAssertLessThan(Int(corner.g), 200)
-        XCTAssertGreaterThan(Int(corner.r), 180)
+        XCTAssertEqual(Double(corner.r), 244, accuracy: 6)
+        XCTAssertEqual(Double(corner.g), 176, accuracy: 6)
+        XCTAssertEqual(Double(corner.b), 122, accuracy: 6)
     }
 
     func testLatexTextKeepsLiteralNewlines() throws {
-        let document = try loadDocument("linebreaksLatex")
+        let document = try loadDocument("latex-multiline")
         let sources: [String] = document.pages[0].layers.flatMap { layer in
             layer.elements.compactMap { element in
                 if case .image(let box) = element { return box.latex }
                 return nil
             }
         }
-        XCTAssertEqual(sources, ["{.\n}", "{.\r}", "{.\r\n}"])
+        XCTAssertEqual(sources, ["p = mv\n\\quad (1)", "E = hf\r\\quad (2)", "V = IR\r\n\\quad (3)"])
     }
 
     func testHiddenLayerIsNotDrawn() throws {
@@ -223,7 +222,16 @@ final class FixtureRenderTests: XCTestCase {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/public")
+            .appendingPathComponent("Fixtures/kallio")
+    }
+
+    /// The pictures the `pages` notebook names as `attach`.
+    private func pageSidecars() throws -> PdfAssetBag {
+        var assets = PdfAssetBag(xoppName: "doc.xopp")
+        for name in ["doc.xopp.swatch.png", "doc.xopp.bg.pdf"] {
+            assets.files[name] = try Data(contentsOf: fixturesRoot().appendingPathComponent("pages/\(name)"))
+        }
+        return assets
     }
 
     private func loadPNG(_ url: URL) throws -> BitmapContext {
@@ -305,7 +313,7 @@ final class FixtureRenderTests: XCTestCase {
         }
     }
 
-    /// Pixels the reference leaves transparent (the pixmap page's export) are not compared.
+    /// Pixels the reference leaves transparent are not compared.
     private func mismatch(_ ours: BitmapContext, _ reference: BitmapContext, channelThreshold: Int) -> Double {
         let whole = CGRect(x: 0, y: 0, width: min(ours.width, reference.width), height: min(ours.height, reference.height))
         return mismatch(ours, reference, in: whole, channelThreshold: channelThreshold)
@@ -389,6 +397,8 @@ final class FixtureRenderTests: XCTestCase {
     }
 
     func testBlankRenderFailsTheCoverageCheck() throws {
+        let referenceURL = fixturesRoot().appendingPathComponent("strokes/ref/p.png")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: referenceURL.path), "no reference render")
         let document = try loadDocument("strokes")
         let page = document.pages[0]
         let paperPage = Page(
@@ -399,14 +409,14 @@ final class FixtureRenderTests: XCTestCase {
             node: page.node
         )
         let blank = try render(paperPage, cache: ImageCache(), assets: PdfAssetBag())
-        let reference = try loadPNG(fixturesRoot().appendingPathComponent("strokes/ref/p.png"))
+        let reference = try loadPNG(referenceURL)
         let pageRect = CGRect(x: 0, y: 0, width: blank.width, height: blank.height)
         let ink = try XCTUnwrap(inkBox(reference, against: blank, in: pageRect, threshold: 96))
         let box = grow(ink, by: 4, in: pageRect)
         let refInk = inkMass(reference, against: blank, in: box)
         let gap = refInk > 0 ? abs(0 - refInk) / refInk : 0
         XCTAssertEqual(gap, 1, accuracy: 1e-9)
-        XCTAssertGreaterThan(gap, 0.09)
+        XCTAssertGreaterThan(gap, 0.05)
     }
 
     /// Sum of per-pixel channel deltas from the paper. A blank page scores 0.

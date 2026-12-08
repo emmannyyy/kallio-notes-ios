@@ -1,0 +1,16 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="Kallio Notes fixtures" fileversion="4">
+<title>Relative paths</title>
+<page width="240" height="180">
+<background type="pixmap" domain="absolute" filename="assets/tile.png"/>
+<layer>
+<image left="30" top="30" right="94" bottom="78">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</image>
+<image left="120" top="40" right="168" bottom="88"><attachment path="assets/tile.png"/></image>
+<stroke tool="pen" color="#1f2a44ff" width="2" capStyle="round">24 140 112 128 208 150</stroke>
+</layer>
+</page>
+<page width="240" height="180">
+<background type="pdf" domain="absolute" filename="../handouts/week 3.pdf" pageno="2"/>
+<layer/>
+</page>
+</xournal>

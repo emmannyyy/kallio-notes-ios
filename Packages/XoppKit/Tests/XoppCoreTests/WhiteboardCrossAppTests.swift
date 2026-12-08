@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import XoppCore
 
-/// A whiteboard written by xournal-web's own code (PR #34, `scripts/goldens/whiteboard.mts`)
+/// A whiteboard written by xournal-web's own code (PR #34, frozen in `goldens/whiteboard`)
 /// opens here as a whiteboard and is written back byte for byte.
 final class WhiteboardCrossAppTests: XCTestCase {
     private func golden(_ name: String, _ ext: String) throws -> Data {

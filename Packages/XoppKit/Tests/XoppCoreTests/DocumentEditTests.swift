@@ -2,7 +2,7 @@ import XCTest
 @testable import XoppCore
 
 /// `insertElements`, `replaceElement`, and a stroke spliced between elements.
-/// The child index and the saved XML come from the web (`goldens/edits`, `m2b.json`).
+/// The saved XML is frozen in `goldens/edits`. The child index and attribute order are in `m2b.json`.
 final class DocumentEditTests: XCTestCase {
     func testInsertsAStrokeBetweenElementsAtTheWebChildIndex() throws {
         let meta = try loadMeta()

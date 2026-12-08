@@ -1,7 +1,7 @@
 import XCTest
 @testable import XoppCore
 
-/// Web outputs committed by `scripts/gen-goldens.sh`. Numbers must match within 1e-9.
+/// Frozen web outputs (`goldens/README.md`). Numbers must match within 1e-9.
 final class GoldenTests: XCTestCase {
     func testNumbersMatchTheWeb() throws {
         let golden = try loadGolden()

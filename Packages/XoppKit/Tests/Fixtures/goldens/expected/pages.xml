@@ -1,71 +1,35 @@
 <?xml version="1.0" standalone="no"?>
-<xournal creator="xournalpp 1.2.8+dev" fileversion="4">
+<xournal creator="xournal-ios" fileversion="4">
 <title>Xournal++ document - see https://xournalpp.github.io/</title>
-<preview>iVBORw0KGgoAAAANSUhEUgAAAFsAAACACAIAAADrrYIiAAAABmJLR0QA/wD/AP+gvaeTAAABjUlEQVR4nO3YMUpjUQCG0bzEwmKKKS0UbF2ACG7DXbgIF2Yza7AWOxEVp1ETwcwktvJ1EcOzOKd+xc/Hu1y4w3q9nvDJdOwBP44ipUgpUoqUIqVIKVKKlCKlSClSipQipUh9sch8Ob/4c3H/ev+9a36CnY2+vry5vHu5W66WZ0dnh78P3/69bWnWiDb7R54WT6cHp4vlYjad7e7sbmnTuDYrslqvrh6uHueP7//fb59vr/9eb2nWiDY7NbPpbO/X3vnx+TAZTvZPhsmwpVkjGrw8h9u3FClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUKUVKkVKkFClFSpFSpBQpRUqRUqQUqQ+91TNItChlOgAAAABJRU5ErkJggg==</preview>
 <page width="595.27559" height="841.88976">
 <background type="solid" color="#ffffffff" style="plain"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p1</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="ruled"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p2</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 1: plain</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 463.03937 297.6378 439.03937 547.27559 475.03937</stroke></layer>
+</page><page width="420" height="595">
+<background type="solid" color="#fffbe6ff" style="ruled"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 2: ruled</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 327.25 210 303.25 372 339.25</stroke></layer>
+</page><page width="612" height="792">
 <background type="solid" color="#ffffffff" style="lined"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p3</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="lined" config="m1=-72"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p4</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="staves"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p5</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="graph"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p6</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="dotted"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p7</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="isodotted"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p8</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
-<background type="solid" color="#ffffffff" style="isograph"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p9</text>
-</layer>
-</page>
-<page width="595.27559" height="841.88976">
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 3: lined</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 435.6 306 411.6 564 447.6</stroke></layer>
+</page><page width="640" height="480">
 <background type="solid" color="#ffffffff" style="graph" config="m1=40,rm=1"/>
-<layer>
-<text font="Liberation Sans" size="36" x="100" y="100" color="#008000ff">p10</text>
-</layer>
-</page>
-<page width="50" height="50">
-<background type="pixmap" domain="attach" filename="bg_1.png"/>
-<layer>
-<text font="Liberation Sans" size="24" x="5" y="10" color="#008000ff">p11</text>
-</layer>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 4: graph</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 264 320 240 592 276</stroke></layer>
+</page><page width="400" height="400">
+<background type="solid" color="#eef7f4ff" style="dotted"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 5: dotted</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 220 200 196 352 232</stroke></layer>
+</page><page width="500" height="700">
+<background type="solid" color="#ffffffff" style="staves"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 6: staves</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 385 250 361 452 397</stroke></layer>
+</page><page width="520" height="360">
+<background type="solid" color="#ffffffff" style="isodotted"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 7: isodotted</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 198 260 174 472 210</stroke></layer>
+</page><page width="360" height="520">
+<background type="solid" color="#ffffffff" style="isograph"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 8: isograph</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 286 180 262 312 298</stroke></layer>
+</page><page width="300" height="200">
+<background type="pdf" domain="attach" filename="bg.pdf" pageno="1"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 9: pdf</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 110 150 86 252 122</stroke></layer>
+</page><page width="320" height="240">
+<background type="pixmap" domain="attach" filename="swatch.png"/>
+<layer><text font="Sans" size="18" x="36" y="40" color="#1f2a44ff">Sheet 10: pixmap</text><stroke tool="pen" color="#1f2a44ff" width="3" capStyle="round">36 132 160 108 272 144</stroke></layer>
 </page>
 </xournal>

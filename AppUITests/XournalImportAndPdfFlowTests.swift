@@ -27,7 +27,7 @@ final class XournalImportAndPdfFlowTests: XCTestCase {
         let debug = app.staticTexts["xw-debug"]
         XCTAssertTrue(debug.waitForExistence(timeout: 20))
         XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
-            number(report, "pageCount") == 1 && strokes(report) == [12]
+            number(report, "pageCount") == 1 && strokes(report) == [7]
         }, debug.label)
         XCTAssertFalse(app.otherElements["missing-pdf-dialog"].exists)
     }

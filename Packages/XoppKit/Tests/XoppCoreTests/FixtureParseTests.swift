@@ -3,7 +3,7 @@ import XCTest
 @testable import XoppCore
 
 final class FixtureParseTests: XCTestCase {
-    func testPublicFixturesMatchWebCountsAndSignature() throws {
+    func testFixturesMatchGoldenCountsAndSignature() throws {
         let golden = try loadM2aGolden()
         XCTAssertEqual(golden.count, 12)
         for fixture in golden {
@@ -11,7 +11,7 @@ final class FixtureParseTests: XCTestCase {
                 Bundle.module.url(
                     forResource: "doc",
                     withExtension: "xopp",
-                    subdirectory: "Fixtures/public/\(fixture.id)"
+                    subdirectory: "Fixtures/kallio/\(fixture.id)"
                 ),
                 fixture.id
             )
@@ -30,12 +30,42 @@ final class FixtureParseTests: XCTestCase {
         }
     }
 
+    /// Written by hand from what `FixtureGenerator` puts in each notebook, so a golden that was
+    /// regenerated from a broken reader or writer still fails here.
+    func testFixturesHoldWhatTheGeneratorPutThere() throws {
+        let intended: [(id: String, version: Int, pages: Int, layers: Int, elements: [String: Int])] = [
+            ("images-v4", 4, 1, 1, ["image": 1]),
+            ("images-v5", 5, 1, 1, ["image": 2]),
+            ("latex-multiline", 4, 1, 1, ["teximage": 3]),
+            ("latex-v4", 4, 1, 1, ["teximage": 1]),
+            ("latex-v5", 5, 1, 1, ["teximage": 1]),
+            ("layers", 4, 1, 4, ["stroke": 3, "text": 2]),
+            ("links", 5, 1, 1, ["link": 3]),
+            ("pages", 4, 10, 10, ["stroke": 10, "text": 10]),
+            ("relative-paths", 4, 2, 2, ["image": 2, "stroke": 1]),
+            ("strokes", 4, 1, 1, ["stroke": 18]),
+            ("text-v4", 4, 1, 1, ["text": 8]),
+            ("text-v5", 5, 1, 1, ["text": 6]),
+        ]
+        for want in intended {
+            let url = try XCTUnwrap(
+                Bundle.module.url(forResource: "doc", withExtension: "xopp", subdirectory: "Fixtures/kallio/\(want.id)"),
+                want.id
+            )
+            let document = try readXopp(Data(contentsOf: url))
+            XCTAssertEqual(document.fileversion, want.version, want.id)
+            XCTAssertEqual(document.pages.count, want.pages, want.id)
+            XCTAssertEqual(layerCount(document), want.layers, want.id)
+            XCTAssertEqual(elementCounts(document).filter { $0.value > 0 }, want.elements, want.id)
+        }
+    }
+
     func testFixtureImagePayloadStaysARangeUntilRead() throws {
         let url = try XCTUnwrap(
             Bundle.module.url(
                 forResource: "doc",
                 withExtension: "xopp",
-                subdirectory: "Fixtures/public/image-fileversion-4"
+                subdirectory: "Fixtures/kallio/images-v4"
             )
         )
         let document = try readXopp(Data(contentsOf: url))
@@ -164,7 +194,7 @@ private func jsonDiff(_ actual: JSONValue, _ expected: JSONValue, _ path: String
             return "\(path) keys extra=\(extra) missing=\(missing)"
         }
         for key in lhs.keys.sorted() {
-            guard let want = rhs[key] else { return "\(path).\(key) missing on the web side" }
+            guard let want = rhs[key] else { return "\(path).\(key) missing in the golden" }
             if let diff = jsonDiff(lhs[key]!, want, "\(path).\(key)") { return diff }
         }
         return nil
