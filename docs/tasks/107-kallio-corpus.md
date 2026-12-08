@@ -127,3 +127,11 @@ The corpus files themselves live in kallio-qa (not committed to this repo).
 ## Do not touch
 
 The app, `KallioKit` (except reporting bugs), licence files.
+
+## Notes from card 104 (merged as #138)
+
+- `KallioNotebook.create(at:from:notebookId:input:)` uses random ids and etags. For deterministic output, build the
+  files directly with KallioKit (`KallioZipWriter.writeNew` + `KallioPageCodec` + `KallioManifest`), converting the
+  `XoppDocument` pages with the bridge's internal mapping if it is reachable (`@testable import XoppKallio`), or with
+  your own small mapping in the test. Do not add a seed hook to production code unless that is impossible.
+- Asset types in 1.x are only PDF, PNG and JPEG (spec §7 rule 4).
