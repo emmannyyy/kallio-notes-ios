@@ -12,7 +12,8 @@ public struct KallioSaveInput {
     public var title: String
     /// Page id → label ("" = bookmarked without a name). Pages not listed are not bookmarked.
     public var bookmarks: [String: String]
-    /// The notebook's background PDF file, if it has one.
+    /// The notebook's background PDF file, if it has one. `planSave` hashes it unless the key is cached:
+    /// call `KallioNotebook.warmPdfKey(_:)` off the main thread first (open, PDF changed).
     public var pdf: URL?
     /// A JPEG or PNG cover and the index of the page it was drawn from. Nil keeps the stored cover.
     public var cover: (data: Data, pageEtagSource: Int)?
@@ -608,6 +609,14 @@ public final class KallioNotebook {
     // MARK: - Assets and pages
 
     /// Copies the PDF asset's bytes to `destination` in pieces. Throws if it is missing or damaged.
+    /// Any queue. Hashes the PDF at `url` now (streaming), so the next `planSave` that passes it as `input.pdf`
+    /// finds the key in the cache instead of hashing a large file on the main thread. Call it when a notebook is
+    /// opened and after its PDF changes. The cache is keyed by path, size and modification date.
+    @discardableResult
+    public func warmPdfKey(_ url: URL) throws -> String {
+        try session.assets.pdfKey(url).key
+    }
+
     public func extractPdf(to destination: URL) throws {
         guard let sha = Self.primaryPdf(manifest), let asset = manifest.assets[sha],
               archive.entry(asset.path) != nil else {
