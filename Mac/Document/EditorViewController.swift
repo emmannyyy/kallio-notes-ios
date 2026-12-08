@@ -1,9 +1,12 @@
 import AppKit
+import SwiftUI
 
 /// The window's content: the 44 pt bar slot on top (card 005 fills it) and the canvas below.
-final class EditorViewController: NSViewController {
+final class EditorViewController: NSViewController, NSMenuItemValidation {
     static let barHeight: CGFloat = 44
 
+    /// One per window, shared by the bar, the menus and (later) the canvas input.
+    let state = EditorState()
     let barContainer = ColorFillView(fillColor: Palette.bar)
     let canvasContainer = ColorFillView(fillColor: Palette.canvasDesk)
     let canvasViewController = CanvasViewController()
@@ -15,6 +18,9 @@ final class EditorViewController: NSViewController {
     }
 
     private let hairline = ColorFillView(fillColor: Palette.line)
+    private(set) var barHostingView: NSHostingView<EditorBar>?
+    private var barHeightConstraint: NSLayoutConstraint!
+    private var hairlineHeightConstraint: NSLayoutConstraint!
 
     override func loadView() {
         let root = DropView()
@@ -29,6 +35,7 @@ final class EditorViewController: NSViewController {
         hairline.translatesAutoresizingMaskIntoConstraints = false
         barContainer.translatesAutoresizingMaskIntoConstraints = false
         canvasContainer.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.clipsToBounds = true
 
         addChild(canvasViewController)
         let canvas = canvasViewController.view
@@ -39,16 +46,18 @@ final class EditorViewController: NSViewController {
         root.addSubview(hairline)
         root.addSubview(canvasContainer)
 
+        barHeightConstraint = barContainer.heightAnchor.constraint(equalToConstant: Self.barHeight)
+        hairlineHeightConstraint = hairline.heightAnchor.constraint(equalToConstant: 1)
         NSLayoutConstraint.activate([
             barContainer.topAnchor.constraint(equalTo: root.topAnchor),
             barContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             barContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            barContainer.heightAnchor.constraint(equalToConstant: Self.barHeight),
+            barHeightConstraint,
 
             hairline.topAnchor.constraint(equalTo: barContainer.bottomAnchor),
             hairline.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             hairline.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            hairline.heightAnchor.constraint(equalToConstant: 1),
+            hairlineHeightConstraint,
 
             canvasContainer.topAnchor.constraint(equalTo: hairline.bottomAnchor),
             canvasContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -61,8 +70,131 @@ final class EditorViewController: NSViewController {
             canvas.bottomAnchor.constraint(equalTo: canvasContainer.bottomAnchor),
         ])
 
+        installBar()
+        applyBarHidden()
         if notebook != nil { reloadNotebook() }
     }
+
+    // MARK: - Bar
+
+    private func installBar() {
+        let bar = EditorBar(
+            state: state,
+            viewport: canvasViewController.viewport,
+            send: { selector in NSApp.sendAction(selector, to: nil, from: nil) },
+            goToPage: { [weak self] index in self?.goToPage(index) },
+            refocus: { [weak self] in self?.focusCanvas() },
+            showFileMenu: { [weak self] anchor in self?.showFileMenu(from: anchor) },
+            showShareMenu: { [weak self] anchor in self?.showShareMenu(from: anchor) }
+        )
+        let hosting = NSHostingView(rootView: bar)
+        // The bar is sized by its container, never by its content.
+        hosting.sizingOptions = []
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        barContainer.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.topAnchor.constraint(equalTo: barContainer.topAnchor),
+            hosting.leadingAnchor.constraint(equalTo: barContainer.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: barContainer.trailingAnchor),
+            hosting.bottomAnchor.constraint(equalTo: barContainer.bottomAnchor),
+        ])
+        barHostingView = hosting
+    }
+
+    /// Collapses the bar (and its hairline) to nothing, so the canvas takes the space.
+    private func applyBarHidden() {
+        let hidden = state.barHidden
+        barHeightConstraint.constant = hidden ? 0 : Self.barHeight
+        hairlineHeightConstraint.constant = hidden ? 0 : 1
+        barContainer.isHidden = hidden
+        hairline.isHidden = hidden
+    }
+
+    @objc func toggleEditorBar(_ sender: Any?) {
+        state.barHidden.toggle()
+        applyBarHidden()
+    }
+
+    /// Gives the keyboard back to the canvas: after the page field, and before undo / redo.
+    func focusCanvas() {
+        view.window?.makeFirstResponder(canvasViewController.documentView)
+    }
+
+    // MARK: - Menus
+
+    private func showFileMenu(from anchor: NSView?) {
+        guard let anchor else { return }
+        BarMenus.fileMenu(barHidden: state.barHidden)
+            .popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
+    }
+
+    private func showShareMenu(from anchor: NSView?) {
+        guard let anchor else { return }
+        BarMenus.shareMenu()
+            .popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
+    }
+
+    // MARK: - Tools
+
+    @objc func selectPenTool(_ sender: Any?) { choose(.pen) }
+    @objc func selectHighlighterTool(_ sender: Any?) { choose(.highlighter) }
+    @objc func selectEraserTool(_ sender: Any?) { choose(.eraser) }
+    @objc func selectShapesTool(_ sender: Any?) { choose(.shape) }
+    @objc func selectTextTool(_ sender: Any?) { choose(.text) }
+    @objc func selectSelectTool(_ sender: Any?) { choose(.select) }
+    @objc func selectLaserTool(_ sender: Any?) { choose(.laser) }
+    @objc func insertLatex(_ sender: Any?) { choose(.latex) }
+
+    @objc func selectRulerTool(_ sender: Any?) {
+        state.rulerOn.toggle()
+    }
+
+    /// A menu pick selects the tool outright: it never toggles a popover the way a bar click does.
+    private func choose(_ tool: EditorTool) {
+        state.tool = tool
+        state.toolPopoverOpen = false
+    }
+
+    /// The page chip and the page menu both land here.
+    func goToPage(_ index: Int) {
+        canvasViewController.reveal(page: index)
+        focusCanvas()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action else { return false }
+        switch action {
+        case #selector(toggleEditorBar(_:)):
+            menuItem.title = state.barHidden ? "Show Toolbar" : "Hide Toolbar"
+            return true
+        case #selector(selectPenTool(_:)): return mark(menuItem, state.tool == .pen)
+        case #selector(selectHighlighterTool(_:)): return mark(menuItem, state.tool == .highlighter)
+        case #selector(selectEraserTool(_:)): return mark(menuItem, state.tool == .eraser)
+        case #selector(selectShapesTool(_:)): return mark(menuItem, state.tool == .shape)
+        case #selector(selectTextTool(_:)): return mark(menuItem, state.tool == .text)
+        case #selector(selectSelectTool(_:)): return mark(menuItem, state.tool == .select)
+        case #selector(selectLaserTool(_:)): return mark(menuItem, state.tool == .laser)
+        case #selector(insertLatex(_:)): return mark(menuItem, state.tool == .latex)
+        case #selector(selectRulerTool(_:)): return mark(menuItem, state.rulerOn)
+        default:
+            return false
+        }
+    }
+
+    private func mark(_ item: NSMenuItem, _ on: Bool) -> Bool {
+        item.state = on ? .on : .off
+        return true
+    }
+
+    /// Shows a tool's options popover as the second click on its button would. Screenshot runs
+    /// use it (`-kallioOpenPopover pen`).
+    func openToolPopover(_ tool: EditorTool) {
+        guard EditorTool.popoverTools.contains(tool) else { return }
+        state.tool = tool
+        state.toolPopoverOpen = true
+    }
+
+    // MARK: - Document
 
     /// Shows the notebook's current model from the top: on attach, and after a revert.
     func reloadNotebook() {
@@ -100,6 +232,11 @@ final class EditorViewController: NSViewController {
         let ext = url.pathExtension.lowercased()
         return ext == "xopp" || ext == "pdf"
     }
+}
+
+extension EditorTool {
+    /// The tools whose second click opens an options popover. Text has none yet.
+    static let popoverTools: Set<EditorTool> = [.pen, .highlighter, .eraser, .shape, .select]
 }
 
 /// The editor's root view: it accepts file drops and forwards them to the controller.

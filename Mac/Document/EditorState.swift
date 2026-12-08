@@ -46,6 +46,14 @@ final class EditorState {
     var selectLasso = true
     var rulerOn = false
 
+    /// Whether the document can step back or forward. The canvas sets these once it records edits.
+    var canUndo = false
+    var canRedo = false
+    /// The editor bar is hidden and the canvas has its 44 pt (`prefToolbarHidden`).
+    var barHidden: Bool {
+        didSet { save() }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var loading = true
 
@@ -63,6 +71,7 @@ final class EditorState {
         highlighterPresets = storedPresets(string(prefHighlighterPresets), fallback: defaultHighlighterPresets, range: highlighterWidthRange)
         eraserMode = storedEraserMode(string(PrefKeys.eraserMode)) == "standard" ? .standard : .stroke
         stabilizer = storedStabilizer(string(PrefKeys.stabilizer))
+        barHidden = string(prefToolbarHidden) == "1"
         loading = false
     }
 
@@ -74,7 +83,9 @@ final class EditorState {
 
     /// Sets the colour of the pen or highlighter, whichever `tool` is (pen when neither).
     func setInkColor(_ color: Rgba) {
-        if tool == .highlighter { highlighterColor = color } else { penColor = color }
+        // Ink is always opaque, so a colour well value with alpha cannot make a see-through stroke.
+        let ink = opaque(color)
+        if tool == .highlighter { highlighterColor = ink } else { penColor = ink }
     }
 
     /// Sets the width of the pen or highlighter, clamped to its range.
@@ -83,6 +94,42 @@ final class EditorState {
             highlighterWidth = min(max(width, highlighterWidthRange.min), highlighterWidthRange.max)
         } else {
             penWidth = min(max(width, penWidthRange.min), penWidthRange.max)
+        }
+    }
+
+    /// Sets the line style of the pen or highlighter, whichever `tool` is.
+    func setInkStyle(_ style: LineStyle) {
+        if tool == .highlighter { highlighterStyle = style } else { penStyle = style }
+    }
+
+    /// Replaces one favourites colour of the active tool ("Set to current" in its popover).
+    func setInkPresetColor(at index: Int, _ color: Rgba) {
+        let ink = opaque(color)
+        if tool == .highlighter {
+            guard highlighterPresets.colors.indices.contains(index) else { return }
+            var presets = highlighterPresets
+            presets.colors[index] = ink
+            highlighterPresets = presets
+        } else {
+            guard penPresets.colors.indices.contains(index) else { return }
+            var presets = penPresets
+            presets.colors[index] = ink
+            penPresets = presets
+        }
+    }
+
+    /// Replaces one favourites size of the active tool, clamped to that tool's range.
+    func setInkPresetSize(at index: Int, _ size: Double) {
+        if tool == .highlighter {
+            guard highlighterPresets.sizes.indices.contains(index) else { return }
+            var presets = highlighterPresets
+            presets.sizes[index] = min(max(size, highlighterWidthRange.min), highlighterWidthRange.max)
+            highlighterPresets = presets
+        } else {
+            guard penPresets.sizes.indices.contains(index) else { return }
+            var presets = penPresets
+            presets.sizes[index] = min(max(size, penWidthRange.min), penWidthRange.max)
+            penPresets = presets
         }
     }
 
@@ -109,6 +156,7 @@ final class EditorState {
         writePref(prefs, prefHighlighterPresets, presetsToPref(highlighterPresets))
         writePref(prefs, PrefKeys.eraserMode, eraserMode.rawValue)
         writePref(prefs, PrefKeys.stabilizer, stabilizer.rawValue)
+        writePref(prefs, prefToolbarHidden, barHidden ? "1" : "0")
     }
 }
 
