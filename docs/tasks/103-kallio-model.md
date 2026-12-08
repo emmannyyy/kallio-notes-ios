@@ -34,6 +34,8 @@ Change:
 - `Packages/XoppKit/Sources/XoppCore/Edit/Transform.swift`, `Edit/Objects.swift`, `Ink/ShapeEdit.swift`,
   `Edit/Structure.swift` (carry ids, rules 6–8)
 - `Packages/XoppKit/Sources/XoppRender/Page/PageSnapshot.swift` (carry the stroke id, rule 7)
+- `Packages/XoppKit/Sources/XoppCore/Format/ElementXml.swift`, `Format/ModelSignature.swift`,
+  `Geometry/ElementBox.swift` (provided payloads, rule 5)
 
 ## API
 
@@ -119,7 +121,18 @@ public final class XmlElement {  // existing; add:
    public API stays source-compatible (`page.node` still compiles everywhere).
 5. `PayloadRef(provider:)`: `textNodes == []`, `textNode == nil`, `isProvided == true`; `decodedData()` calls the
    provider each time (no caching here; the caller caches); `text` = `provider()?.base64EncodedString() ?? ""`.
-   Existing initialisers are unchanged and `isProvided == false` for them.
+   Existing initialisers are unchanged and `isProvided == false` for them. **Every reader of payload text must handle
+   a provided payload**, or images and formulas export empty:
+   - `ElementXml.swift` `payloadNodes`: when `payload.isProvided`, return `[.text(XmlText(payload.text))]` (today it
+     returns an empty text node when `textNodes` is empty);
+   - `ModelSignature.swift` `payloadCharacters` (or whatever reads the payload there): use `payload.text` when
+     `isProvided`;
+   - `Geometry/ElementBox.swift` `imagePixelSize`: when `isProvided`, read `decodedData()` directly (no base64
+     round trip);
+   - grep for every other use of `.textNodes`, `.textNode` and `payload.text` in `Sources/` and `App/` and list them
+     in the PR body with what you did.
+   `changePagePaper` (rule 8) re-parses the page from a cloned node: images on such a page must keep their
+   `PayloadRef` (carry the old `ImageBox.payload` by position along with the id), not a base64 copy.
 6. **Ids kept** (pass `id: old.id`) in `Transform.swift`: `translateElement`, `resizeImage`, `recolorElement`,
    `transformElement`, `rotateElement` (via `transformElement`), `setStrokeWidth`, `setTextSize`, `scaleElement`;
    in `Objects.swift`: both `revisedText` functions (and any other function there that edits an existing element);
@@ -128,7 +141,16 @@ public final class XmlElement {  // existing; add:
    create a brand-new text or image, eraser pieces (`Ink/Eraser.swift`, `EraseEdits.swift`), shapes and pen strokes.
    Before changing, read each function to be sure which kind it is; list your decisions in the PR body.
 7. `XoppRender/Page/PageSnapshot.swift` line ~34 builds a `Stroke` from an existing one for drawing: pass its id.
-8. `Structure.swift`:
+8. `Structure.swift` and `Objects.swift`:
+   - `Page` gets `public var backgroundElement: XmlElement { get }`: for an eager page, the `<background>` child of
+     `node` (as today); for a lazy page, the `backgroundNode` it was made with, **without loading the page**. Change
+     `carryPdfFilename` and `backgroundForInsert` to use it, and `makeInsertedPage` to read the source size from
+     `source.width`/`source.height` (formatted with `formatCreateNumber`) instead of `source.node` attributes, so
+     inserting a page or deleting the first PDF page does not load lazy pages.
+   - `Objects.swift` `usesWrap` (it scans every page's layers): only look at pages where `isLoaded` is true.
+   - `Objects.swift` `createTexImage` (and any helper that builds the replacement for an edited formula): add an
+     `id: UInt64 = newElementId()` parameter so editing a formula can keep its id (the app's `LatexDialog` can pass
+     the old id later).
    - `changePagePaper`: the new page keeps the old page's `id`; its layers take the old layers' ids by position, and
      every element takes the id of the element at the same position in the same old layer (use `withId`). The page
      is re-parsed from a clone, so counts and order match; if they don't (they always should), keep the new ids.

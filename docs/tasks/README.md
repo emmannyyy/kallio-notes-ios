@@ -23,3 +23,9 @@ Cards `1xx-kallio-*` belong to Phase 9 Lead F (the `.kallio` format, modules `Ka
 |---|---|---|---|
 | 101 | [ZIP container](101-kallio-zip.md) | DeepSeek V4.1 Flash | |
 | 102 | [Page codec and manifest](102-kallio-codec.md) | DeepSeek V4.1 Flash | |
+| 103 | [Model: ids, lazy pages, deferred nodes](103-kallio-model.md) | Sonnet 5.5 (hard: model invariants) | |
+| 104 | [XoppDocument ⇄ .kallio bridge](104-kallio-bridge.md) | Sonnet 5.5 (hard: threading) | |
+| 105 | [Library storage, migration, saves](105-kallio-library.md) | Sonnet 5.5 (hard: data safety) | |
+| 106 | [File type, import, Save a copy](106-kallio-filetype.md) | DeepSeek V4.1 Flash | |
+| 107 | [Conformance corpus](107-kallio-corpus.md) | DeepSeek V4.1 Flash | |
+| 108 | [Benchmarks](108-kallio-bench.md) | DeepSeek V4.1 Flash | |
