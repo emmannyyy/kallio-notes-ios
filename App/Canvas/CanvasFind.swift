@@ -217,7 +217,38 @@ extension CanvasViewController {
     }
 
     @objc private func findKeyboardChanged() {
-        if findState.resultsOpen { view.setNeedsLayout() }
+        guard findState.resultsOpen else { return }
+        // More or less room: the list may need to move off the current match, or back under the bar.
+        findState.resultsTop = nil
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        dodgeCurrentMatch()
+    }
+
+    /// The list moves below the current match when it would cover it and there is room there.
+    /// Nothing scrolls.
+    private func dodgeCurrentMatch() {
+        findState.resultsTop = nil
+        guard !findResults.isHidden, findState.matches.indices.contains(findState.current) else { return }
+        let match = findState.matches[findState.current]
+        guard let shown = findMatchRect(match) else { return }
+        if findResultsHomeFrame().intersects(shown) {
+            findState.resultsTop = shown.maxY + 8
+        }
+        view.setNeedsLayout()
+    }
+
+    /// A match's boxes together, in the canvas view's space.
+    private func findMatchRect(_ match: FindMatch) -> CGRect? {
+        guard scrollView.pageViews.indices.contains(match.page), let union = Self.union(match.boxes) else { return nil }
+        return scrollView.pageViews[match.page].convert(union, to: view)
+    }
+
+    private static func union(_ boxes: [Box]) -> CGRect? {
+        guard !boxes.isEmpty else { return nil }
+        return boxes.reduce(CGRect.null) {
+            $0.union(CGRect(x: $1.minX, y: $1.minY, width: $1.maxX - $1.minX, height: $1.maxY - $1.minY))
+        }
     }
 
     /// Cmd+F or File → Find…: open the bar, or focus and select its field again.
@@ -302,7 +333,8 @@ extension CanvasViewController {
         findResults.frame = frame
     }
 
-    private var findResultsBottom: CGFloat {
+    /// The foot of what can be seen: above the home indicator or the software keyboard.
+    var findResultsBottom: CGFloat {
         let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
         return min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop > 0 ? keyboardTop : view.bounds.height) - 8
     }
@@ -467,39 +499,33 @@ extension CanvasViewController {
         publishDebug()
     }
 
-    /// Scroll so the match sits in view, below the toolbar and the find bar.
+    /// Scroll so the match sits in view: below the toolbar and the find bar, above the keyboard,
+    /// and clear of the results list when there is room.
     private func revealFindMatch(_ match: FindMatch) {
-        guard scrollView.pageViews.indices.contains(match.page), let first = match.boxes.first else { return }
+        guard scrollView.pageViews.indices.contains(match.page), let local = Self.union(match.boxes) else { return }
         // The bar's height follows its status line: lay it, and the room it needs, out first.
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        let union = match.boxes.dropFirst().reduce(first) {
-            Box(minX: min($0.minX, $1.minX), minY: min($0.minY, $1.minY), maxX: max($0.maxX, $1.maxX), maxY: max($0.maxY, $1.maxY))
-        }
         let pageView = scrollView.pageViews[match.page]
-        let local = CGRect(x: union.minX, y: union.minY, width: union.maxX - union.minX, height: union.maxY - union.minY)
         let rect = pageView.convert(local, to: scrollView)
         let offset = scrollView.contentOffset
         let baseInset = scrollView.contentInset.top - appliedFindRoom
         let topClear = findBar.isHidden ? baseInset : max(baseInset, findBar.frame.maxY + 8)
-        let visibleTop = offset.y + topClear
-        let visibleBottom = offset.y + scrollView.bounds.height - 24
+        let bottom = findResultsBottom - 16
         var target = offset
-        if rect.minY < visibleTop || rect.maxY > visibleBottom {
-            let room = scrollView.bounds.height - topClear
-            target.y = rect.midY - topClear - room / 3
+        if rect.minY < offset.y + topClear || rect.maxY > offset.y + bottom {
+            target.y = rect.midY - topClear - (bottom - topClear) / 3
         }
         if rect.minX < offset.x + 12 || rect.maxX > offset.x + scrollView.bounds.width - 12 {
             target.x = rect.midX - scrollView.bounds.width / 2
         }
         target = scrollView.clampedContentOffset(target)
-        findState.resultsTop = nil
         if !findResults.isHidden {
-            // The results list must not cover the match: if it would, bring the match below it.
+            // The results list must not cover the match: if it would, bring the match below it,
+            // unless that would put it behind the keyboard.
             let list = view.convert(findResultsHomeFrame(), to: scrollView).offsetBy(dx: -offset.x, dy: -offset.y)
-            let shown = rect.offsetBy(dx: -target.x, dy: -target.y)
-            if list.intersects(shown) {
-                let below = scrollView.bounds.height - 24 - list.maxY
+            let below = bottom - list.maxY
+            if list.intersects(rect.offsetBy(dx: -target.x, dy: -target.y)), below >= rect.height + 16 {
                 target.y = rect.midY - list.maxY - max(rect.height / 2 + 8, below / 3)
                 target = scrollView.clampedContentOffset(target)
             }
@@ -517,13 +543,7 @@ extension CanvasViewController {
             sync(.settled)
         }
         // The top of the document cannot scroll further down: move the list instead.
-        if !findResults.isHidden {
-            let shown = pageView.convert(local, to: view)
-            if findResultsHomeFrame().intersects(shown) {
-                findState.resultsTop = shown.maxY + 8
-            }
-            view.setNeedsLayout()
-        }
+        dodgeCurrentMatch()
     }
 
     func refreshFindStatus() {
@@ -617,7 +637,7 @@ extension CanvasViewController {
                 to: view
             )
             let top = toolbar.isHidden ? view.safeAreaInsets.top : toolbar.frame.maxY
-            visible = rect.minY >= top && rect.maxY <= view.bounds.height && rect.minX >= 0 && rect.maxX <= view.bounds.width
+            visible = rect.minY >= top && rect.maxY <= findResultsBottom + 8 && rect.minX >= 0 && rect.maxX <= view.bounds.width
                 && !rect.intersects(findBar.frame)
                 && (findResults.isHidden || !rect.intersects(findResults.frame))
         }

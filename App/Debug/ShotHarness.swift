@@ -566,9 +566,11 @@ enum ShotHarness {
     }
 
     /// The current match is on screen and clear of the bar and the list; says where they all are
-    /// when it is not.
+    /// when it is not. While the keyboard is up a short window may not hold the match and the list
+    /// at once, so the list is then allowed over it.
     private static func expectCurrentVisible(_ canvas: CanvasViewController, _ problem: String) {
         guard canvas.findDebugFacts["findCurrentVisible"] as? Bool != true else { return }
+        let typing = canvas.findBar.field.isFirstResponder
         let box = canvas.findDebugFacts["findCurrentBox"] as? [Double] ?? []
         let page = canvas.findDebugFacts["findCurrentPage"] as? Int ?? -1
         var match = CGRect.null
@@ -576,7 +578,12 @@ enum ShotHarness {
             let local = CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1])
             match = canvas.scrollView.pageViews[page].convert(local, to: canvas.view)
         }
-        problems.append("\(problem) (match \(match.integral) bar \(canvas.findBar.frame.integral) "
+        let room = canvas.findResultsBottom - match.maxY - 8
+        if typing, room < FindResultsPanel.minimumHeight, !match.isNull,
+           !match.intersects(canvas.findBar.frame), match.maxY <= canvas.findResultsBottom + 8 {
+            return
+        }
+        problems.append("\(problem) (keyboard \(typing) foot \(Int(canvas.findResultsBottom)) match \(match.integral) bar \(canvas.findBar.frame.integral) "
             + "list \(canvas.findResults.frame.integral) inset \(Int(canvas.scrollView.contentInset.top)) "
             + "offsetY \(Int(canvas.scrollView.contentOffset.y)))")
     }
