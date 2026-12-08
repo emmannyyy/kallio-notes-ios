@@ -20,6 +20,7 @@ final class NotebookDocument: NSDocument {
         history = History(limit: 100)
         super.init()
         fileType = Self.xoppType
+        hasUndoManager = false
     }
 
     /// A notebook built in memory (the benchmark and tests).
@@ -28,6 +29,7 @@ final class NotebookDocument: NSDocument {
         history = History(limit: 100)
         super.init()
         fileType = Self.xoppType
+        hasUndoManager = false
     }
 
     init(whiteboard: Void) {
@@ -35,6 +37,7 @@ final class NotebookDocument: NSDocument {
         history = History(limit: 100)
         super.init()
         fileType = Self.xoppType
+        hasUndoManager = false
     }
 
     init(importingPDF url: URL) throws {
@@ -52,6 +55,7 @@ final class NotebookDocument: NSDocument {
         pdfSourceURL = url
         super.init()
         fileType = Self.xoppType
+        hasUndoManager = false
         displayName = url.deletingPathExtension().lastPathComponent
         // Saving asks where to put the notebook, which is what a PDF import wants.
         updateChangeCount(.changeDone)
@@ -62,7 +66,7 @@ final class NotebookDocument: NSDocument {
     /// Undo is XoppCore's `history`. AppKit's own (always empty) manager must not take ⌘Z.
     override var hasUndoManager: Bool {
         get { false }
-        set {}
+        set { super.hasUndoManager = false }
     }
 
     override class var readableTypes: [String] { [xoppType, pdfType] }

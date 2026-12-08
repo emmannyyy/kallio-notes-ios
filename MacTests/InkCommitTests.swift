@@ -245,19 +245,19 @@ final class InkCommitTests: XCTestCase {
     }
 
     func testAScribbleErasesWhatItCrossesAsOneUndoStep() {
-        // One horizontal line, then a tight zigzag over it.
+        // One line, then a fast left-right scratch over it.
         draw(from: CGPoint(x: 100, y: 100))
         XCTAssertEqual(strokes.count, 1)
         var index = 0
-        feed(105, 90, .down, at: index)
-        for pass in 0..<10 {
-            for step in 1...8 {
+        feed(110, 100, .down, at: index)
+        for pass in 0..<8 {
+            for step in 0...10 {
                 index += 1
-                let fraction = Double(step) / 8
-                feed(105 + Double(pass) * 8 + fraction * 8, pass % 2 == 0 ? 90 + 40 * fraction : 130 - 40 * fraction, .move, at: index)
+                let along = pass % 2 == 0 ? Double(step) / 10 : 1 - Double(step) / 10
+                feed(110 + along * 60, 100 + Double(pass) * 2, .move, at: index)
             }
         }
-        feed(186, 90, .up, at: index + 1)
+        feed(110, 116, .up, at: index + 1)
         XCTAssertEqual(strokes.count, 0)
         canvas.ink!.undo()
         XCTAssertEqual(strokes.count, 1)
@@ -287,14 +287,17 @@ final class InkCommitTests: XCTestCase {
 
     func testAWhiteboardGrowsWithoutMovingOrBecomingEdited() {
         load(NotebookDocument(whiteboard: ()))
-        let origin = canvas.visibleRect.origin
         let width = notebook.model.pages[0].width
-        canvas.scroll(to: CGPoint(x: width - canvas.visibleRect.width, y: 0))
+        // Pan to the right edge: the board gets wider and the view stays where it was put.
+        let target = CGPoint(x: width - canvas.visibleRect.width, y: 40)
+        canvas.scroll(to: target)
         canvas.reveal(page: 0)
+        let origin = canvas.visibleRect.origin
         canvas.growBoard()
         XCTAssertGreaterThan(notebook.model.pages[0].width, width)
         XCTAssertEqual(canvas.mount.placements[0].width, notebook.model.pages[0].width)
-        XCTAssertEqual(canvas.documentView.frame.width, canvas.mount.placements[0].width + canvas.mount.placements[0].x * 2, accuracy: 1)
+        XCTAssertEqual(canvas.documentView.frame.width, CGFloat(notebook.model.pages[0].width), accuracy: 1)
+        XCTAssertEqual(canvas.visibleRect.minX, origin.x, accuracy: 0.5)
         XCTAssertEqual(canvas.visibleRect.minY, origin.y, accuracy: 0.5)
         XCTAssertFalse(notebook.isDocumentEdited)
     }
