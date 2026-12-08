@@ -296,7 +296,10 @@ private final class CorpusGenerator {
         for case let url as URL in walker {
             let values = try url.resourceValues(forKeys: [.isRegularFileKey])
             guard values.isRegularFile == true else { continue }
-            let path = url.path.replacingOccurrences(of: root.path + "/", with: "")
+            // The temporary folder is a symlink (/var → /private/var): compare resolved paths.
+            let base = root.resolvingSymlinksInPath().path + "/"
+            let full = url.resolvingSymlinksInPath().path
+            let path = full.hasPrefix(base) ? String(full.dropFirst(base.count)) : full
             files[path] = try Data(contentsOf: url)
         }
         return files
@@ -1855,7 +1858,13 @@ private final class CorpusBuilder {
     /// The `mimetype` entry plus these entries, written to a scratch file and read back as bytes.
     private func zipData(_ items: [KallioZipItem], mimetype: KallioZipItem? = nil) throws -> Data {
         let url = try writeScratch(Data(), "zip/\(UUID().uuidString).kallio")
-        _ = try KallioZipWriter.writeNew([mimetype ?? self.mimetype] + items, to: url)
+        do {
+            _ = try KallioZipWriter.writeNew([mimetype ?? self.mimetype] + items, to: url)
+        } catch KallioZipError.notKallio, KallioZipError.damaged {
+            // `writeNew` renames the file into place, then re-opens it to check it. A deliberately invalid
+            // file (wrong mimetype) fails that check; its bytes are already written, which is all we want.
+            guard mimetype != nil else { throw KallioZipError.notKallio }
+        }
         let data = try Data(contentsOf: url)
         try? manager.removeItem(at: url)
         return data
