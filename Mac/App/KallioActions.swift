@@ -8,6 +8,8 @@ import AppKit
     @objc optional func importPDF(_ sender: Any?)
     @objc optional func importXournal(_ sender: Any?)
     @objc optional func exportPDF(_ sender: Any?)
+    @objc optional func shareAsPDF(_ sender: Any?)
+    @objc optional func exportForXournal(_ sender: Any?)
     @objc optional func zoomIn(_ sender: Any?)
     @objc optional func zoomOut(_ sender: Any?)
     @objc optional func zoomActualSize(_ sender: Any?)
@@ -40,6 +42,4 @@ import AppKit
     @objc optional func toggleBookmark(_ sender: Any?)
     @objc optional func showContents(_ sender: Any?)
     @objc optional func showSettings(_ sender: Any?)
-    @objc optional func shareAsPDF(_ sender: Any?)
-    @objc optional func exportForXournal(_ sender: Any?)
 }

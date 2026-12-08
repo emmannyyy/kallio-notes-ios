@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import XoppCore
 import XoppRender
 
@@ -46,5 +47,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
         document.showWindows()
+    }
+
+    /// File → Import PDF…: each PDF opens as its own notebook with one page per PDF page.
+    @objc func importPDF(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.begin { response in
+            guard response == .OK else { return }
+            Self.openDocuments(at: panel.urls)
+        }
+    }
+
+    /// File → Import from Xournal++…: a `.xopp` or `.xoj` opens straight in the editor.
+    @objc func importXournal(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        let exported = UTType.types(tag: "xopp", tagClass: .filenameExtension, conformingTo: nil)
+            + UTType.types(tag: "xoj", tagClass: .filenameExtension, conformingTo: nil)
+        panel.allowedContentTypes = exported.isEmpty
+            ? [UTType(filenameExtension: "xopp"), UTType(filenameExtension: "xoj")].compactMap { $0 }
+            : exported
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.begin { response in
+            guard response == .OK else { return }
+            Self.openDocuments(at: panel.urls)
+        }
+    }
+
+    private static func openDocuments(at urls: [URL]) {
+        for url in urls {
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                guard let error else { return }
+                DispatchQueue.main.async { _ = NSApp.presentError(error) }
+            }
+        }
     }
 }
