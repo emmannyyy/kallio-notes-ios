@@ -1,0 +1,120 @@
+import Foundation
+import Observation
+import XoppCore
+
+/// The editor's tools: the same set and raw values as the iPad's `CanvasTool`.
+/// The ruler is not a tool: it is an on/off overlay (`EditorState.rulerOn`).
+enum EditorTool: String, CaseIterable {
+    case pen
+    case highlighter
+    case eraser
+    case shape
+    case text
+    case select
+    case latex
+    case laser
+
+    /// The six primary tools in toolbar order (UI_SPEC §5). The rest live under More tools.
+    static let primary: [EditorTool] = [.pen, .highlighter, .eraser, .shape, .text, .select]
+}
+
+/// One window's tool state, shared by the editor bar, the canvas input and the menus.
+/// Ink settings persist in the same UserDefaults keys as the iPad app (XoppCore `pref*` / `PrefKeys`).
+@Observable
+final class EditorState {
+    var tool: EditorTool = .pen { didSet { if tool != oldValue { toolPopoverOpen = false } } }
+    /// The options popover of the active tool (second click on the active tool toggles it).
+    var toolPopoverOpen = false
+
+    var penColor: Rgba { didSet { save() } }
+    var penWidth: Double { didSet { save() } }
+    var penStyle: LineStyle { didSet { save() } }
+    var penType: PenType { didSet { save() } }
+    var penPresets: ToolPresets { didSet { save() } }
+
+    var highlighterColor: Rgba { didSet { save() } }
+    var highlighterWidth: Double { didSet { save() } }
+    var highlighterStyle: LineStyle { didSet { save() } }
+    var highlighterPresets: ToolPresets { didSet { save() } }
+
+    var eraserMode: EraserMode { didSet { save() } }
+    var eraserHighlighterOnly = false
+    var stabilizer: StabilizerLevel { didSet { save() } }
+
+    var shapeKind: ShapeKind = .line
+    /// Select: lasso (true, the default) or rectangle.
+    var selectLasso = true
+    var rulerOn = false
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var loading = true
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        func string(_ key: String) -> String { defaults.string(forKey: key) ?? "" }
+        penColor = storedColor(string(prefPenColor), fallback: Rgba(r: 0x33, g: 0x33, b: 0xcc))
+        penWidth = storedWidth(string(prefPenWidth), fallback: 0.85)
+        penStyle = storedLineStyle(string(prefPenLineStyle))
+        penType = storedPenType(defaults.string(forKey: PrefKeys.penType))
+        penPresets = storedPresets(string(prefPenPresets), fallback: defaultPenPresets, range: penWidthRange)
+        highlighterColor = storedColor(string(prefHighlighterColor), fallback: Rgba(r: 255, g: 255, b: 0))
+        highlighterWidth = storedWidth(string(prefHighlighterWidth), fallback: 8.5)
+        highlighterStyle = storedLineStyle(string(prefHighlighterLineStyle))
+        highlighterPresets = storedPresets(string(prefHighlighterPresets), fallback: defaultHighlighterPresets, range: highlighterWidthRange)
+        eraserMode = storedEraserMode(string(PrefKeys.eraserMode)) == "standard" ? .standard : .stroke
+        stabilizer = storedStabilizer(string(PrefKeys.stabilizer))
+        loading = false
+    }
+
+    /// The colour, width and dashes the next stroke uses, for the pen or the highlighter.
+    var inkColor: Rgba { tool == .highlighter ? highlighterColor : penColor }
+    var inkWidth: Double { tool == .highlighter ? highlighterWidth : penWidth }
+    var inkStyle: LineStyle { tool == .highlighter ? highlighterStyle : penStyle }
+    var inkPresets: ToolPresets { tool == .highlighter ? highlighterPresets : penPresets }
+
+    /// Sets the colour of the pen or highlighter, whichever `tool` is (pen when neither).
+    func setInkColor(_ color: Rgba) {
+        if tool == .highlighter { highlighterColor = color } else { penColor = color }
+    }
+
+    /// Sets the width of the pen or highlighter, clamped to its range.
+    func setInkWidth(_ width: Double) {
+        if tool == .highlighter {
+            highlighterWidth = min(max(width, highlighterWidthRange.min), highlighterWidthRange.max)
+        } else {
+            penWidth = min(max(width, penWidthRange.min), penWidthRange.max)
+        }
+    }
+
+    /// First click on another tool selects it; a click on the active tool toggles its popover (UI_SPEC §5.4).
+    func click(_ clicked: EditorTool) {
+        if clicked == tool {
+            toolPopoverOpen.toggle()
+        } else {
+            tool = clicked
+        }
+    }
+
+    private func save() {
+        guard !loading else { return }
+        let prefs = UserDefaultsStore(defaults: defaults)
+        writePref(prefs, prefPenColor, colorToHex(penColor))
+        writePref(prefs, prefPenWidth, String(penWidth))
+        writePref(prefs, prefPenLineStyle, penStyle.rawValue)
+        writePref(prefs, PrefKeys.penType, penType.rawValue)
+        writePref(prefs, prefPenPresets, presetsToPref(penPresets))
+        writePref(prefs, prefHighlighterColor, colorToHex(highlighterColor))
+        writePref(prefs, prefHighlighterWidth, String(highlighterWidth))
+        writePref(prefs, prefHighlighterLineStyle, highlighterStyle.rawValue)
+        writePref(prefs, prefHighlighterPresets, presetsToPref(highlighterPresets))
+        writePref(prefs, PrefKeys.eraserMode, eraserMode.rawValue)
+        writePref(prefs, PrefKeys.stabilizer, stabilizer.rawValue)
+    }
+}
+
+/// `PrefReading` over a chosen `UserDefaults` (tests pass a suite).
+private struct UserDefaultsStore: PrefReading {
+    let defaults: UserDefaults
+    func read(_ key: String) throws -> String? { defaults.string(forKey: key) }
+    func write(_ key: String, _ value: String) throws { defaults.set(value, forKey: key) }
+}
