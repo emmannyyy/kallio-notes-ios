@@ -42,6 +42,4 @@ import AppKit
     @objc optional func toggleBookmark(_ sender: Any?)
     @objc optional func showContents(_ sender: Any?)
     @objc optional func showSettings(_ sender: Any?)
-    @objc optional func shareAsPDF(_ sender: Any?)
-    @objc optional func exportForXournal(_ sender: Any?)
 }
