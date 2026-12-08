@@ -221,7 +221,13 @@ public final class KallioArchive: @unchecked Sendable {
         var recovered = false
         var state: KallioState
         if size >= 22, let record = try? readEndRecord(fd: fd, at: size - 22) {
-            state = try parseState(fd: fd, size: size, end: record, deep: false)
+            do {
+                state = try parseState(fd: fd, size: size, end: record, deep: false)
+            } catch KallioZipError.damaged {
+                // The last EOCD looks right but its directory does not parse: an earlier state may (§5.3).
+                state = try recover(fd: fd, size: size)
+                recovered = true
+            }
         } else {
             state = try recover(fd: fd, size: size)
             recovered = true
