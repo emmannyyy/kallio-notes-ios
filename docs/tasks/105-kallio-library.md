@@ -166,3 +166,19 @@ Tests and the build pass; the UI smoke test passes; PR `App: .kallio library sto
 
 `KallioKit` and `XoppKallio` sources (report bugs instead), the cloud upload format, Supabase tables, licence files.
 Never delete a user's `doc.xopp` except by the rename in rule 12c and the 14-day cleanup in rule 13.
+
+## Notes from card 104 (merged as #138; read `Sources/XoppKallio/KallioNotebook.swift`)
+
+- Compaction is `planCompact(force:)` (main) → `KallioCompactPlan.run()` (writer queue) → `didCompact(_:)` (main);
+  `compactIfNeeded` does not exist. The app triggers it (rule 9).
+- Call `notebook.warmPdfKey(backgroundPdfURL)` on the background queue when opening (rule 3) and after the PDF
+  changes (Append PDF pages, `CloudSession.backgroundPdfChanged`), so `planSave` never hashes a big PDF on the main
+  thread.
+- Pass `input.pdf` on **every** save of a notebook that has `background.pdf`, or duplicated PDF pages lose their
+  asset.
+- Check `readOnly` before `planSave` (it asserts).
+- `create(at:from:)` on a document opened from another `.kallio` drops unknown data: "Duplicate notebook"
+  (`LibraryStore.duplicate`) must copy `doc.kallio` (then give the copy a new id with `create` only if it has no
+  unknown data — simplest: copy the file and keep its manifest id; the library meta uses the folder id).
+- Hiding/showing a layer does not bump `document.generation`: treat a layer visibility change as an edit for the
+  save scheduler (find `setLayerVisible`'s callers in the app and call the session's `noteEdit()` after it).
