@@ -1,32 +1,38 @@
+import KallioEditor
 import SwiftUI
 
 enum LibraryPalette {
     static func background(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? rgb(0x18, 0x1c, 0x26) : rgb(0xf6, 0xf7, 0xf9)
+        token(KallioPalette.libraryBackground, scheme)
     }
 
+    // differs from UI_SPEC (dark `surface` is #2a3142)
     static func sidebar(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? rgb(0x2c, 0x2c, 0x2e) : .white
     }
 
+    // differs from UI_SPEC (dark `surface` is #2a3142)
     static func card(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? rgb(0x2c, 0x2c, 0x2e) : .white
     }
 
+    // differs from UI_SPEC `ink`
     static func text(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? rgb(0xf2, 0xf2, 0xf7) : rgb(0x1c, 0x1c, 0x1e)
     }
 
+    // differs from UI_SPEC `muted`
     static func muted(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? rgb(0xa1, 0xa1, 0xa6) : rgb(0x6e, 0x6e, 0x73)
     }
 
+    // differs from UI_SPEC `line`
     static func line(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? rgb(0x3a, 0x3a, 0x3c) : rgb(0xe4, 0xe5, 0xea)
     }
 
     static func accent(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? rgb(0x3b, 0x6b, 0xf0) : rgb(0x2f, 0x62, 0xe6)
+        token(KallioPalette.accent, scheme)
     }
 
     static func folder(_ scheme: ColorScheme) -> Color {
@@ -34,7 +40,12 @@ enum LibraryPalette {
     }
 
     static func pressed(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? rgb(0x3b, 0x6b, 0xf0).opacity(0.24) : rgb(0x2f, 0x62, 0xe6).opacity(0.12)
+        accent(scheme).opacity(scheme == .dark ? 0.24 : 0.12)
+    }
+
+    private static func token(_ color: KallioColor, _ scheme: ColorScheme) -> Color {
+        let value = color.rgba(dark: scheme == .dark)
+        return rgb(Double(value.r), Double(value.g), Double(value.b))
     }
 
     static func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color {

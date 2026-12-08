@@ -1,30 +1,40 @@
+import Foundation
 import QuartzCore
 import XoppRender
 
 /// `CALayer`s for the visible tiles. Not a `CATiledLayer`: we place each bitmap ourselves,
 /// on whole device pixels, with implicit animations off.
-final class TileLayerController {
-    struct Spec: Equatable {
-        var index: TileIndex
-        var region: CGRect
-        var pixelWidth: Int
-        var pixelHeight: Int
-        var scale: Double
-        var inMargin: Bool
+public final class TileLayerController {
+    public struct Spec: Equatable {
+        public var index: TileIndex
+        public var region: CGRect
+        public var pixelWidth: Int
+        public var pixelHeight: Int
+        public var scale: Double
+        public var inMargin: Bool
+
+        public init(index: TileIndex, region: CGRect, pixelWidth: Int, pixelHeight: Int, scale: Double, inMargin: Bool) {
+            self.index = index
+            self.region = region
+            self.pixelWidth = pixelWidth
+            self.pixelHeight = pixelHeight
+            self.scale = scale
+            self.inMargin = inMargin
+        }
     }
 
-    final class Record {
-        let index: TileIndex
-        let layer: CALayer
-        var region: CGRect
-        var scale: Double
-        var imageScale: Double?
-        var backdrop: Int?
+    public final class Record {
+        public let index: TileIndex
+        public let layer: CALayer
+        public internal(set) var region: CGRect
+        public internal(set) var scale: Double
+        public internal(set) var imageScale: Double?
+        public internal(set) var backdrop: Int?
         /// Page revision this bitmap belongs to. Nil until a render or an append stamps it.
-        var imageRevision: Int?
-        var image: CGImage?
-        var bytes: Int
-        var inMargin: Bool
+        public var imageRevision: Int?
+        public internal(set) var image: CGImage?
+        public internal(set) var bytes: Int
+        public internal(set) var inMargin: Bool
 
         init(index: TileIndex, layer: CALayer, region: CGRect, scale: Double, inMargin: Bool) {
             self.index = index
@@ -38,32 +48,32 @@ final class TileLayerController {
 
     private let host: CALayer
     /// Tiles at the current scale. The same index is a different page rect after a zoom.
-    private(set) var records: [TileIndex: Record] = [:]
+    public private(set) var records: [TileIndex: Record] = [:]
     /// The previous scale, frames left where they were, drawn under the new tiles.
     /// One generation only. Counted in `bytes` so the budget can drop them.
     private var stale: [Record] = []
 
-    init(host: CALayer) {
+    public init(host: CALayer) {
         self.host = host
     }
 
     /// Live generation only. Stale tiles are extra coverage, not part of the tile limit.
-    var count: Int { records.count }
+    public var count: Int { records.count }
 
-    var bytes: Int {
+    public var bytes: Int {
         records.values.reduce(0) { $0 + $1.bytes } + stale.reduce(0) { $0 + $1.bytes }
     }
 
-    var readyImageScales: [Double] {
+    public var readyImageScales: [Double] {
         records.values.compactMap(\.imageScale)
     }
 
-    func imageScale(at index: TileIndex) -> Double? {
+    public func imageScale(at index: TileIndex) -> Double? {
         records[index]?.imageScale
     }
 
     /// The tile already shows this scale, backdrop and page revision.
-    func matches(scale: Double, backdrop: Int, revision: Int, at index: TileIndex) -> Bool {
+    public func matches(scale: Double, backdrop: Int, revision: Int, at index: TileIndex) -> Bool {
         guard let record = records[index], record.image != nil, record.imageRevision == revision else { return false }
         guard let shown = record.imageScale, abs(shown - scale) < 0.0001 else { return false }
         return record.backdrop == backdrop
@@ -71,7 +81,7 @@ final class TileLayerController {
 
     /// Stamp `revision` on tiles that still show `previous`. A tile from an older render is left
     /// alone, so a later append cannot treat it as current.
-    func stampRevision(_ revision: Int, from previous: Int, except skipped: Set<TileIndex>) {
+    public func stampRevision(_ revision: Int, from previous: Int, except skipped: Set<TileIndex>) {
         for (index, record) in records where !skipped.contains(index) {
             guard record.image != nil, record.imageRevision == previous else { continue }
             guard let shown = record.imageScale, abs(shown - record.scale) < 0.0001 else { continue }
@@ -79,7 +89,7 @@ final class TileLayerController {
         }
     }
 
-    func apply(_ specs: [Spec]) {
+    public func apply(_ specs: [Spec]) {
         let incoming = specs.first?.scale
         let scaleChanged = incoming.map { scale in
             records.values.contains { abs($0.scale - scale) > 0.0001 }
@@ -150,7 +160,7 @@ final class TileLayerController {
         CATransaction.commit()
     }
 
-    func setImage(
+    public func setImage(
         _ image: CGImage,
         scale: Double,
         at index: TileIndex,
@@ -182,7 +192,7 @@ final class TileLayerController {
     /// Farthest first: stale tiles outside the viewport, then live margin tiles, then stale
     /// tiles that still cover the page. `remove(_:)` deletes that record, not the live tile
     /// that reused its index.
-    func recordsToEvict(outside visible: CGRect, anchor: CGPoint) -> [Record] {
+    public func recordsToEvict(outside visible: CGRect, anchor: CGPoint) -> [Record] {
         func distance(_ record: Record) -> CGFloat {
             hypot(record.region.midX - anchor.x, record.region.midY - anchor.y)
         }
@@ -192,7 +202,7 @@ final class TileLayerController {
         return staleOutside + margin + staleInside
     }
 
-    func remove(_ record: Record) {
+    public func remove(_ record: Record) {
         if let index = stale.firstIndex(where: { $0 === record }) {
             record.layer.removeFromSuperlayer()
             stale.remove(at: index)
@@ -204,7 +214,7 @@ final class TileLayerController {
         }
     }
 
-    func removeAll() {
+    public func removeAll() {
         for record in records.values {
             record.layer.removeFromSuperlayer()
         }
@@ -247,13 +257,14 @@ final class TileLayerController {
     }
 }
 
-enum NoAnimation {
+/// Layer actions that switch every implicit animation off.
+public enum NoAnimation {
     private final class Action: NSObject, CAAction {
         static let shared = Action()
         func run(forKey event: String, object anObject: Any, arguments dict: [AnyHashable: Any]?) {}
     }
 
-    static let actions: [String: CAAction] = [
+    public static let actions: [String: CAAction] = [
         "contents": Action.shared,
         "bounds": Action.shared,
         "position": Action.shared,

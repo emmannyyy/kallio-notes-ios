@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import KallioEditor
 import XoppCore
 
 /// A recorded stroke. Samples are page points. `time` is milliseconds from the start of the file.

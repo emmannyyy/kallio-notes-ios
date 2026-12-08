@@ -1,3 +1,4 @@
+import KallioEditor
 import PDFKit
 import UIKit
 import XoppCore

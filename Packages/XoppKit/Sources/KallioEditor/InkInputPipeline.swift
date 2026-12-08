@@ -1,19 +1,19 @@
 import CoreGraphics
-import UIKit
+import Foundation
 import XoppCore
 import XoppRender
 
 /// Page-point sample. `time` is milliseconds of uptime, the same clock as `sampleTime`.
-struct InkSample {
-    var x: Double
-    var y: Double
-    var time: Double
+public struct InkSample {
+    public var x: Double
+    public var y: Double
+    public var time: Double
     /// Raw stylus pressure, 0…1. Nil for a finger. The pipeline applies the fountain curve.
-    var pressure: Double?
+    public var pressure: Double?
     /// `estimationUpdateIndex` when this sample's force is still an estimate. Predicted samples leave it nil.
-    var estimateIndex: Int?
+    public var estimateIndex: Int?
 
-    init(x: Double, y: Double, time: Double, pressure: Double? = nil, estimateIndex: Int? = nil) {
+    public init(x: Double, y: Double, time: Double, pressure: Double? = nil, estimateIndex: Int? = nil) {
         self.x = x
         self.y = y
         self.time = time
@@ -23,19 +23,37 @@ struct InkSample {
 }
 
 /// Frozen at pen-down: `pageView.frame`, `zoomScale`, `contentOffset`, screen scale.
-struct StrokeAnchor {
-    var pageIndex: Int
-    var pageFrame: CGRect
-    var zoom: CGFloat
-    var contentOffset: CGPoint
-    var screenScale: CGFloat
-    var pageWidth: Double
-    var pageHeight: Double
+public struct StrokeAnchor {
+    public var pageIndex: Int
+    public var pageFrame: CGRect
+    public var zoom: CGFloat
+    public var contentOffset: CGPoint
+    public var screenScale: CGFloat
+    public var pageWidth: Double
+    public var pageHeight: Double
+
+    public init(
+        pageIndex: Int,
+        pageFrame: CGRect,
+        zoom: CGFloat,
+        contentOffset: CGPoint,
+        screenScale: CGFloat,
+        pageWidth: Double,
+        pageHeight: Double
+    ) {
+        self.pageIndex = pageIndex
+        self.pageFrame = pageFrame
+        self.zoom = zoom
+        self.contentOffset = contentOffset
+        self.screenScale = screenScale
+        self.pageWidth = pageWidth
+        self.pageHeight = pageHeight
+    }
 }
 
-enum InkGeometry {
+public enum InkGeometry {
     /// Overlay pixels of a page point. `sx` is zoom × screen scale, the tile pixel scale.
-    static func inkView(anchor: StrokeAnchor) -> InkView {
+    public static func inkView(anchor: StrokeAnchor) -> InkView {
         let zoom = max(Double(anchor.zoom), 0.0001)
         let screen = max(Double(anchor.screenScale), 1)
         return InkView(
@@ -48,7 +66,7 @@ enum InkGeometry {
 
     /// Page rectangle in overlay pixels. Wet ink is clipped to it so a wide stroke
     /// does not hang past the edge and then shrink when the tiles clip it.
-    static func pageClip(anchor: StrokeAnchor) -> CGRect {
+    public static func pageClip(anchor: StrokeAnchor) -> CGRect {
         let zoom = max(anchor.zoom, 0.0001)
         let screen = max(anchor.screenScale, 1)
         let x = (anchor.pageFrame.minX * zoom - anchor.contentOffset.x) * screen
@@ -59,7 +77,7 @@ enum InkGeometry {
     }
 
     /// Page point → viewport point. The inverse of `pagePoint`.
-    static func screenPoint(page: CGPoint, anchor: StrokeAnchor) -> CGPoint {
+    public static func screenPoint(page: CGPoint, anchor: StrokeAnchor) -> CGPoint {
         let zoom = max(anchor.zoom, 0.0001)
         return CGPoint(
             x: (page.x + anchor.pageFrame.minX) * zoom - anchor.contentOffset.x,
@@ -68,7 +86,7 @@ enum InkGeometry {
     }
 
     /// Viewport point (wet-view space, origin at the top left of the screen) → page point.
-    static func pagePoint(screen: CGPoint, anchor: StrokeAnchor) -> CGPoint {
+    public static func pagePoint(screen: CGPoint, anchor: StrokeAnchor) -> CGPoint {
         let zoom = max(anchor.zoom, 0.0001)
         let x = Double((screen.x + anchor.contentOffset.x) / zoom) - Double(anchor.pageFrame.minX)
         let y = Double((screen.y + anchor.contentOffset.y) / zoom) - Double(anchor.pageFrame.minY)
@@ -80,21 +98,27 @@ enum InkGeometry {
 }
 
 /// What a finished pen stroke should do. A squiggle deletes the strokes it crosses and is not kept.
-enum InkFinish {
+public enum InkFinish {
     case stroke(Stroke)
     case squiggle(Stroke, indexes: [Int])
 }
 
 /// The layer under the pen, so a scribble can be checked before it is inserted.
-struct SquiggleCheck {
-    var enabled: Bool
-    var elements: [Element]
-    var measure: TextMeasure
+public struct SquiggleCheck {
+    public var enabled: Bool
+    public var elements: [Element]
+    public var measure: TextMeasure
+
+    public init(enabled: Bool, elements: [Element], measure: @escaping TextMeasure) {
+        self.enabled = enabled
+        self.elements = elements
+        self.measure = measure
+    }
 }
 
 /// Touch samples → `StrokeBuilder` → wet overlay. Predicted samples never enter the draft.
 /// Constant width: pressure and the stabiliser are M1e. `draw` is the only place that reads `draft.points`.
-final class InkInputPipeline {
+public final class InkInputPipeline {
     private weak var surface: WetInkSurface?
     private let counters: PerfCounters
     private struct EstimateSlot {
@@ -119,17 +143,17 @@ final class InkInputPipeline {
     private var rawPath: [SquigglePoint] = []
     private var rawTimes: [Double] = []
     private var pointTimes: [Double] = []
-    private(set) var pageIndex = 0
-    private(set) var isDrawing = false
-    private(set) var shapeLocked = false
+    public private(set) var pageIndex = 0
+    public private(set) var isDrawing = false
+    public private(set) var shapeLocked = false
     private var previewing = false
 
-    init(surface: WetInkSurface, counters: PerfCounters) {
+    public init(surface: WetInkSurface, counters: PerfCounters) {
         self.surface = surface
         self.counters = counters
     }
 
-    func begin(
+    public func begin(
         pageIndex: Int,
         pageWidth: Double,
         pageHeight: Double,
@@ -204,7 +228,7 @@ final class InkInputPipeline {
         invalidate()
     }
 
-    func move(coalesced: [InkSample], predicted predictedSamples: [InkSample]) {
+    public func move(coalesced: [InkSample], predicted predictedSamples: [InkSample]) {
         guard planner != nil, !shapeLocked, !previewing else { return }
         for sample in coalesced {
             store(sample, recordEstimate: true)
@@ -215,7 +239,7 @@ final class InkInputPipeline {
 
     /// A corrected Pencil force. `final` is set once the touch is no longer expecting a force update.
     /// The correction is applied even when the point is already baked: `markStale` redraws that range.
-    func updateEstimatedForce(index: Int, pressure: Double, final: Bool) {
+    public func updateEstimatedForce(index: Int, pressure: Double, final: Bool) {
         counters.addEstimateReceived()
         guard let planner, usePressure,
               let slotIndex = estimateSlots.firstIndex(where: { $0.used && $0.index == index }) else { return }
@@ -253,7 +277,7 @@ final class InkInputPipeline {
     /// Finish the stored stroke. Coalesced samples are stored and not invalidated:
     /// the tiles are about to show them. The planner stays until `releaseOverlay`,
     /// so a hold can draw one last frame without the predicted tail.
-    func end(coalesced: [InkSample], sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
+    public func end(coalesced: [InkSample], sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
         guard let planner else { return nil }
         if shapeLocked || previewing {
             predicted = []
@@ -310,13 +334,13 @@ final class InkInputPipeline {
         return .stroke(stroke)
     }
 
-    func end(sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
+    public func end(sample: InkSample, squiggle: SquiggleCheck? = nil) -> InkFinish? {
         end(coalesced: [], sample: sample, squiggle: squiggle)
     }
 
     /// `drawFinal` paints one frame with no predicted tail (the hold path).
     /// Otherwise the planner is dropped and only the ink's box is cleared.
-    func releaseOverlay(drawFinal: Bool) {
+    public func releaseOverlay(drawFinal: Bool) {
         if drawFinal {
             predicted = []
             invalidate()
@@ -330,14 +354,14 @@ final class InkInputPipeline {
     }
 
     /// Copy the overlay into the held layer while this planner can still draw it.
-    func handOffHeldInk() {
+    public func handOffHeldInk() {
         surface?.handOff { [weak self] context, rect in
             self?.render(in: context, mustCover: rect)
         }
     }
 
     /// Points the recogniser should see: the stored stroke, plus the real pen when the stabiliser trails it.
-    func recognitionPoints() -> [Pt] {
+    public func recognitionPoints() -> [Pt] {
         guard let planner else { return [] }
         var points = planner.draft.points.map { Pt(x: $0.x, y: $0.y) }
         if let stab {
@@ -352,7 +376,7 @@ final class InkInputPipeline {
     }
 
     /// Replace the wet stroke with a recognised shape. Every point is unpressured, so the save has one width.
-    func lockToPath(_ path: [Pt]) {
+    public func lockToPath(_ path: [Pt]) {
         guard let planner, path.count >= 2 else { return }
         shapeLocked = true
         predicted = []
@@ -363,7 +387,7 @@ final class InkInputPipeline {
     }
 
     /// A shape-tool preview. It is not the freehand draft, and pen-up commits the caller's stroke.
-    func showPreview(_ stroke: Stroke, pageWidth: Double, pageHeight: Double, view: InkView, clip: CGRect?) {
+    public func showPreview(_ stroke: Stroke, pageWidth: Double, pageHeight: Double, view: InkView, clip: CGRect?) {
         guard let surface, surface.canvasWidth > 0, surface.canvasHeight > 0, stroke.points.count >= 2 else { return }
         let tool: DrawingTool = stroke.tool == "highlighter" ? .highlighter : .pen
         let draft = StrokeDraft(
@@ -394,7 +418,7 @@ final class InkInputPipeline {
         invalidate()
     }
 
-    func cancel() {
+    public func cancel() {
         planner = nil
         predicted = []
         stab = nil
@@ -413,8 +437,8 @@ final class InkInputPipeline {
         }
     }
 
-    /// From `WetInkView.draw(_:)`. `mustCover` is the rectangle UIKit may already have cleared.
-    func render(in context: CGContext, mustCover: CGRect) {
+    /// From the overlay view's draw pass. `mustCover` is the rectangle the system may already have cleared.
+    public func render(in context: CGContext, mustCover: CGRect) {
         guard let planner else {
             context.clear(mustCover)
             return

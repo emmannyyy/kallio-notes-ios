@@ -50,6 +50,8 @@ targets:
         product: XoppSync
       - package: XoppKit
         product: XoppFind
+      - package: XoppKit
+        product: KallioEditor
       - package: Supabase
         product: Supabase
     settings:
