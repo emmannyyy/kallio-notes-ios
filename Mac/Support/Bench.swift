@@ -1,9 +1,11 @@
 import AppKit
+import QuartzCore
 import XoppCore
 
 /// The `-kallioBench <out.json>` launch argument: show a synthetic 500-page notebook in a
-/// 1440×900 window, time opening it, scrolling 100 pages down and back, and a jump to the
-/// last page, write the numbers and quit. Later cards add pen, erase and export.
+/// 1440×900 window, time opening it, scrolling 100 pages down and back, a jump to the last
+/// page, a 240 Hz pen stroke on a dense page and a PDF export, write the numbers and quit.
+/// Later cards add erase.
 enum Bench {
     private static var run: BenchRun?
 
@@ -54,7 +56,7 @@ private final class BenchRun {
     private static let scrollPages = 100
     /// Zoom-1 points per second.
     private static let scrollSpeed = 8000.0
-    private static let watchdogSeconds = 90.0
+    private static let watchdogSeconds = 180.0
 
     private let results: BenchResults
     private var windowController: EditorWindowController?
@@ -211,6 +213,141 @@ private final class BenchRun {
         after(1) { $0.measureJump() }
     }
 
+    // MARK: Pen
+
+    private static let denseStrokes = 2000
+    private static let densePoints = 60
+    private static let penEvents = 480
+
+    /// Fills page 0 with ink, shows it and waits for its tiles.
+    private func preparePen() {
+        guard let canvas, let notebook else { return finish() }
+        do {
+            for index in 0..<Self.denseStrokes {
+                let x = 18 + Double(index % 25) * 22.4
+                let y = 14 + Double(index / 25) * 10.2
+                let points = (0..<Self.densePoints).map { step in
+                    StrokePoint(x: x + Double(step) * 0.32, y: y + 3 * sin(Double(step) * 0.45), z: -1)
+                }
+                let stroke = Stroke(tool: "pen", color: Rgba(r: 40, g: 40, b: 120), width: 0.85, points: points)
+                _ = try insertStroke(notebook.model, pageIndex: 0, stroke: stroke)
+            }
+        } catch {
+            results.set("pen", ["error": "\(error)"])
+            return finish()
+        }
+        canvas.pageDidChange(0)
+        canvas.reveal(page: 0)
+        awaitTiles(deadline: CACurrentMediaTime() + 20)
+    }
+
+    private func awaitTiles(deadline: CFTimeInterval) {
+        guard let canvas else { return finish() }
+        if canvas.tilesReady(page: 0, includingMargin: true), canvas.rasterizer.isIdle {
+            after(0.5) { $0.measurePen() }
+            return
+        }
+        guard CACurrentMediaTime() < deadline else {
+            results.set("pen", ["error": "page 0 tiles never ready"])
+            return finish()
+        }
+        after(0.05) { $0.awaitTiles(deadline: deadline) }
+    }
+
+    /// A smooth open curve, 240 samples a second for two seconds, through the real input path.
+    private func measurePen() {
+        guard let canvas, let notebook, let ink = canvas.ink, let wet = canvas.wetView else { return finish() }
+        let frame = canvas.pageFrame(0)
+        let count = Self.penEvents
+        let locations: [NSPoint] = (0..<count).map { index in
+            let t = Double(index) / Double(count - 1)
+            let point = NSPoint(x: frame.minX + 90 + 280 * t, y: frame.minY + 120 + 130 * t + 40 * sin(2 * .pi * t))
+            return canvas.documentView.convert(point, to: nil)
+        }
+        let strokes = { editingLayer(notebook.model.pages[0]).layer.elements.count }
+        let before = strokes()
+        let counters = canvas.counters.snapshot
+        let draws = wet.drawCount
+        let pixels = wet.drawnPixels
+        let start = ProcessInfo.processInfo.systemUptime
+        var milliseconds: [Double] = []
+        var drawMilliseconds: [Double] = []
+        milliseconds.reserveCapacity(count)
+        drawMilliseconds.reserveCapacity(count)
+        for index in 0..<(count - 1) {
+            let began = CACurrentMediaTime()
+            ink.feed(
+                locationInWindow: locations[index],
+                timestamp: start + Double(index) / 240,
+                pointer: .pen,
+                pressure: 0.6,
+                phase: index == 0 ? .down : .move
+            )
+            let fed = CACurrentMediaTime()
+            wet.displayIfNeeded()
+            CATransaction.flush()
+            let ended = CACurrentMediaTime()
+            milliseconds.append((ended - began) * 1000)
+            drawMilliseconds.append((ended - fed) * 1000)
+        }
+        let wetDraws = wet.drawCount - draws
+        let area = wetDraws > 0 ? (wet.drawnPixels - pixels) / Double(wetDraws) : 0
+        let up = CACurrentMediaTime()
+        ink.feed(
+            locationInWindow: locations[count - 1],
+            timestamp: start + Double(count - 1) / 240,
+            pointer: .pen,
+            pressure: 0,
+            phase: .up
+        )
+        var pen: [String: Any] = [
+            "events": count,
+            "event_p50_ms": Self.round2(Self.percentile(milliseconds, 0.5)),
+            "event_p95_ms": Self.round2(Self.percentile(milliseconds, 0.95)),
+            "event_max_ms": Self.round2(milliseconds.max() ?? 0),
+            "draw_p95_ms": Self.round2(Self.percentile(drawMilliseconds, 0.95)),
+            "up_ms": Self.round2((CACurrentMediaTime() - up) * 1000),
+            "wet_draws": wetDraws,
+            "wet_draw_mean_px": Int(area),
+            "wet_view_px": wet.canvasWidth * wet.canvasHeight,
+        ]
+        awaitCommit(deadline: up + 5) { bench in
+            wet.displayIfNeeded()
+            CATransaction.flush()
+            pen["commit_ms"] = Self.round2((CACurrentMediaTime() - up) * 1000)
+            pen["strokes_added"] = strokes() - before
+            pen["page_strokes"] = strokes()
+            pen["incremental_commits"] = canvas.counters.snapshot.incrementalCommits - counters.incrementalCommits
+            pen["commit_tiles"] = canvas.counters.lastCommitTiles
+            bench.results.set("pen", pen)
+            // After the preview refresh the stroke scheduled.
+            bench.after(1) { $0.measureExport() }
+        }
+    }
+
+    private func awaitCommit(deadline: CFTimeInterval, then body: @escaping (BenchRun) -> Void) {
+        guard let canvas, let wet = canvas.wetView else { return finish() }
+        if (!wet.hasInk && canvas.tilesReady(page: 0)) || CACurrentMediaTime() >= deadline {
+            body(self)
+            return
+        }
+        after(0.001) { $0.awaitCommit(deadline: deadline, then: body) }
+    }
+
+    // MARK: Export
+
+    private func measureExport() {
+        guard let notebook else { return finish() }
+        do {
+            let export = try NotebookExport.benchmarkExport(notebook.model)
+            results.set("export_ms", Self.round2(export.ms))
+            results.set("export_bytes", export.bytes)
+        } catch {
+            results.set("export", "\(error)")
+        }
+        finish()
+    }
+
     // MARK: Jump
 
     private func measureJump() {
@@ -223,7 +360,7 @@ private final class BenchRun {
                 guard let bench, let canvas, canvas.tilesReady(page: last) else { return }
                 canvas.onTilesLanded = nil
                 bench.results.set("jump_ms", Self.round2((CACurrentMediaTime() - started) * 1000))
-                bench.after(0.5) { $0.finish() }
+                bench.after(0.5) { $0.preparePen() }
             }
             canvas.lastPage(nil)
         }

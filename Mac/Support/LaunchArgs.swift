@@ -37,6 +37,15 @@ enum LaunchArgs {
     /// `-kallioBenchScale <n>`: benchmark as if the display had `n` pixels per point.
     static var benchScale: Double? { value(after: "-kallioBenchScale").flatMap(Double.init) }
 
+    /// `-kallioInkDemo <out.png>` (Debug): draw three strokes, write the window as a PNG, quit.
+    static var inkDemoPath: String? {
+        #if DEBUG
+        return value(after: "-kallioInkDemo")
+        #else
+        return nil
+        #endif
+    }
+
     static func value(after flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
@@ -193,7 +202,7 @@ enum LaunchArgs {
     /// so a popover's vibrancy material is right; drawing the layer tree instead leaves a
     /// material blank. A window that is not on screen (a shot taller than the display) has no
     /// screen image, so its layer tree is drawn.
-    private static func capture(window: NSWindow, to url: URL) -> Bool {
+    static func capture(window: NSWindow, to url: URL) -> Bool {
         guard let image = onScreenImage(of: window) ?? layerImage(of: window) else { return false }
         return write(image, scale: window.backingScaleFactor, to: url)
     }

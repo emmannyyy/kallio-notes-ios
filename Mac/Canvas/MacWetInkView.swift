@@ -24,7 +24,9 @@ final class MacWetInkView: NSView, WetInkSurface {
     /// Pixels asked to be redrawn, summed over `drawCount` draws.
     private(set) var drawnPixels: Double = 0
 
-    private static let highlightAlpha: CGFloat = 0.47
+    /// Core Image blends in linear light, so this is higher than the iPad's 0.47: measured on white
+    /// paper, the wet highlight then matches the committed one (alpha 0x7f).
+    private static let highlightAlpha: CGFloat = 0.76
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
