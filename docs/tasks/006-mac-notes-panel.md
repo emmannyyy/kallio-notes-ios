@@ -6,6 +6,8 @@ a tree of folders and notebooks, where the user creates, opens, renames, moves a
 This is the desktop form of the library (UI_SPEC §7 "Desktop", §9 "Desktop", §11.4): local files only, real
 folders, the OS Trash.
 
+> **The "Amendments" section at the end of this card overrides any rule above that it contradicts.**
+
 ## Shared rules (read first)
 - Clean-room rule: read only this repo's current working tree, the files named here, `kallio-qa/UI_SPEC.md` and
   public Apple documentation. Never open Xournal++ or Rnote source, the `kallio-notes-macos`, `-linux`, `-windows`
@@ -170,3 +172,51 @@ results, anything changed from the card and why, and ends with
 ## Do not touch
 `App/`, `AppUITests/`, `Packages/`, `Config/`, licence files, `Mac/Canvas/`, `Mac/Toolbar/`, `Mac/App/MainMenu.swift`
 (the menu items already exist), `NotebookDocument.swift`. No cloud, no Recents/Favourites/in-app Trash (UI_SPEC §11.4).
+
+## Amendments (card check, binding)
+B1. **Outline items are objects.** `NSOutlineView` identifies items by object identity and does not retain them.
+    Keep `struct NotesItem` for `NotesLibrary`, but in the panel wrap every row in a retained
+    `private final class OutlineNode { let item: NotesItem; var children: [OutlineNode]?; weak var parent: OutlineNode? }`
+    held in a dictionary keyed by URL, and pass only `OutlineNode`s to every `NSOutlineView` API.
+B2. **Opening:** always `NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in … }`
+    and show any error with rule 15's alert. `Notebook from a PDF…` uses `panel.allowedContentTypes = [.pdf]`
+    (`import UniformTypeIdentifiers`).
+B3. **Renames and moves go through file coordination** so open documents follow them (a plain
+    `FileManager.moveItem` does NOT notify `NSDocument`): `NSFileCoordinator().coordinate(writingItemAt: old,
+    options: .forMoving, writingItemAt: new, options: .forReplacing, error: &err) { a, b in
+    coordinator.item(at: a, willMoveTo: b); try FileManager.default.moveItem(at: a, to: b);
+    coordinator.item(at: a, didMoveTo: b) }` (rethrow errors from inside the block).
+B4. **Trash order:** (1) show the alert; (2) only on `Move to Trash`: `let lib = self.library`, close the matching
+    open documents, then `try lib.trash(item)`. Change the signature to
+    `@discardableResult func trash(_ item: NotesItem) throws -> URL?` (returns `resultingItemURL`); the test removes
+    that URL from the Trash in `addTeardownBlock`.
+B5. **Paths:** compare URLs after `resolvingSymlinksInPath().standardizedFileURL`. "Inside" means equal, or the
+    path starts with `base.path + "/"` (so `Math 2` is not inside `Math`). `move` into the item's own current
+    parent is a no-op returning `item.url`. A case-only rename (`old.lowercased() == new.lowercased()`) never throws
+    `.nameTaken`. "Taken" compares `lastPathComponent`s case-insensitively against the folder's contents. Folder
+    names keep their dots (`Term 1.5` is a folder named `Term 1.5`; never strip or add an extension to a folder).
+    `init(defaults:)` treats the stored root as present only if it exists AND is a directory.
+B6. **Notifications:** post `didChange` with `object: self`; panels observe with `object: library`. Tests use
+    `UserDefaults(suiteName: UUID().uuidString)` and `removePersistentDomain(forName:)` in teardown.
+B7. **Watcher:** `FSEventStreamCreate` with flags `kFSEventStreamCreateFlagUseCFTypes |
+    kFSEventStreamCreateFlagFileEvents`, latency 0.3, `FSEventStreamSetDispatchQueue(stream, .main)`,
+    `FSEventStreamStart` in `init`; `stop()` is idempotent (`Stop`, `Invalidate`, `Release`, `stream = nil`) and
+    `deinit` calls it. Pass `self` through the context with `Unmanaged.passUnretained`; that is safe because
+    callbacks and `stop()` both run on the main queue. While a row is being edited, don't reload: remember a pending
+    reload and do it when editing ends.
+B8. **Outline setup:** `outlineView.outlineTableColumn = column`, `outlineView.headerView = nil`,
+    `scrollView.drawsBackground = false`, `outlineView.backgroundColor = .clear`, with a `ColorFillView` (from
+    card 002) in `bar` behind it. Single click opens via `outlineView.action` (check `clickedRow >= 0` and that the
+    row is a notebook), never from `outlineViewSelectionDidChange`. In-place rename: set the row's
+    `textField.isEditable = true`, make it first responder, finish in `controlTextDidEndEditing` (Escape or an error
+    restores the old name), then `isEditable = false`. Subclass `NSOutlineView` (`NotesOutlineView`) and override
+    `keyDown(with:)`: Return starts rename, ⌘⌫ trashes, everything else `super`.
+B9. **Drag and drop:** `validateDrop` refuses drops on notebook rows, on the item itself or its descendants, and
+    into the item's current parent; a drop on empty space becomes a drop into the root
+    (`setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)`).
+B10. **Window controller:** `EditorWindowController` conforms to `NSMenuItemValidation`; `@objc func
+    toggleNotesPanel(_:)`; read the stored state with `UserDefaults.standard.object(forKey:
+    "kallio.mac.notesVisible") as? Bool ?? true`; compute `let collapse = !notesItem.isCollapsed`, store
+    `!collapse`, then `notesItem.animator().isCollapsed = collapse`.
+B11. **Colours:** `ink` `#1b1f2a` / `#f4f6fb`, `muted` `#4f566a` / `#c5cada`, `bar` `#f7f8fa` / `#1f2430`,
+    `line` `#dfe3ea` / `#343b4c`.

@@ -5,6 +5,8 @@ Phase 9, Lead M. **Hard card (rendering performance): Sonnet 5.5.** Needs card 0
 `TileLayerController`, `PagePreviewStore`, `PerfCounters`, `NoAnimation`). Speed is the owner's top requirement:
 "no lag anywhere, including on big files (hundreds of pages, big PDFs, dense ink)".
 
+> **The "Amendments" section at the end of this card overrides any rule above that it contradicts.**
+
 ## Shared rules (read first)
 - Clean-room rule: read only this repo's current working tree, the files named here, `kallio-qa/PHASE9.md`,
   `kallio-qa/UI_SPEC.md`, `kallio-qa/briefs/phase9-mac-design.md` and public Apple documentation. Never open
@@ -187,3 +189,68 @@ benchmark JSON in the body, ending with `🤖 Generated with [Claude Code](https
 ## Do not touch
 `XoppCore/Format/`, `XoppCore/Model/`, any iPad file except the two functions named above, `Mac/App/MainMenu.swift`,
 `Mac/Sidebar/`, `Mac/Toolbar/`, licence files. No drawing input yet (card 004).
+
+## Amendments (card check, binding)
+A1. **Files also changed:** `project.yml` (add `- package: XoppKit` / `product: KallioEditor` to `KallioMac`'s
+    dependencies, then `xcodegen generate`), `Mac/App/AppDelegate.swift` and `Mac/Support/LaunchArgs.swift`
+    (`-kallioBench` also suppresses the untitled window; `applicationDidFinishLaunching` calls
+    `Bench.runIfRequested()`), `Mac/Document/NotebookDocument.swift` (add `init(model: XoppDocument)` that sets
+    `fileType = Self.xoppType`), `Mac/Document/EditorWindowController.swift` (rule A6).
+A2. **TilePlanner input:** `visible` is the viewport rectangle translated into page-local points but NOT clipped
+    to the page (`visibleContentRect.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)`); `.null`/empty means
+    "no viewport" → `[]`. Inside: strict tiles from `visible ∩ pageBounds`, wanted tiles from
+    `visible.insetBy(-tileSide, -tileSide) ∩ pageBounds` (exactly the iPad's `expandedLocalRect`). Extra test: a
+    viewport ending 16 pt above the page's top edge returns row-0 tiles, all `inMargin == true`.
+A3. **PageMount is vertical only:** `pages(intersecting:)` returns pages whose y-band overlaps the rect
+    (`rect.minY < p.y + p.height && rect.maxY > p.y`), ignoring x; `0..<0` for a null/empty rect. The brute-force
+    reference in `PageMountTests` uses the same y-band rule. `mounted(visible:)` =
+    `pages(intersecting: visible.insetBy(dx: 0, dy: -visible.height))`. `pageNearestCenter` returns 0 for no pages.
+A4. **Zoom details:** fit width = `viewportWidth / widestPageWidth` (the iPad formula, no gap subtraction), then
+    capped at **1.25** for the initial open on the Mac (a desktop window is wider than an iPad; uncapped fit makes
+    A4 ~240 %). `zoomFitWidth` uses the uncapped value. Whiteboards: minimum magnification `Whiteboard.minZoom`,
+    no horizontal centring (left-aligned like the iPad), open like `openBoardAtStart`; whiteboard auto-growth is
+    card 004, not here. Apply the initial fit in `viewDidLayout` once `bounds.width > 1`, then scroll to the top.
+    A window resize keeps the user's magnification (Mac convention); it does not re-fit.
+A5. **Priorities:** use the iPad's flat `RasterPriority` values (visible tile / margin tile / previews), not a
+    distance formula. Previews: prefetch previews for the mounted range ahead of the scroll direction. While
+    scrolling fast (more than 2 viewport heights per second) don't enqueue tiles, only previews (as the iPad does
+    for PDF pages with `fast`); enqueue tiles once the speed drops or 150 ms after the last scroll step.
+A6. **Responder chain and menus:** `CanvasViewController` conforms to `NSMenuItemValidation`. The window's
+    initial first responder is `CanvasDocumentView`. `EditorWindowController` overrides
+    `supplementalTarget(forAction:sender:)` to return the canvas controller for the zoom and navigation selectors,
+    so the menu items work even when focus is in a sidebar.
+A7. **Layers:** the page layer has the white background, shadow and `shadowPath`, `masksToBounds = false`; the
+    preview layer and tile host live in a child layer with `masksToBounds = true`. Don't set
+    `isGeometryFlipped` on page layers (the flipped document view already flips them).
+A8. **Input details:** ⌘ + scroll wheel zoom: override `scrollWheel(with:)` in the scroll view, ignore momentum
+    events, zoom with `setMagnification(_:centeredAt:)` at the pointer converted into document coordinates, and
+    re-plan tiles 150 ms after the last wheel step (no live-magnify notifications fire for wheel zoom). Middle
+    button pan: `otherMouseDown/Dragged/Up` with `buttonNumber == 2`. Space pan: ignore `isARepeat`; clear on
+    key up, `resignFirstResponder` and window resign key.
+A9. **O(mounted) only:** the frame key and eviction look at mounted pages only. Never iterate all pages per frame
+    (don't port `document.pages.map(\.revision)` or the all-pages eviction loop literally).
+A10. **Display link:** create it when the view is in a window (`viewDidAppear`), with a small weak-proxy target
+    (the link retains its target), on `RunLoop.main` in `.common` modes; invalidate it in `viewWillDisappear` and
+    `deinit`. If no tick arrives within 200 ms (window not on a display), fall back to a 60 Hz `Timer` in
+    `.common` modes so refresh and the benchmark still run.
+A11. **PDF arrives late:** when the background open of the PDF finishes (and the same notebook is still loaded), on
+    the main thread set `rasterizer.pdfDocument`, call `rasterizer.backdrops.removeAll()` (bumps the epoch),
+    clear the preview store, invalidate the frame key and refresh, so pages drawn blank before the PDF loaded are
+    redrawn. If `PdfLookup.fileURL(beside:)` finds nothing, fall back to `pdfSourceURL`.
+A12. **Benchmark, exact definitions (replaces rule 15's scroll and timing text):**
+    - Before timing: build the 500-page document, create the window at 1440×900, `orderFrontRegardless()`,
+      `NSApp.setActivationPolicy(.regular)`, `layoutSubtreeIfNeeded()`.
+    - `open_ms`: from just before `load` to the moment every non-margin tile spec of the first visible page has an
+      image (`CanvasViewController` exposes `var onTilesLanded: (() -> Void)?` for this).
+    - `scroll`: at the opening zoom, scroll from page 1 down 100 pages and back up at 8,000 zoom-1 points per second
+      in display-link steps. Report `frames`, `work_p50_ms`/`work_p95_ms`/`work_max_ms` (main-thread time inside
+      the per-frame refresh), `frame_delta_p95_ms` and `hitches` (frame-to-frame delta > 16.7 ms), and
+      `blank_page_frames` (a frame in which a page inside the viewport has neither a preview image nor any tile
+      image).
+    - `jump_ms`: `lastPage` from page 1, until page 500's visible tiles have landed.
+    - `rss_mb_peak`: `task_vm_info.phys_footprint` peak, in MB.
+    - Internal watchdog: write whatever was measured and exit after 90 s. Before exiting, clear change counts and
+      close documents, `fflush(stdout)`, then `exit(0)`.
+    - Targets: `open_ms` < 300, `work_p95_ms` < 8, `hitches` ≤ 2 % of frames, `blank_page_frames` ≤ 2 % of frames,
+      `jump_ms` < 300. Report misses with the reason.
+    - `CanvasLayoutPerfTests` builds the document before starting the clock and measures only `load`.
