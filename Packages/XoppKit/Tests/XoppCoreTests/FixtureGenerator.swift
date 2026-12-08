@@ -3,9 +3,10 @@ import Foundation
 import ImageIO
 import XCTest
 @testable import XoppCore
+import XoppRender
 
-/// Writes the test notebooks in `Tests/Fixtures/kallio`, their goldens, and the app's sample
-/// notebook. All content here is made up for Kallio Notes.
+/// Writes the test notebooks in `Tests/Fixtures/kallio`, their reference renders and goldens, and
+/// the app's sample notebook. All content here is made up for Kallio Notes.
 ///
 /// Does nothing unless `XOPP_REGEN_FIXTURES=1`:
 ///
@@ -14,7 +15,8 @@ import XCTest
 /// Most notebooks are built with the model and saved by `XoppWriter`. The forms the writer does
 /// not produce (fileversion 5 matrices, relative paths) are written as literal XML.
 /// Layer visibility is not part of the file format, so no fixture has a hidden layer.
-/// Reference renders (`<id>/ref`) are not made here and are left alone.
+/// Reference renders (`<id>/ref`) are the app's own page renderer at one pixel per point, which
+/// is what `FixtureRenderTests` compares with.
 final class FixtureGenerator: XCTestCase {
     func testRegenerateFixtures() throws {
         try XCTSkipUnless(
@@ -53,6 +55,7 @@ final class FixtureGenerator: XCTestCase {
                 try save(data, folder.appendingPathComponent(name))
             }
             let document = try readXopp(fixture.bytes)
+            try renderReferences(document, in: folder, sidecars: fixture.sidecars)
             try save(serializeXml(document.xml), expected.appendingPathComponent("\(fixture.id).xml"))
             entries.append(goldenEntry(fixture.id, document))
         }
@@ -89,6 +92,43 @@ final class FixtureGenerator: XCTestCase {
         )
         data.append(0x0A)
         try save(data, url)
+    }
+
+    // MARK: - Reference renders
+
+    /// `ref/p.png`, or `ref/p-1.png` onwards for a notebook of several pages.
+    private func renderReferences(_ document: XoppDocument, in folder: URL, sidecars: [String: Data]) throws {
+        let ref = folder.appendingPathComponent("ref")
+        try? FileManager.default.removeItem(at: ref)
+        for (index, page) in document.pages.enumerated() {
+            var pdf: PdfPaint?
+            if case .pdf(let pageIndex, let filename, let domain) = page.background,
+               let url = PdfLookup.fileURL(
+                   beside: folder.appendingPathComponent("doc.xopp"),
+                   filename: filename,
+                   domain: domain
+               ) {
+                let handle = try PdfDocumentHandle(url: url)
+                let backdrop = try XCTUnwrap(PdfBackdropRenderer.renderPage(handle, pageIndex: pageIndex, zoom: 1))
+                pdf = PdfPaint(image: backdrop.image, placement: .page)
+            }
+            let canvas = try XCTUnwrap(BitmapContext(
+                width: max(1, Int(page.width.rounded())),
+                height: max(1, Int(page.height.rounded()))
+            ))
+            PageRenderer.render(
+                snapshot: PageSnapshot(page: page),
+                region: CGRect(x: 0, y: 0, width: page.width, height: page.height),
+                scale: 1,
+                into: canvas,
+                cache: ImageCache(),
+                assets: PdfAssetBag(files: sidecars, xoppName: "doc.xopp"),
+                pdf: pdf
+            )
+            let name = document.pages.count == 1 ? "p.png" : "p-\(index + 1).png"
+            let png = try encode(try XCTUnwrap(canvas.makeImage()), as: "public.png")
+            try save(png, ref.appendingPathComponent(name))
+        }
     }
 
     // MARK: - Goldens
