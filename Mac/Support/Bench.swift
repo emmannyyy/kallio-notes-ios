@@ -341,14 +341,48 @@ private final class BenchRun {
             "wet_view_px": wet.canvasWidth * wet.canvasHeight,
         ]
         awaitCommit(deadline: began + 5) { bench in
-            // Includes handing the frame to the render server, which can wait for the display.
-            CATransaction.flush()
+            // Pen-up until the stroke is in the tiles and the wet layer is clear.
             values["commit_ms"] = Self.round2((CACurrentMediaTime() - began) * 1000)
+            // And until that frame is with the render server, which can wait for the display.
+            CATransaction.flush()
+            values["commit_flushed_ms"] = Self.round2((CACurrentMediaTime() - began) * 1000)
             values["strokes_added"] = bench.pageStrokes - bench.pen.strokesBefore
             values["page_strokes"] = bench.pageStrokes
             values["incremental_commits"] = canvas.counters.snapshot.incrementalCommits - bench.pen.commits
             values["commit_tiles"] = canvas.counters.lastCommitTiles
             if bench.pageStrokes - bench.pen.strokesBefore != 1 { values["error"] = "expected one new stroke" }
+            bench.after(1) { $0.measureSecondStroke(values) }
+        }
+    }
+
+    /// The first edit of a document also marks the window edited and enables Undo. This is the
+    /// pen-up every stroke after it pays.
+    private func measureSecondStroke(_ values: [String: Any]) {
+        guard let canvas, let ink = canvas.ink, let wet = canvas.wetView else { return finish() }
+        var values = values
+        let started = ProcessInfo.processInfo.systemUptime
+        let last = Self.penEvents - 1
+        for index in 0..<last {
+            ink.feed(
+                locationInWindow: pen.locations[index],
+                timestamp: started + Double(index) / 240,
+                pointer: .pen,
+                pressure: 0.6,
+                phase: index == 0 ? .down : .move
+            )
+        }
+        wet.displayIfNeeded()
+        let began = CACurrentMediaTime()
+        ink.feed(
+            locationInWindow: pen.locations[last],
+            timestamp: started + Double(last) / 240,
+            pointer: .pen,
+            pressure: 0,
+            phase: .up
+        )
+        wet.displayIfNeeded()
+        awaitCommit(deadline: began + 5) { bench in
+            values["second_commit_ms"] = Self.round2((CACurrentMediaTime() - began) * 1000)
             bench.results.set("pen", values)
             // After the preview refresh the stroke scheduled.
             bench.after(1) { $0.measureExport() }
