@@ -7,9 +7,16 @@ Thank you for helping with Kallio Notes for iPad.
 Inbound is the same as outbound: by contributing you agree that your contribution is licensed under
 `GPL-2.0-or-later`, the same licence as the project (see [LICENSE](LICENSE)). You keep your copyright.
 
-If you copy or port code from Xournal++ or anywhere else, say where it came from, check that its
-licence is compatible, and add it to [NOTICE.md](NOTICE.md). Files derived from Xournal++ carry an
-`SPDX-License-Identifier` header.
+You also agree that your contribution may be distributed under the App Store permission in
+[COPYING.iOS](COPYING.iOS).
+
+**Do not copy, translate or port code from Xournal++** (or from any other program whose authors
+have not agreed to COPYING.iOS), and do not port the old translated modules of the Kallio Notes
+web app (`src/render/contour.ts`, `src/render/background.ts`, `src/ink/erase.ts`,
+`src/ink/stabilizer.ts`, `src/ink/strokeInput.ts`). Reading and writing the `.xopp` file format
+is fine. For the rendering, eraser and pen-input behaviour, the reference is the behaviour specs
+in [docs/cleanroom/specs/](docs/cleanroom/specs/) ([CLEANROOM.md](CLEANROOM.md)). Code from
+elsewhere must have a compatible licence and be listed in [NOTICE.md](NOTICE.md).
 
 ## Developer Certificate of Origin
 

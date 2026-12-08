@@ -115,7 +115,7 @@ final class StrokeStyleTests: XCTestCase {
         for stroke in strokes { _ = try insertStroke(doc, pageIndex: 0, stroke: stroke) }
         let data = try write(doc)
 
-        // The attribute exactly as Xournal++'s SaveHandler writes it; none for solid.
+        // The attribute exactly as desktop Xournal++ writes it; none for solid.
         let xml = String(decoding: try decodeXopp(data), as: UTF8.self)
         let tags = xml.components(separatedBy: "<stroke ").dropFirst().map { $0.prefix { $0 != ">" } }
         let styles: [String?] = tags.map { tag in

@@ -1,0 +1,20 @@
+Kallio Notes for iPad: App Store permission
+
+Kallio Notes for iPad is free software, licensed under the GNU General Public License, version 2
+or (at your option) any later version. See LICENSE and NOTICE.md.
+
+The copyright holders of Kallio Notes for iPad have committed not to pursue any licence violation
+that results solely from the conflict between the GNU General Public License and the terms of
+service of the Apple App Store (including the Apple Media Services Terms, the Licensed Application
+End User License Agreement and TestFlight). In other words, you may build this app and publish it,
+or a fork of it, on the App Store, as long as you otherwise follow the GPL (in particular, offer
+the complete corresponding source code).
+
+This permission covers the code whose copyright the Kallio Notes authors hold, that is, the code
+in this repository from the clean-room rewrite (December 2026, see CLEANROOM.md) onwards. Older
+commits contain code translated from Xournal++, whose authors have not given this permission.
+Third-party components listed in NOTICE.md keep their own licences (MIT, Apache-2.0, SIL OFL 1.1,
+GUST Font License, Zlib).
+
+Contributors agree, by contributing (CONTRIBUTING.md), that their contributions are covered by this
+permission too.

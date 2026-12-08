@@ -17,7 +17,8 @@ struct LicenceDocument: Identifiable, Hashable {
     }
 
     static let gpl = LicenceDocument(title: "GNU General Public License", detail: "Version 2", resource: "licence-gpl-2.0")
-    static let xournalpp = LicenceDocument(title: "Xournal++", detail: "GPL-2.0-or-later", resource: "licence-xournalpp")
+    static let appStore = LicenceDocument(title: "App Store permission", detail: "From the copyright holders", resource: "licence-app-store")
+    static let xournalpp = LicenceDocument(title: "Xournal++", detail: "File format and inspiration", resource: "licence-xournalpp")
 
     /// Every component in NOTICE.md that ships in the app. `scripts/check-licences.sh` checks the files exist.
     static let thirdParty: [LicenceDocument] = [
@@ -69,6 +70,7 @@ struct AboutLicencesView: View {
             }
             Section("Licences") {
                 row(.gpl, identifier: "about-gpl")
+                row(.appStore, identifier: "about-app-store")
                 row(.xournalpp, identifier: "about-xournalpp")
                 NavigationLink("Third-party licences") { ThirdPartyLicencesView() }
                     .accessibilityIdentifier("about-third-party")

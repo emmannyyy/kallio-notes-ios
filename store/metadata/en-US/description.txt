@@ -30,4 +30,4 @@ ABOUT CLOUD SYNC
 Cloud sync is optional and is only available to approved StudySzn students and teachers. Everything else in the app works without signing in.
 
 FREE AND OPEN SOURCE
-Kallio Notes is free software under the GNU General Public License, version 2 or later. Parts are derived from Xournal++. The source code and licences are linked in Settings.
+Kallio Notes is free software under the GNU General Public License, version 2 or later. It opens and saves Xournal++ notebooks (.xopp). The source code and licences are linked in Settings.

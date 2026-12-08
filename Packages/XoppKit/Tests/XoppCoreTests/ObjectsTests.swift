@@ -3,7 +3,7 @@ import XCTest
 
 /// `createText` / empty-text rule from `edit/objects.ts` and `useMarkup.ts` `commitText`.
 final class ObjectsTests: XCTestCase {
-    func testPlacedTextUsesTheSaveHandlerAttributeOrder() {
+    func testPlacedTextUsesTheDesktopAttributeOrder() {
         let placed = placedText(
             x: 80, y: 120.5, text: "Hello\nthere", font: "Sans", size: 12,
             color: Rgba(r: 0, g: 0, b: 0, a: 10)

@@ -181,7 +181,7 @@ private func appendWidthRamp(_ draft: StrokeDraft, from start: StrokePoint, to e
     }
 }
 
-/// A dot needs two identical points. The last pressure width is `NO_PRESSURE`.
+/// A dot needs two identical points. The last point has no width (`noPressure`).
 public func finishStroke(_ draft: StrokeDraft, _ release: Sample?) -> Stroke {
     if draft.points.count == 1 {
         if draft.hasPressure {
