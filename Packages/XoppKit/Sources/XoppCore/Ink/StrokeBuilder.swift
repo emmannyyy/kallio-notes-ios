@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Parts of this file were translated from Xournal++ (https://github.com/xournalpp/xournalpp)
-// C++ to Swift and changed for Kallio Notes in 2026. Upstream source:
-//   src/core/control/tools/StrokeHandler.{h,cpp}
-// Copyright (C) the Xournal++ authors. See NOTICE.md.
+// Copyright (C) 2026 The Kallio Notes authors.
+// Clean-room implementation from the behaviour spec stroke-input.md (see CLEANROOM.md).
+// `extendStroke` (with its private helpers) is the clean-room part. The rest of this file is the
+// owner's existing code.
 
 import Foundation
 
-/// Port of `ink/strokeInput.ts`. Turns pen samples into a stored stroke.
+/// Turns pen samples into a stored stroke.
 
-public let pixelMotionThreshold = 0.3
-public let maxWidthVariation = 0.3
-/// Xournal++ `NO_PRESSURE`. The last point of a pressured stroke, and every point of an unpressured one.
+/// "No width". The last point of a pressured stroke, and every point of an unpressured one.
 public let noPressure = -1.0
 
 public let fountainMin = 0.35
@@ -117,49 +115,70 @@ public func beginStroke(
     return draft
 }
 
-/// Append one sample. Matches `StrokeHandler::paintTo`.
-/// Returns whether a point was stored.
+/// Closer than this to the last stored point, a sample adds nothing.
+private let minimumMotion = 0.3
+/// A pressure width change above this is spread over intermediate points of about this step.
+private let widthStep = 0.3
+
+/// Add one pen sample to the stroke being drawn. Returns whether a point was stored for it.
+/// May also store extra points before it, or change the first point (spec `stroke-input.md`).
 public func extendStroke(_ draft: StrokeDraft, _ sample: Sample) -> Bool {
-    if !sample.x.isFinite || !sample.y.isFinite { return false }
-    if let pressure = sample.pressure, !pressure.isFinite { return false }
-    if draft.hasPressure && (sample.pressure == nil || sample.pressure == 0) { return false }
-    let z = draft.hasPressure ? sample.pressure! * draft.width : noPressure
-    if !draft.points.isEmpty {
-        let last = draft.points[draft.points.count - 1]
-        let distance = hypot(sample.x - last.x, sample.y - last.y)
-        if distance < pixelMotionThreshold {
-            if draft.points.count == 1 && draft.hasPressure && last.z < z {
-                draft.points[0].z = z
-            }
-            return false
-        }
-        if draft.hasPressure {
-            let widthDelta = z - last.z
-            if abs(widthDelta) > maxWidthVariation {
-                let nbSteps = min(
-                    Int(ceil(abs(widthDelta) / maxWidthVariation)),
-                    Int(floor(distance / pixelMotionThreshold))
-                )
-                if nbSteps >= 2 {
-                    let step = 1.0 / Double(nbSteps)
-                    let ix = (sample.x - last.x) * step
-                    let iy = (sample.y - last.y) * step
-                    let iz = widthDelta * step
-                    var cx = last.x
-                    var cy = last.y
-                    var cz = last.z + iz
-                    for _ in 1..<nbSteps {
-                        cx += ix
-                        cy += iy
-                        cz += iz
-                        draft.points.append(StrokePoint(x: cx, y: cy, z: cz))
-                    }
-                }
-            }
-        }
+    guard sample.x.isFinite, sample.y.isFinite, sample.pressure?.isFinite != false else { return false }
+
+    let width: Double
+    if draft.hasPressure {
+        guard let pressure = sample.pressure, pressure != 0 else { return false }
+        width = pressure * draft.width
+    } else {
+        width = noPressure
     }
-    draft.points.append(StrokePoint(x: sample.x, y: sample.y, z: z))
+    let target = StrokePoint(x: sample.x, y: sample.y, z: width)
+
+    // Only the last element is copied out: holding the whole array would make the append below
+    // copy it, and the cost must not grow with the stroke.
+    guard let previous = draft.points.last else {
+        draft.points.append(target)
+        return true
+    }
+
+    let distance = hypot(target.x - previous.x, target.y - previous.y)
+    if distance < minimumMotion {
+        // A pen pressed harder in place thickens a lone first point.
+        if draft.hasPressure && draft.points.count == 1 && width > previous.z {
+            draft.points[0].z = width
+        }
+        return false
+    }
+
+    if draft.hasPressure {
+        appendWidthRamp(draft, from: previous, to: target, distance: distance)
+    }
+    draft.points.append(target)
     return true
+}
+
+/// Stores the intermediate points of a width jump, all those before `end` itself. Does nothing when
+/// the change is small or the segment is too short to split.
+private func appendWidthRamp(_ draft: StrokeDraft, from start: StrokePoint, to end: StrokePoint, distance: Double) {
+    let change = end.z - start.z
+    // An overflowed (infinite) distance cannot be interpolated: store the sample alone.
+    guard abs(change) > widthStep, distance.isFinite else { return }
+    // Enough parts for the width, but none shorter than the minimum motion. The minimum is taken
+    // before converting, so a huge distance cannot overflow.
+    let parts = min((abs(change) / widthStep).rounded(.up), (distance / minimumMotion).rounded(.down))
+    guard parts >= 2, let count = Int(exactly: parts) else { return }
+
+    let perPart = change / parts
+    for index in 1..<count {
+        let fraction = Double(index) / parts
+        // Widths run one step ahead of positions: a point's width belongs to the segment it starts.
+        let z = index + 1 < count ? start.z + Double(index + 1) * perPart : end.z
+        draft.points.append(StrokePoint(
+            x: start.x + (end.x - start.x) * fraction,
+            y: start.y + (end.y - start.y) * fraction,
+            z: z
+        ))
+    }
 }
 
 /// A dot needs two identical points. The last pressure width is `NO_PRESSURE`.

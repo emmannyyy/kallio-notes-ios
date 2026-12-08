@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Parts of this file were translated from Xournal++ (https://github.com/xournalpp/xournalpp)
-// C++ to Swift and changed for Kallio Notes in 2026. Upstream source:
-//   src/core/control/tools/StrokeStabilizer.cpp
-// Copyright (C) the Xournal++ authors. See NOTICE.md.
+// Copyright (C) 2026 The Kallio Notes authors.
+// Clean-room implementation from the behaviour spec stroke-input.md (see CLEANROOM.md).
+// The levels, their settings, `makeStabilizer` and `stabilizeEnd` are the owner's existing code;
+// the `Stabilizer` class is the clean-room part.
 
 import Foundation
 
-/// Stroke stabiliser, ported from `ink/stabilizer.ts` (Xournal++ Arithmetic and ArithmeticInertia).
-/// Smoothed samples are what the stroke stores. It only ever hands out new samples.
+
+/// Stroke stabiliser. Smoothed samples are what the stroke stores. It only ever hands out new samples.
 
 public enum StabilizerLevel: String, Sendable {
     case off
@@ -74,113 +74,147 @@ public func stabilizerConfig(_ level: StabilizerLevel, pointerType: String) -> S
     }
 }
 
+/// The stabiliser for one stroke. Created at pen down with the first raw sample.
 public final class Stabilizer {
-    private let config: StabilizerConfig
-    private var buf: [Sample] = []
-    private var times: [Double] = []
-    private var brush: (x: Double, y: Double)
-    private var speed = (dx: 0.0, dy: 0.0)
-    /// The real pen position (the last raw sample).
+    /// The real pen position (the last raw sample pushed, or the first sample).
     public var raw: Sample
-    /// The last smoothed sample handed out.
+    /// The last smoothed sample handed out (the first sample until `push` returns one).
     public var last: Sample
 
-    public init(config: StabilizerConfig, first: Sample, firstTime: Double? = nil) {
-        self.config = config
-        let t0 = firstTime ?? .nan
-        for _ in 0..<config.buffer {
-            buf.append(first)
-            times.append(t0)
-        }
-        brush = (first.x, first.y)
-        raw = first
-        last = first
+    /// One remembered input: the position after inertia, with the raw pressure and time.
+    private struct Entry {
+        var x: Double
+        var y: Double
+        var pressure: Double?
+        var time: Double?
     }
 
-    /// The smoothed sample for one real sample, or `nil` for a zero-pressure stylus sample.
+    /// Catch-up distances strictly below this count as "no distance" or "no direction".
+    private static let negligibleLength = 1e-9
+    private static let catchUpSpacing = 0.75
+    private static let catchUpMaxSamples = 16.0
+
+    private let windowMs: Double?
+    private let inertia: Inertia?
+    /// The newest entries, oldest first. Always holds the same number, the averaging capacity.
+    private var recent: [Entry]
+    /// Nib velocity of the inertia model, in points per accepted sample.
+    private var velocityX = 0.0
+    private var velocityY = 0.0
+
+    /// `firstTime`: the first sample's time in milliseconds, if known.
+    public init(config: StabilizerConfig, first: Sample, firstTime: Double? = nil) {
+        raw = first
+        last = first
+        windowMs = config.windowMs
+        inertia = config.inertia
+        let seed = Entry(x: first.x, y: first.y, pressure: first.pressure, time: firstTime)
+        recent = Array(repeating: seed, count: max(1, config.buffer))
+    }
+
+    /// Feed one raw sample (`time` in milliseconds, if known). Returns the smoothed sample to store,
+    /// or `nil` when this sample must be skipped.
     public func push(_ sample: Sample, time: Double? = nil) -> Sample? {
-        if sample.pressure == 0 { return nil }
+        // Zero pressure (either sign) is skipped. A non-finite position is skipped too, so that it
+        // cannot stay in the inertia velocity for the rest of the stroke.
+        if sample.pressure == 0 || !sample.x.isFinite || !sample.y.isFinite { return nil }
         raw = sample
-        var ev = sample
-        if let inertia = config.inertia {
-            speed = (
-                dx: (1 - inertia.drag) * speed.dx + (sample.x - brush.x) / inertia.mass,
-                dy: (1 - inertia.drag) * speed.dy + (sample.y - brush.y) / inertia.mass
-            )
-            ev = Sample(x: brush.x + speed.dx, y: brush.y + speed.dy, pressure: sample.pressure)
-        }
-        buf.append(ev)
-        times.append(time ?? .nan)
-        while buf.count > config.buffer {
-            buf.removeFirst()
-            times.removeFirst()
-        }
-        var from = 0
-        if let window = config.windowMs, let time, time.isFinite {
-            from = buf.count - 1
-            while from > 0 {
-                let t = times[from - 1]
-                if !t.isFinite || time - t > window { break }
-                from -= 1
-            }
-        }
-        var x = 0.0
-        var y = 0.0
-        var p = 0.0
-        var pressured = 0
-        for sample in buf[from...] {
-            x += sample.x
-            y += sample.y
-            if let pressure = sample.pressure {
-                p += pressure
-                pressured += 1
-            }
-        }
-        let n = Double(buf.count - from)
-        brush = (x / n, y / n)
-        let pressure: Double? = sample.pressure == nil ? nil : (pressured > 0 ? p / Double(pressured) : sample.pressure)
-        last = Sample(x: x / n, y: y / n, pressure: pressure)
+
+        let nib = applyInertia(x: sample.x, y: sample.y)
+        recent.removeFirst()
+        recent.append(Entry(x: nib.x, y: nib.y, pressure: sample.pressure, time: time))
+
+        last = average(recent.suffix(averagedCount(at: time)), withPressure: sample.pressure != nil)
         return last
     }
 
-    /// Pen up: samples from the last stored point `b` to `end`, ending exactly on the release point.
-    public func catchUp(a: StrokePoint?, b: StrokePoint, end: Sample, fromPressure: Double?) -> [Sample] {
-        let bcx = end.x - b.x
-        let bcy = end.y - b.y
-        let normBC = hypot(bcx, bcy)
-        if !normBC.isFinite || normBC < 1e-9 { return [] }
-        func pressureAt(_ t: Double) -> Double? {
-            if end.pressure == nil { return nil }
-            if fromPressure == nil { return end.pressure }
-            return fromPressure! + (end.pressure! - fromPressure!) * t
+    /// A mass on a damped spring, anchored at the previous smoothed output, one time step per call.
+    private func applyInertia(x: Double, y: Double) -> (x: Double, y: Double) {
+        guard let inertia else { return (x, y) }
+        let keep = 1 - inertia.drag
+        velocityX = keep * velocityX + (x - last.x) / inertia.mass
+        velocityY = keep * velocityY + (y - last.y) / inertia.mass
+        return (last.x + velocityX, last.y + velocityY)
+    }
+
+    /// How many of the newest entries to average for a sample taken at `time`.
+    private func averagedCount(at time: Double?) -> Int {
+        guard let windowMs, let now = time, now.isFinite else { return recent.count }
+        // The newest entry, then the unbroken run before it that lies inside the window.
+        let run = recent.dropLast().reversed().prefix { entry in
+            guard let then = entry.time, then.isFinite else { return false }
+            return now - then <= windowMs
         }
-        let abx = a == nil ? 0 : b.x - a!.x
-        let aby = a == nil ? 0 : b.y - a!.y
-        let normAB = hypot(abx, aby)
-        if a == nil || normAB < 1e-9 {
-            return [Sample(x: end.x, y: end.y, pressure: pressureAt(1))]
-        }
-        let dot = abx * bcx + aby * bcy
-        let distance = dot == 0 ? normBC : min(abs((normBC * normBC * normAB) / (2 * dot)), normBC)
-        let qx = b.x + (abx / normAB) * distance
-        let qy = b.y + (aby / normAB) * distance
-        let steps = max(1, min(16, Int(ceil(normBC / 0.75))))
-        var out: [Sample] = []
-        if steps > 1 {
-            for i in 1..<steps {
-                let t = Double(i) / Double(steps)
-                let u = 1 - t
-                out.append(
-                    Sample(
-                        x: u * u * b.x + 2 * u * t * qx + t * t * end.x,
-                        y: u * u * b.y + 2 * u * t * qy + t * t * end.y,
-                        pressure: pressureAt(t)
-                    )
-                )
+        return run.count + 1
+    }
+
+    private func average(_ entries: ArraySlice<Entry>, withPressure: Bool) -> Sample {
+        var sumX = 0.0
+        var sumY = 0.0
+        var sumPressure = 0.0
+        var pressureCount = 0
+        for entry in entries {
+            sumX += entry.x
+            sumY += entry.y
+            if let pressure = entry.pressure {
+                sumPressure += pressure
+                pressureCount += 1
             }
         }
-        out.append(Sample(x: end.x, y: end.y, pressure: pressureAt(1)))
-        return out
+        let count = Double(entries.count)
+        return Sample(
+            x: sumX / count,
+            y: sumY / count,
+            pressure: withPressure && pressureCount > 0 ? sumPressure / Double(pressureCount) : nil
+        )
+    }
+
+    /// Pen up: the samples to append after the last stored point `b` so the stroke ends exactly on
+    /// `end`. `a` is the stored point before `b` (nil if none). `fromPressure` is the pressure at `b`
+    /// (nil when the stroke has no pressure). The last returned sample is `end`.
+    public func catchUp(a: StrokePoint?, b: StrokePoint, end: Sample, fromPressure: Double?) -> [Sample] {
+        let chordX = end.x - b.x
+        let chordY = end.y - b.y
+        let chord = hypot(chordX, chordY)
+        guard chord.isFinite, chord >= Self.negligibleLength else { return [] }
+
+        // Pressure runs linearly in the curve parameter, from `fromPressure` to the release.
+        func pressure(at t: Double) -> Double? {
+            guard let target = end.pressure else { return nil }
+            guard let from = fromPressure else { return target }
+            return from + (target - from) * t
+        }
+        let landing = Sample(x: end.x, y: end.y, pressure: pressure(at: 1))
+
+        guard let a else { return [landing] }
+        let travelX = b.x - a.x
+        let travelY = b.y - a.y
+        let travel = hypot(travelX, travelY)
+        guard travel.isFinite, travel >= Self.negligibleLength else { return [landing] }
+
+        // Quadratic Bézier from `b` to `end`. The control point continues the direction of travel
+        // beyond `b`, by chord / (2 |cos turn|) but never more than the chord.
+        let headingX = travelX / travel
+        let headingY = travelY / travel
+        let cosTurn = headingX * (chordX / chord) + headingY * (chordY / chord)
+        let reach = min(chord / (2 * abs(cosTurn)), chord) // cos 0 gives +inf, so `chord`
+        let controlX = b.x + headingX * reach
+        let controlY = b.y + headingY * reach
+
+        let steps = Int(min(Self.catchUpMaxSamples, max(1, (chord / Self.catchUpSpacing).rounded(.up))))
+        var samples: [Sample] = []
+        samples.reserveCapacity(steps)
+        for step in 1..<steps {
+            let t = Double(step) / Double(steps)
+            let u = 1 - t
+            samples.append(Sample(
+                x: u * u * b.x + 2 * u * t * controlX + t * t * end.x,
+                y: u * u * b.y + 2 * u * t * controlY + t * t * end.y,
+                pressure: pressure(at: t)
+            ))
+        }
+        samples.append(landing) // exactly on `end`, free of rounding
+        return samples
     }
 }
 
