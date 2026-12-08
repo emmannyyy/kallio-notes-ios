@@ -129,7 +129,7 @@ public func namedLayer(_ page: Page, _ name: String) -> Int {
     return page.layers.count - 1
 }
 
-/// `SaveHandler::visitLayer` writes `name` only when the layer has one.
+/// Desktop Xournal++ writes a layer `name` only when the layer has one.
 public func writeLayerName(_ layer: Layer, _ name: String?) {
     let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     layer.name = trimmed.isEmpty ? nil : trimmed

@@ -7,7 +7,7 @@ Read [docs/PLAN.md](docs/PLAN.md) and [docs/PROGRESS.md](docs/PROGRESS.md) befor
 - `../xournal-web` is read-only. Never edit it. Never read, copy, or mention `../xournal-web/fixtures/private/` (student data). Use only the fixtures in `Packages/XoppKit/Tests/Fixtures/`.
 - Never hand-edit `*.xcodeproj`. Change `project.yml` and run `xcodegen generate` (`/opt/homebrew/bin/xcodegen`). The generated project is gitignored. `App/Info.plist` is also generated from `info.properties` in `project.yml`: add Info.plist keys there, never only in the plist, or the next `xcodegen generate` deletes them (issue #89).
 - Never commit secrets (`Config/Secrets.xcconfig`, `Config/Signing.local.xcconfig`, `.env*`). `scripts/make-secrets.sh` writes the secrets file and prints only `written`.
-- Port from xournal-web function by function. Do not reinvent a module that already exists there.
+- Never copy, translate or port code from Xournal++ (`../xournalpp*`) or from the web app's old translated modules (`src/render/contour.ts`, `src/render/background.ts`, `src/ink/erase.ts`, `src/ink/stabilizer.ts`, `src/ink/strokeInput.ts`). They were removed from this app by a clean-room rewrite ([CLEANROOM.md](CLEANROOM.md)); the behaviour reference is `docs/cleanroom/specs/`. Other xournal-web modules are the owner's own code and may still be ported.
 - Finish each milestone with `scripts/test.sh`, `scripts/build-app.sh`, that milestone's UI test if it has one, an update to `docs/PROGRESS.md`, and a commit.
 
 ## How to run tests

@@ -26,9 +26,11 @@ Nothing is archived, uploaded or submitted by these two. The App Store Connect A
 - Build from a checkout that has `Config/Secrets.xcconfig`, or the app ships without sign-in and sync.
 - Sign in with Apple and in-app account deletion must be in the build (guidelines 4.8 and 5.1.1(v)).
 - Make the source repository public: the listing says the app is open source, and the GPL requires the source.
-- Decide on the GPL and App Store terms. The Free Software Foundation holds that Apple's terms add
-  restrictions the GPL does not allow. Parts of this app are derived from Xournal++, whose copyright
-  holders are the ones who could grant an exception.
+- GPL and App Store terms: the Free Software Foundation holds that Apple's terms add restrictions
+  the GPL does not allow. Since the clean-room rewrite (December 2026, [CLEANROOM.md](../CLEANROOM.md))
+  the app contains no Xournal++ code, so its own copyright holders can and do allow App Store
+  distribution ([COPYING.iOS](../COPYING.iOS)). Before submitting, the owner should confirm the
+  legal holder name (TODO in NOTICE.md) and, ideally, have a lawyer look at COPYING.iOS.
 - Add 1 to 10 screenshots for a 13" iPad (see the TODO in `store/screenshots.json`).
 
 ## App Privacy answers (web only)

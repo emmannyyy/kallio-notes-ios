@@ -10,7 +10,7 @@ Rules that hold for every milestone:
 
 - `../xournal-web` is **read-only**. It is the reference. Never edit it. Never read or mention `../xournal-web/fixtures/private/` (student data).
 - Port, don't reinvent. When a web module exists for the job, port it function by function and port its `*.test.ts` to XCTest in the same milestone. Line numbers below are from 20 Nov 2026; if they have moved, search for the symbol name.
-- When rendering or file output differs from Xournal++, read the web source (and `../xournalpp-clone/` C++ if present), don't tune by eye.
+- When rendering or file output differs from Xournal++, compare outputs and the `.xopp` format; never read or port Xournal++ source or the web app's old translated modules (see [CLEANROOM.md](../CLEANROOM.md)).
 - Never hand-edit `*.xcodeproj`. Change `project.yml` and run `xcodegen generate`. The generated project is not committed.
 - End every milestone with: `scripts/test.sh`, `scripts/build-app.sh`, the milestone's UI test if it has one, a `docs/PROGRESS.md` entry (what was done, test counts, gaps), and a commit.
 

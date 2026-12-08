@@ -53,7 +53,7 @@ Kallio Notes for iPad is free software under the **GNU General Public License, v
 
 Copyright (C) 2026 The Kallio Notes authors.
 
-Portions are derived from [Xournal++](https://github.com/xournalpp/xournalpp), Copyright (C) the Xournal++ authors, GPL-2.0-or-later. [NOTICE.md](NOTICE.md) lists the derived files, third-party components, fonts and their licences. The "Kallio Notes" name and logo are not licensed by the GPL.
+The copyright holders do not object to distribution through the Apple App Store: see [COPYING.iOS](COPYING.iOS). Kallio Notes reads and writes the `.xopp` format of [Xournal++](https://github.com/xournalpp/xournalpp) and is inspired by it, but contains no Xournal++ code: the parts once translated from it were rewritten in a clean room ([CLEANROOM.md](CLEANROOM.md)). [NOTICE.md](NOTICE.md) lists the third-party components, fonts and their licences. The "Kallio Notes" name and logo are not licensed by the GPL.
 
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 

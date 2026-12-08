@@ -37,7 +37,7 @@ public func strokeHasPressure(_ stroke: Stroke) -> Bool {
     !stroke.points.isEmpty && stroke.points[0].z != noPressure
 }
 
-/// Nominal width, then every point width except the last (`NO_PRESSURE`).
+/// Nominal width, then every point width except the last (which has no width).
 public func formatStrokeWidth(_ stroke: Stroke) -> String {
     if !strokeHasPressure(stroke) { return formatXoppNumber(stroke.width) }
     var parts = [formatXoppNumber(stroke.width)]
@@ -49,7 +49,7 @@ public func formatStrokeWidth(_ stroke: Stroke) -> String {
     return parts.joined(separator: " ")
 }
 
-/// `<stroke>` in the order SaveHandler writes: tool, ts, fn, color, width, fill, capStyle, style
+/// `<stroke>` in the attribute order desktop Xournal++ writes: tool, ts, fn, color, width, fill, capStyle, style
 /// (then Kallio's optional `kshape` hint).
 /// Highlighter alpha is forced to `0x7f`; other tools to `0xff`.
 public func strokeToNode(_ stroke: Stroke) -> XmlElement {

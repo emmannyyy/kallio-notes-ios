@@ -3,7 +3,7 @@ import Foundation
 public struct StrokePoint: Hashable, Sendable {
     public var x: Double
     public var y: Double
-    /// Width at this point. `-1` is Xournal++ `NO_PRESSURE` (last point, or no pressure).
+    /// Width at this point. `-1` (`noPressure`) means no width: the last point of a pressure stroke, or every point of one without pressure.
     public var z: Double
 
     public init(x: Double, y: Double, z: Double) {
