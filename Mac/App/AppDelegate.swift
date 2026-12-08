@@ -5,6 +5,8 @@ import XoppRender
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The saved Appearance goes on the app before any window shows.
+        MacSettings().apply()
         // A whiteboard is saved at its content size, which needs real text metrics.
         XoppWriter.boardTextMeasure = measureTextBox
         #if DEBUG
@@ -12,14 +14,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         // A shot is a check of the built app, in Debug or Release.
         LaunchArgs.runShotIfRequested()
+        LaunchArgs.runSettingsShotIfRequested()
         Bench.runIfRequested()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        // The smoke run, the shot, the benchmark and the unit tests open their own documents;
+        // The smoke run, the shots, the benchmark and the unit tests open their own windows;
         // an untitled window at launch would only add a window to the smoke line.
         LaunchArgs.smokePath == nil
             && LaunchArgs.shotDocument == nil
+            && LaunchArgs.shotSettings == nil
             && LaunchArgs.benchPath == nil
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
@@ -32,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// there: opening that would raise a modal alert that blocks the run. With a shot, only
     /// `runShotIfRequested` opens anything.
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
-        guard LaunchArgs.shotDocument == nil else { return true }
+        guard LaunchArgs.shotDocument == nil, LaunchArgs.shotSettings == nil else { return true }
         NSDocumentController.shared.openDocument(
             withContentsOf: URL(fileURLWithPath: filename),
             display: true
@@ -40,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let error { NSApp.presentError(error) }
         }
         return true
+    }
+
+    /// Kallio Notes → Settings… (⌘,). One window for the whole app.
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.show()
     }
 
     @objc func newWhiteboard(_ sender: Any?) {

@@ -21,6 +21,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private(set) var barHostingView: NSHostingView<EditorBar>?
     private var barHeightConstraint: NSLayoutConstraint!
     private var hairlineHeightConstraint: NSLayoutConstraint!
+    /// A change of Hide toolbar in the Settings window reaches the bar through `EditorState`.
+    private var settingsObserver: NSObjectProtocol?
+    /// What the bar shows now, so a settings change that touches no bar setting does nothing.
+    private var shownBarHidden = false
 
     override func loadView() {
         let root = DropView()
@@ -72,7 +76,21 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
         installBar()
         applyBarHidden()
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: MacSettings.didChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.state.barHidden != self.shownBarHidden else { return }
+            self.applyBarHidden()
+        }
         if notebook != nil { reloadNotebook() }
+    }
+
+    deinit {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
     }
 
     // MARK: - Bar
@@ -104,6 +122,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     /// Collapses the bar (and its hairline) to nothing, so the canvas takes the space.
     private func applyBarHidden() {
         let hidden = state.barHidden
+        shownBarHidden = hidden
         barHeightConstraint.constant = hidden ? 0 : Self.barHeight
         hairlineHeightConstraint.constant = hidden ? 0 : 1
         barContainer.isHidden = hidden
