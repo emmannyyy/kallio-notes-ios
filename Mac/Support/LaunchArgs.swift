@@ -28,6 +28,9 @@ enum LaunchArgs {
     /// `-kallioOpenPopover pen`: opens that tool's options popover before the shot.
     static var shotPopover: String? { value(after: "-kallioOpenPopover") }
 
+    /// `-kallioShotSettings <out.png>`: open the Settings window, write a PNG of it, quit.
+    static var shotSettings: String? { value(after: "-kallioShotSettings") }
+
     /// `-kallioBench <out.json>`: run the benchmark (`Bench`) and quit.
     static var benchPath: String? { value(after: "-kallioBench") }
 
@@ -140,6 +143,38 @@ enum LaunchArgs {
                     terminateSoon()
                 }
             }
+        }
+    }
+
+    /// `-kallioShotSettings <out.png>`: opens the Settings window, forces the appearance for the
+    /// shot, writes the window as a PNG and quits. Like the notebook shot, it always quits.
+    static func runSettingsShotIfRequested() {
+        guard let outputPath = shotSettings else { return }
+        NSApp.setActivationPolicy(.regular)
+        // A run that stalls must not hold the build queue: a shot always quits, one way or another.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 25) {
+            print("KALLIO_SHOT watchdog")
+            fflush(stdout)
+            exit(1)
+        }
+        SettingsWindowController.shared.show()
+        switch shotAppearance {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard let window = SettingsWindowController.shared.window else {
+                print("KALLIO_SHOT fail no window")
+                fflush(stdout)
+                terminateSoon()
+                return
+            }
+            let written = capture(window: window, to: URL(fileURLWithPath: outputPath))
+            print("KALLIO_SHOT \(written ? "ok" : "fail") \(outputPath)")
+            fflush(stdout)
+            terminateSoon()
         }
     }
 

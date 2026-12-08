@@ -56,6 +56,8 @@ final class EditorState {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var loading = true
+    /// Settings changed from the Settings window (or its keyboard shortcuts).
+    @ObservationIgnored private var settingsObserver: NSObjectProtocol?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -73,6 +75,29 @@ final class EditorState {
         stabilizer = storedStabilizer(string(PrefKeys.stabilizer))
         barHidden = string(prefToolbarHidden) == "1"
         loading = false
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: MacSettings.didChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.reloadSettings()
+        }
+    }
+
+    deinit {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
+    }
+
+    /// Reads the three settings the Settings window owns from this window's defaults, without
+    /// writing them back (which would post another change).
+    private func reloadSettings() {
+        loading = true
+        defer { loading = false }
+        penType = storedPenType(defaults.string(forKey: PrefKeys.penType))
+        stabilizer = storedStabilizer(defaults.string(forKey: PrefKeys.stabilizer) ?? "")
+        barHidden = defaults.string(forKey: prefToolbarHidden) == "1"
     }
 
     /// The colour, width and dashes the next stroke uses, for the pen or the highlighter.
