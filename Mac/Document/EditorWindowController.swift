@@ -1,12 +1,13 @@
 import AppKit
 
-/// One editor window: a tab of the notebook window group, with a collapsible notes
-/// sidebar (empty until card 006) and the editor.
-final class EditorWindowController: NSWindowController, NSWindowDelegate {
+/// One editor window: a tab of the notebook window group, with the Notes panel on the
+/// left and the editor.
+final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     static let tabbingIdentifier = "KallioNotebook"
     static let initialSize = NSSize(width: 1200, height: 800)
     static let minimumSize = NSSize(width: 800, height: 560)
     static let frameAutosaveName = "KallioEditor"
+    static let notesVisibleKey = "kallio.mac.notesVisible"
 
     let splitViewController: NSSplitViewController
     let notesItem: NSSplitViewItem
@@ -15,12 +16,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     init() {
         splitViewController = NSSplitViewController()
 
-        let notesViewController = NSViewController()
-        notesViewController.view = NSView()
+        let notesViewController = NotesPanelViewController()
         notesItem = NSSplitViewItem(sidebarWithViewController: notesViewController)
         notesItem.minimumThickness = 220
         notesItem.maximumThickness = 320
-        notesItem.isCollapsed = true
+        // New windows use the state the user left the panel in.
+        notesItem.isCollapsed = !(UserDefaults.standard.object(forKey: Self.notesVisibleKey) as? Bool ?? true)
 
         editorViewController = EditorViewController()
         let editorItem = NSSplitViewItem(viewController: editorViewController)
@@ -64,5 +65,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     override func newWindowForTab(_ sender: Any?) {
         NSDocumentController.shared.newDocument(sender)
+    }
+
+    // MARK: - View → Show Notes
+
+    @objc func toggleNotesPanel(_ sender: Any?) {
+        let collapse = !notesItem.isCollapsed
+        UserDefaults.standard.set(!collapse, forKey: Self.notesVisibleKey)
+        notesItem.animator().isCollapsed = collapse
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(KallioActions.toggleNotesPanel(_:)) {
+            menuItem.title = notesItem.isCollapsed ? "Show Notes" : "Hide Notes"
+        }
+        return true
     }
 }

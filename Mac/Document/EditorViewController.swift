@@ -167,6 +167,7 @@ enum Palette {
     static let bar = color(light: 0xF7F8FA, dark: 0x1F2430)
     static let line = color(light: 0xDFE3EA, dark: 0x343B4C)
     static let canvasDesk = color(light: 0xD5D8E0, dark: 0x141821)
+    static let ink = color(light: 0x1B1F2A, dark: 0xF4F6FB)
     static let muted = color(light: 0x4F566A, dark: 0xC5CADA)
 
     static func color(light: UInt32, dark: UInt32) -> NSColor {
