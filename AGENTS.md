@@ -19,7 +19,7 @@ From the repo root:
 - `scripts/uitest.sh` — runs `scripts/sim-guard.sh`, then XCUITests on "iPad Pro 11-inch (M5)", then shuts every simulator down. Optional extra arguments are passed to `xcodebuild` (for example `-only-testing:XournalUITests/SmokeTests`).
 - `scripts/p7-shots.sh <outdir> [surface ...]` — screenshots of any popover, sheet or screen on the two iPad simulators (portrait, landscape, 320 pt split, light/dark, two text sizes) using `simctl` and DEBUG launch arguments only, no XCUITest. `--quick` for one shot each, `--list` for surface names, `-h` for the options. Look at the images and at `report.tsv`. A new popover or sheet needs a case in `App/Debug/ShotHarness.swift`.
 - `scripts/make-secrets.sh` — writes `Config/Secrets.xcconfig` from `../xournal-web/.env.local`. Prints only `written`.
-- `XOPP_REGEN_FIXTURES=1` with the `FixtureGenerator` test rewrites `Tests/Fixtures/kallio`, its goldens and the app's sample notebook.
+- `XOPP_REGEN_FIXTURES=1` with the `FixtureGenerator` test rewrites `Tests/Fixtures/kallio` (notebooks and reference renders), its goldens and the app's sample notebook. Do that only when a change to the files or the drawing is meant.
 
 ## Machine rules
 

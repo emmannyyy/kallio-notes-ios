@@ -46,7 +46,8 @@ let package = Package(
         ),
         .testTarget(
             name: "XoppCoreTests",
-            dependencies: ["XoppCore"],
+            // XoppRender is for FixtureGenerator's reference renders.
+            dependencies: ["XoppCore", "XoppRender"],
             path: "Tests",
             exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests", "XoppFindTests"],
             sources: ["XoppCoreTests"],
