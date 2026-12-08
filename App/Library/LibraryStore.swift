@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import XoppCore
+import XoppKallio
 import XoppRender
 import XoppSync
 
@@ -194,8 +195,18 @@ final class LibraryStore {
         guard !trimmed.isEmpty else { return }
         let now = LocalLayout.timestamp()
         let directory = LocalStore.directory.pinned()
+        // An open `.kallio` notebook takes the title in its next save.
+        let held = AppModel.shared.holdsKallio(id)
         directory.writer.async {
-            if let data = try? directory.readDocument(id: id),
+            if directory.documentKind(id: id) == .kallio {
+                if !held, let url = directory.fileURL(id: id, name: LocalNotebookName.kallio) {
+                    do {
+                        try KallioLibrary.retitle(url, title: trimmed)
+                    } catch {
+                        NSLog("kallio-rename-failed %@ %@", id, String(describing: error))
+                    }
+                }
+            } else if let data = try? directory.readDocument(id: id),
                let document = try? read(data: data) {
                 replaceDocumentTitle(document, title: trimmed)
                 if let xml = try? encodeXopp(document.saver.xml(document)) {
@@ -220,25 +231,23 @@ final class LibraryStore {
         let cloud = Self.cloudDirectory()
         let sourcePath = note.xoppPath
         directory.writer.async {
-            let bytes: Data
-            if let data = try? directory.readDocument(id: id), !data.isEmpty {
-                bytes = data
-            } else if let cloud, !sourcePath.isEmpty, let data = try? cloud.download(path: sourcePath) {
-                bytes = data
-            } else {
-                Task { @MainActor in
-                    LibraryStore.shared.status = "Could not duplicate that notebook."
-                }
-                return
-            }
             let now = LocalLayout.timestamp()
-            let meta = LocalNotebookMeta(
+            var meta = LocalNotebookMeta(
                 id: newId, title: title, pageCount: note.pageCount,
                 createdAt: now, updatedAt: now, hasBackground: false, missingPdf: nil
             )
             do {
-                try directory.makeNotebook(meta, xopp: bytes)
+                if directory.documentKind(id: id) == .kallio {
+                    try Self.copyKallio(from: id, meta: &meta, in: directory)
+                } else if let data = try? directory.readDocument(id: id), !data.isEmpty {
+                    try Self.store(xopp: data, meta: meta, in: directory)
+                } else if let cloud, !sourcePath.isEmpty, let data = try? cloud.download(path: sourcePath) {
+                    try Self.store(xopp: data, meta: meta, in: directory)
+                } else {
+                    throw LocalStoreError.unreadable
+                }
             } catch {
+                directory.removeNotebook(newId)
                 Task { @MainActor in
                     LibraryStore.shared.status = "Could not duplicate that notebook."
                 }
@@ -251,6 +260,45 @@ final class LibraryStore {
                 }
                 LibraryStore.shared.notebooks.append(row)
             }
+        }
+    }
+
+    /// A duplicate of a `.kallio` notebook is a copy of the file (the PDF is inside it, and so is
+    /// anything this version does not understand). It keeps the manifest id: the library goes by the
+    /// folder. On the writer queue.
+    nonisolated private static func copyKallio(
+        from id: String,
+        meta: inout LocalNotebookMeta,
+        in directory: LocalDirectory
+    ) throws {
+        guard let source = directory.fileURL(id: id, name: LocalNotebookName.kallio),
+              let copy = directory.fileURL(id: meta.id, name: LocalNotebookName.kallio) else {
+            throw LocalStoreError.badId
+        }
+        let fm = FileManager.default
+        try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: source, to: copy)
+        try? KallioLibrary.retitle(copy, title: meta.title)
+        if let notebook = try? KallioNotebook.open(copy), notebook.pdfAsset != nil,
+           let background = directory.fileURL(id: meta.id, name: LocalNotebookName.background),
+           (try? notebook.extractPdf(to: background)) != nil {
+            meta.hasBackground = true
+            meta.pdfHash = notebook.pdfAsset?.sha
+        }
+        try directory.writeMeta(meta)
+    }
+
+    /// A new `.kallio` notebook from `.xopp` bytes; the bytes themselves if they will not convert
+    /// (the next open tries again). On the writer queue.
+    nonisolated private static func store(xopp: Data, meta: LocalNotebookMeta, in directory: LocalDirectory) throws {
+        do {
+            let document = try read(data: xopp)
+            _ = try KallioLibrary.create(id: meta.id, in: directory, document: document, title: meta.title)
+            try directory.writeMeta(meta)
+        } catch {
+            NSLog("kallio-duplicate-kept-xopp %@ %@", meta.id, String(describing: error))
+            directory.removeNotebook(meta.id)
+            try directory.storeNotebook(meta, xopp: xopp)
         }
     }
 
@@ -268,11 +316,10 @@ final class LibraryStore {
         let pdfPath = note.pdfPath
         // Cloud downloads must not hold the shared local-save queue; read local files on it, download elsewhere.
         DispatchQueue.global(qos: .userInitiated).async {
-            let (localMeta, localXopp, localPdf) = directory.writer.sync { () -> (LocalNotebookMeta?, Data?, Data?) in
+            let (localMeta, localPdf) = directory.writer.sync { () -> (LocalNotebookMeta?, Data?) in
                 let localPdfURL = directory.fileURL(id: id, name: LocalNotebookName.background)
                 return (
                     try? directory.readMeta(id: id),
-                    try? directory.readDocument(id: id),
                     localPdfURL.flatMap { try? Data(contentsOf: $0) }
                 )
             }
@@ -289,9 +336,17 @@ final class LibraryStore {
                     }
                 }
             }
-            if xoppBytes == nil, let localXopp, !localXopp.isEmpty {
+            if xoppBytes == nil,
+               let localXopp = directory.writer.sync(execute: { try? KallioLibrary.xoppBytes(id: id, in: directory) }),
+               !localXopp.isEmpty {
                 xoppBytes = localXopp
                 pdfBytes = localPdf
+                // A `.kallio` copy may not have extracted its PDF yet.
+                if pdfBytes == nil, let scratch = try? ShareStaging.folder(tmp: FileManager.default.temporaryDirectory) {
+                    pdfBytes = KallioLibrary.pdfFile(id: id, in: directory, orExtractInto: scratch)
+                        .flatMap { try? Data(contentsOf: $0) }
+                    try? FileManager.default.removeItem(at: scratch)
+                }
             }
 
             guard let xopp = xoppBytes, !xopp.isEmpty else {
@@ -603,7 +658,7 @@ func installPreviewLibrary() {
             trashedAt: note.trashedAt,
             lastOpenedAt: note.openedAt
         )
-        if (try? directory.readDocument(id: note.id)) == nil, !bytes.isEmpty {
+        if directory.documentKind(id: note.id) == nil, !bytes.isEmpty {
             try? directory.makeNotebook(meta, xopp: bytes)
         } else {
             try? directory.writeMeta(meta)

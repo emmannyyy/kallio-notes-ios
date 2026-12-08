@@ -50,6 +50,8 @@ targets:
       - package: XoppKit
         product: XoppSync
       - package: XoppKit
+        product: XoppKallio
+      - package: XoppKit
         product: XoppFind
       - package: XoppKit
         product: KallioEditor

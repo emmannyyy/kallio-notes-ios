@@ -9,6 +9,14 @@ public enum KallioManifestReader {
               let data = try? archive.read("manifest.json") else { return nil }
         return try? KallioManifest.parse(data)
     }
+
+    /// True when the file now ends in another save than `base`: someone else wrote it. Appending to,
+    /// or compacting from, `base` would drop that save. An unreadable file says false, so that the
+    /// writer reports it.
+    public static func hasMovedOn(_ url: URL, from base: KallioArchive) -> Bool {
+        guard let current = try? KallioArchive.open(url) else { return false }
+        return current.commitPoint != base.commitPoint || current.entries != base.entries
+    }
 }
 
 public enum KallioMigrationResult: Equatable, Sendable {

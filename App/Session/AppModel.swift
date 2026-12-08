@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XoppCore
+import XoppKallio
 import XoppRender
 import XoppSync
 
@@ -574,6 +575,8 @@ final class AppModel {
         // #79: the generation the download replaces. Anything drawn after this is kept, not dropped.
         let startGeneration = session.document.generation
         session.stopWriting()
+        // What the download supersedes, in case it is abandoned.
+        let before = try? LocalStore.directory.readMeta(id: id)
         cloudReloadIds.insert(id)
         // #79: no ink while the newer save downloads. The overlay takes every touch and Pencil
         // stroke on the canvas until the tab is swapped.
@@ -602,7 +605,9 @@ final class AppModel {
                     alsoProtecting: openTabIds
                 )
                 DispatchQueue.main.async {
-                    self?.finishReloadFromCloud(id, session: session, startGeneration: startGeneration)
+                    self?.finishReloadFromCloud(
+                        id, session: session, startGeneration: startGeneration, before: before, directory: directory
+                    )
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -610,6 +615,7 @@ final class AppModel {
                     self.endCloudReload(id)
                     // The tab stays: whatever is drawn on it from now on must be saved again.
                     if self.loadedTabs[id]?.session === session {
+                        Self.abandonDownload(session, before: before, directory: directory)
                         session.resumeWriting()
                     }
                     self.fail(error, title: "Couldn't load the other device's version; open it from Documents.")
@@ -637,13 +643,41 @@ final class AppModel {
         }
     }
 
-    private func finishReloadFromCloud(_ id: String, session: DocumentSession, startGeneration: Int) {
+    /// The tab keeps its own `.kallio`: take back the one a download set aside, with the PDF and the
+    /// cloud version it goes with. A `.xopp` session just writes its file again.
+    private static func abandonDownload(_ session: DocumentSession, before: LocalNotebookMeta?, directory: LocalDirectory) {
+        guard let notebook = session.notebook else { return }
+        let id = session.notebookId
+        let restored = directory.writer.sync { () -> Bool in
+            guard directory.restoreSetAsideKallio(id: id) else { return false }
+            if let before {
+                try? directory.patchMeta(id: id) { meta in
+                    meta.baseVersion = before.baseVersion
+                    meta.cloudPdfPath = before.cloudPdfPath
+                    meta.byteSize = before.byteSize
+                }
+            }
+            return true
+        }
+        if restored {
+            KallioLibrary.preparePdf(notebook, id: id, in: directory)
+        }
+    }
+
+    private func finishReloadFromCloud(
+        _ id: String,
+        session: DocumentSession,
+        startGeneration: Int,
+        before: LocalNotebookMeta?,
+        directory: LocalDirectory
+    ) {
         endCloudReload(id)
         guard let loaded = loadedTabs[id], loaded.session === session else { return }
         if session.document.generation != startGeneration {
             // #79: something was drawn or changed while the download ran (the overlay blocks
             // touches, not every input path). Keep it: write it again and let the stale check ask
             // Keep mine as a copy / Load theirs instead of replacing it with the downloaded save.
+            Self.abandonDownload(session, before: before, directory: directory)
             session.resumeWriting()
             MainActor.assumeIsolated { CloudSession.shared.recheckAfterEdit(notebookId: id) }
             return
@@ -706,11 +740,17 @@ final class AppModel {
         if let live = loadedTabs[id]?.session {
             live.title = title
             replaceDocumentTitle(live.document, title: title)
+            live.noteMetadataEdit()
         }
         Task { @MainActor in
             CloudSession.shared.noteRenamed(notebookId: id, title: title)
         }
         persistTabs()
+    }
+
+    /// True while a session in memory writes this notebook's `doc.kallio`: nothing else may.
+    func holdsKallio(_ id: String) -> Bool {
+        allLiveSessions().contains { $0.notebookId == id && $0.notebook != nil }
     }
 
     /// Notebooks trashed or deleted from the Library close their tabs. A trashed notebook is saved
@@ -736,6 +776,8 @@ final class AppModel {
                 } else {
                     _ = await live.saveAndWait()
                     await CloudSession.shared.leave(notebookId: id, session: live)
+                    // Also drops the pending idle compaction of a session that is going away.
+                    await live.compact()
                 }
             }
         }
@@ -880,15 +922,20 @@ final class AppModel {
     }
 
     func shareStored(_ id: String) {
-        guard let doc = LocalStore.documentURL(id: id) else { return }
+        let store = LocalStore.directory.pinned()
+        guard store.documentKind(id: id) != nil else { return }
         let title = notebooks.first { $0.id == id }?.title ?? "Notebook"
-        let pdf = LocalStore.pdfURL(id: id)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
                 let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                // A `.kallio` notebook is shared as `.xopp`.
+                let source = folder.appendingPathComponent(".source-\(LocalLayout.newNotebookId())")
+                try store.writer.sync { try KallioLibrary.xoppBytes(id: id, in: store) }.write(to: source)
+                defer { try? FileManager.default.removeItem(at: source) }
+                let pdf = KallioLibrary.pdfFile(id: id, in: store, orExtractInto: folder)
                 let urls = try ShareStaging.stage(
                     title: title,
-                    document: doc,
+                    document: source,
                     pdfSource: pdf,
                     pdfFileName: pdf?.lastPathComponent,
                     in: folder
@@ -1090,6 +1137,7 @@ final class AppModel {
                     return
                 }
                 await CloudSession.shared.leave(notebookId: id, session: dying)
+                await dying.compact()
                 await dying.writeCover(force: true)
                 CloudSession.shared.uploadCover(notebookId: id, reason: "leave")
                 guard self.loadedTabs[id] === loaded, loaded.evicting else { return }
@@ -1127,6 +1175,7 @@ final class AppModel {
             }
             openingText = "Saving to the cloud…"
             await CloudSession.shared.leave(notebookId: id, session: live)
+            await live.compact()
             await live.writeCover(force: true)
             CloudSession.shared.uploadCover(notebookId: id, reason: "leave")
             openingText = nil
@@ -1265,15 +1314,14 @@ final class AppModel {
     /// Writes a new local notebook for `document` and opens it.
     @MainActor
     private func createAndOpen(_ document: XoppDocument, title: String) {
-        let xml = document.saver.xml(document)
         let pageCount = document.pages.count
         let id = LocalLayout.newNotebookId()
         let token = beginOpening("Opening…")
-        // Only the XML is used off the main thread; the document rides along to the main queue.
+        let store = LocalStore.directory.pinned()
+        // Nothing else holds the new document until it is back on the main queue.
         let carried = MainThreadValue(document)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let data = try encodeXopp(xml)
                 let now = LocalLayout.timestamp()
                 let meta = LocalNotebookMeta(
                     id: id,
@@ -1284,7 +1332,16 @@ final class AppModel {
                     hasBackground: false,
                     missingPdf: nil
                 )
-                try LocalStore.directory.makeNotebook(meta, xopp: data)
+                let notebook: MainThreadValue<KallioNotebook>
+                do {
+                    notebook = MainThreadValue(try KallioLibrary.create(
+                        id: id, in: store, document: carried.value, title: title
+                    ))
+                    try store.writeMeta(meta)
+                } catch {
+                    store.removeNotebook(id)
+                    throw error
+                }
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     let session = DocumentSession(
@@ -1292,7 +1349,9 @@ final class AppModel {
                         document: carried.value,
                         history: History(),
                         title: title,
-                        saved: true
+                        saved: true,
+                        store: store,
+                        notebook: notebook.value
                     )
                     LocalStore.rememberOpen(id)
                     Task { @MainActor in
@@ -1402,13 +1461,13 @@ final class AppModel {
         let store = LocalStore.directory.pinned()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let data = try store.readDocument(id: id)
-                let document = try read(data: data)
-                _ = document.saver.xml(document)
+                // Converts a `.xopp` notebook first, before any session can edit it.
+                let opened = try KallioLibrary.open(id: id, in: store)
+                let document = opened.document
                 let meta = try? store.readMeta(id: id)
                 let pdfFile: URL? = store.hasBackground(id: id) ? store.fileURL(id: id, name: LocalNotebookName.background) : nil
                 var handle: PdfDocumentHandle?
-                var banner: String?
+                var locked = false
                 if let pdfFile {
                     do {
                         handle = try PdfDocumentHandle(url: pdfFile)
@@ -1416,14 +1475,16 @@ final class AppModel {
                             LocalStore.recordPdfHash(hash, for: id)
                         }
                     } catch PdfOpenError.locked {
-                        banner = "This PDF is password protected."
+                        locked = true
                     } catch {
                         handle = nil
                     }
                 }
-                let missing = handle == nil && banner == nil
+                let banner = opened.banner ?? (locked ? "This PDF is password protected." : nil)
+                let missing = handle == nil && !locked
                     ? PdfLookup.resolve(document, bag: PdfAssetBag()).missingName
                     : nil
+                let notebook = opened.notebook.map(MainThreadValue.init)
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     let session = DocumentSession(
@@ -1433,7 +1494,8 @@ final class AppModel {
                         title: meta?.title ?? "Notebook",
                         missingPdf: missing,
                         saved: true,
-                        store: store
+                        store: store,
+                        notebook: notebook?.value
                     )
                     Task { @MainActor in
                         await self.present(session, fromLibrary: fromLibrary, pdf: handle, banner: banner, viewport: viewport)
@@ -1516,18 +1578,6 @@ final class AppModel {
                     try LocalStore.prepareToRead(url, extraBytes: extra)
                 }
 
-                let now = LocalLayout.timestamp()
-                let meta = LocalNotebookMeta(
-                    id: id,
-                    title: title,
-                    pageCount: document.pages.count,
-                    createdAt: now,
-                    updatedAt: now,
-                    hasBackground: false,
-                    missingPdf: missing
-                )
-                try LocalStore.directory.makeNotebook(meta, xopp: data)
-
                 var handle: PdfDocumentHandle?
                 var pdfHash: String?
                 if let candidate = sidecar {
@@ -1542,13 +1592,36 @@ final class AppModel {
                         handle = nil
                     }
                 }
-                if handle != nil {
-                    if var savedMeta = try? LocalStore.directory.readMeta(id: id) {
-                        savedMeta.hasBackground = true
-                        savedMeta.missingPdf = nil
-                        savedMeta.pdfHash = pdfHash
-                        try? LocalStore.directory.writeMeta(savedMeta)
+                let now = LocalLayout.timestamp()
+                let meta = LocalNotebookMeta(
+                    id: id,
+                    title: title,
+                    pageCount: document.pages.count,
+                    createdAt: now,
+                    updatedAt: now,
+                    hasBackground: handle != nil,
+                    missingPdf: handle == nil ? missing : nil,
+                    pdfHash: pdfHash
+                )
+                let store = LocalStore.directory.pinned()
+                var notebook: MainThreadValue<KallioNotebook>?
+                do {
+                    notebook = MainThreadValue(try KallioLibrary.create(
+                        id: id,
+                        in: store,
+                        document: document,
+                        title: title,
+                        pdfName: reference?.name
+                    ))
+                    try store.writeMeta(meta)
+                } catch {
+                    // Keep the file as it came; it is converted when it is next opened.
+                    NSLog("kallio-import-kept-xopp %@ %@", id, String(describing: error))
+                    if let url = store.fileURL(id: id, name: LocalNotebookName.kallio) {
+                        try? FileManager.default.removeItem(at: url)
                     }
+                    notebook = nil
+                    try store.storeNotebook(meta, xopp: data)
                 }
 
                 LocalStore.deleteImportedCopy(url)
@@ -1563,7 +1636,9 @@ final class AppModel {
                         history: History(),
                         title: title,
                         missingPdf: handle == nil ? missing : nil,
-                        saved: true
+                        saved: true,
+                        store: store,
+                        notebook: notebook?.value
                     )
                     LocalStore.rememberOpen(id)
                     Task { @MainActor in
@@ -1617,7 +1692,8 @@ final class AppModel {
                         document: opened.document,
                         history: History(),
                         title: title,
-                        saved: true
+                        saved: true,
+                        notebook: opened.notebook
                     )
                     Task { @MainActor in
                         await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
@@ -1706,7 +1782,8 @@ final class AppModel {
                         document: opened.document,
                         history: History(),
                         title: opened.title,
-                        saved: true
+                        saved: true,
+                        notebook: opened.notebook
                     )
                     Task { @MainActor in
                         await self.present(session, fromLibrary: true, pdf: opened.handle, banner: nil)
@@ -1937,8 +2014,7 @@ final class AppModel {
     }
 
     private func fileIsOnDisk(_ id: String) -> Bool {
-        guard let url = LocalStore.documentURL(id: id) else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+        LocalStore.directory.documentKind(id: id) != nil
     }
 
     @MainActor

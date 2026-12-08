@@ -1163,7 +1163,7 @@ extension CanvasViewController {
     }
 
     func strokeFacts() -> [[String: Any]] {
-        guard let page = document.pages.first else { return [] }
+        guard let page = document.pages.first, page.isLoaded else { return [] }
         var rows: [[String: Any]] = []
         for layer in page.layers {
             for element in layer.elements {
@@ -1910,7 +1910,7 @@ extension CanvasViewController {
 
     /// UI tests: each page-1 stroke's `kshape` hint ("" when none), in layer order.
     func shapeHints() -> [String] {
-        guard let page = document.pages.first else { return [] }
+        guard let page = document.pages.first, page.isLoaded else { return [] }
         return page.layers.flatMap(\.elements).compactMap { element -> String? in
             guard case .stroke(let stroke) = element else { return nil }
             return stroke.kshape ?? ""

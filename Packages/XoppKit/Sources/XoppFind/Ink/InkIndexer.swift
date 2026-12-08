@@ -81,11 +81,13 @@ public final class InkIndexer {
     }
 
     /// Replaces the page list and queues every page whose key has no entry. `visible` is the
-    /// index of the page on screen.
-    public func setPages(_ list: [(index: Int, key: String, page: Page)], visible: Int) {
+    /// index of the page on screen. `keepUnused` is for a list that is not the whole notebook:
+    /// entries no listed page uses are then kept in the sidecar.
+    public func setPages(_ list: [(index: Int, key: String, page: Page)], visible: Int, keepUnused: Bool = false) {
         cancelDebounces()
         pages = [:]
         queue.reset()
+        queue.keepUnused = keepUnused
         queue.visible = visible
         for item in list {
             pages[item.index] = item.page

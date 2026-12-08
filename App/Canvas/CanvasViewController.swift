@@ -191,6 +191,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     private var tileLimit = 0
     private var lastFrameKey: FrameKey?
     var cachedStrokeCounts: [Int]?
+    private var prefetchedCenter: Int?
     private var adjustingLayout = false
     private var missingPdfName: String?
     private var bannerText: String?
@@ -265,6 +266,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         scrollView.load(document)
         rasterizer.onBecameIdle = { [weak self] in
+            self?.noteLoadedPages()
             self?.publishDebug()
         }
         scrollView.onEvent = { [weak self] event in
@@ -708,7 +710,25 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         let visible = Set(mounted.filter { scrollView.pageIntersectsViewport($0) })
         rasterizer.backdrops.setPinnedPages(visible)
+        prefetchNearby(center: center, mounted: mounted)
+        noteLoadedPages()
         publishDebug()
+    }
+
+    /// `.kallio`: decode the pages around the view before they are asked for.
+    private func prefetchNearby(center: Int, mounted: Set<Int>) {
+        guard let notebook = session?.notebook, center != prefetchedCenter else { return }
+        prefetchedCenter = center
+        let low = (mounted.min() ?? center) - 2
+        let high = (mounted.max() ?? center) + 2
+        notebook.prefetch(pageIndexes: Array(low...high))
+    }
+
+    /// Drawing a lazy page loads it: Find and the tape tap then take it into account.
+    private func noteLoadedPages() {
+        guard session?.notebook != nil else { return }
+        findInk?.documentChanged()
+        syncTapeTap()
     }
 
     /// Cheap stand-in for the tile set: row and column span of the expanded viewport.
@@ -1163,19 +1183,23 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
     }
 
+    /// What the debug state may read: it must not load a lazy page.
+    private var loadedPages: [Page] { document.pages.filter(\.isLoaded) }
+
     private func strokeCounts() -> [Int] {
         if let cachedStrokeCounts { return cachedStrokeCounts }
         let strokes = document.pages.map { page in
-            page.layers.reduce(0) { count, layer in
+            (page.isLoaded ? page.layers : []).reduce(0) { count, layer in
                 count + layer.elements.reduce(0) { $0 + ($1.stroke == nil ? 0 : 1) }
             }
         }
-        cachedStrokeCounts = strokes
+        // Counted again while pages are still to be loaded.
+        if document.pages.allSatisfy(\.isLoaded) { cachedStrokeCounts = strokes }
         return strokes
     }
 
     private func elementCount() -> Int {
-        document.pages.reduce(0) { pages, page in
+        loadedPages.reduce(0) { pages, page in
             pages + page.layers.reduce(0) { $0 + $1.elements.count }
         }
     }
@@ -1188,7 +1212,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         var font = ""
         var size = 0.0
         var color = ""
-        for page in document.pages {
+        for page in loadedPages {
             for layer in page.layers {
                 for element in layer.elements {
                     guard case .text(let box) = element, box.kind == .text else { continue }
@@ -1209,7 +1233,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     /// TXT-05 (UI tests): the first text box's saved `wrap` (`-1` for none) and its widest line in points.
     private func firstTextWrapFacts() -> (wrap: Double, widest: Double) {
-        for page in document.pages {
+        for page in loadedPages {
             for layer in page.layers {
                 for element in layer.elements {
                     guard case .text(let box) = element, box.kind == .text else { continue }
@@ -1229,7 +1253,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         var left = -1.0
         var top = -1.0
         var rgb: [Int] = []
-        for page in document.pages {
+        for page in loadedPages {
             for layer in page.layers {
                 for element in layer.elements {
                     guard case .image(let box) = element, box.kind == .teximage else { continue }
@@ -1321,7 +1345,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     private func imageCount() -> Int {
-        document.pages.reduce(0) { pages, page in
+        loadedPages.reduce(0) { pages, page in
             pages + page.layers.reduce(0) { count, layer in
                 count + layer.elements.reduce(0) { $0 + ($1.kind == "image" ? 1 : 0) }
             }
@@ -1329,7 +1353,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     private func firstStrokePoint() -> (x: Double, y: Double)? {
-        for page in document.pages {
+        for page in loadedPages {
             for layer in page.layers {
                 for element in layer.elements {
                     if let stroke = element.stroke, let point = stroke.points.first {
@@ -1352,6 +1376,9 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             record.image != nil && boxes.contains { $0.intersects(record.region) }
         }.count
     }
+
+    /// Page 1, once it is loaded.
+    private var loadedFirstPage: Page? { document.pages.first.flatMap { $0.isLoaded ? $0 : nil } }
 
     /// UI tests: the size a whiteboard would be saved at now.
     private func boardSavedSize() -> (width: Double, height: Double)? {
@@ -1416,8 +1443,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "pageWidth": document.pages.first?.width ?? 0,
             "pageHeight": document.pages.first?.height ?? 0,
             "tileBytes": scrollView.pageViews.reduce(0) { $0 + $1.tiles.bytes },
-            "boardFileWidth": Double(document.pages.first?.node.value(forAttribute: "width") ?? "") ?? -1,
-            "boardFileHeight": Double(document.pages.first?.node.value(forAttribute: "height") ?? "") ?? -1,
+            "boardFileWidth": Double(loadedFirstPage?.node.value(forAttribute: "width") ?? "") ?? -1,
+            "boardFileHeight": Double(loadedFirstPage?.node.value(forAttribute: "height") ?? "") ?? -1,
             "boardSavedWidth": boardSavedSize()?.width ?? -1,
             "boardSavedHeight": boardSavedSize()?.height ?? -1,
             "boardInkTiles": boardInkTiles(),
@@ -1563,7 +1590,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             "evictedTabIds": AppModel.shared.tabs.filter { !$0.loaded }.map(\.id),
         ]
         payload.merge(rulerFacts()) { _, ruler in ruler }
-        if document.pages.count <= 5 && elementCount() < 100 {
+        if document.pages.count <= 5 && document.pages.allSatisfy(\.isLoaded) && elementCount() < 100 {
             payload["documentXMLHash"] = PixelHash.hex(document.saver.xml(document))
         }
         #if DEBUG
@@ -1968,11 +1995,12 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             return
         }
         if let bannerText {
+            let notice = KallioLibrary.isNotice(bannerText)
             missingOverlay.hide()
             missingLabel.text = bannerText
             missingLabel.isHidden = false
-            pickPdfButton.isHidden = false
-            dismissMissingButton.isHidden = true
+            pickPdfButton.isHidden = notice
+            dismissMissingButton.isHidden = !notice
             return
         }
         guard let missingPdfName else {
@@ -2062,7 +2090,11 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     @objc private func dismissMissingBanner() {
-        missingBannerDismissed = true
+        if let bannerText, KallioLibrary.isNotice(bannerText) {
+            self.bannerText = nil
+        } else {
+            missingBannerDismissed = true
+        }
         updateMissingBanner()
     }
 
@@ -2110,6 +2142,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         selection?.clear()
         session?.missingPdf = missing
         coordinator?.reset(document: document)
+        loadBookmarks()
         fittedWidth = -1
         fittedHeight = -1
         fittedScale = 0
@@ -2140,15 +2173,29 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     /// the first time something asks for a file.
     private func ensureSession() async {
         if session != nil { return }
+        let id = LocalLayout.newNotebookId()
+        let store = LocalStore.directory.pinned()
+        // Small (a single canvas), so it is written here. If it fails, the first save writes `.xopp`.
+        let notebook = try? KallioLibrary.create(
+            id: id,
+            in: store,
+            document: document,
+            title: "Notebook",
+            bookmarks: bookmarks.labelsByPageId(pages: document.pages)
+        )
         let created = DocumentSession(
-            notebookId: LocalLayout.newNotebookId(),
+            notebookId: id,
             document: document,
             history: coordinator?.history ?? History(),
             title: "Notebook",
             missingPdf: missingPdfName,
-            saved: false
+            saved: notebook != nil,
+            store: store,
+            notebook: notebook
         )
+        if notebook != nil { created.refreshListing() }
         session = created
+        loadBookmarks()
         AppModel.shared.adopt(created)
         LocalStore.rememberOpen(created.notebookId)
         startAutosaveIfNeeded()
@@ -2240,7 +2287,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
                 document: opened.document,
                 history: self.coordinator?.history ?? History(),
                 title: opened.title,
-                saved: true
+                saved: true,
+                notebook: opened.notebook
             )
             self.session = created
             AppModel.shared.adopt(created)
@@ -2416,6 +2464,8 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         setShareBusy(true)
         showShareProgress("Making your PDF…")
         let document = self.document
+        // The export reads the pages off the main thread; a lazy page may only load on it.
+        document.pages.forEach { $0.load() }
         let pdf = rasterizer.pdfDocument
         let cache = rasterizer.images
         let assets = rasterizer.assets
@@ -2479,6 +2529,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         setShareBusy(true)
         showShareProgress("Getting your pages ready to print…")
         let document = self.document
+        document.pages.forEach { $0.load() }
         let pdf = rasterizer.pdfDocument
         let cache = rasterizer.images
         let assets = rasterizer.assets

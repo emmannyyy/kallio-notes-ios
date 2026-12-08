@@ -38,12 +38,12 @@ enum NotebookDownloader {
         )
         // Keep the PDF fingerprint across pulls so "You already have notes on this PDF" still finds it.
         local.pdfHash = meta.pdfSha256 ?? (try? directory.readMeta(id: meta.id))?.pdfHash
-        if directory.fileURL(id: meta.id, name: LocalNotebookName.document) != nil,
-           FileManager.default.fileExists(atPath: directory.fileURL(id: meta.id, name: LocalNotebookName.document)?.path ?? "") {
-            try directory.writeDocument(id: meta.id, data: data)
+        // In turn with saves. A `doc.kallio` here would win over the download, so it is set aside
+        // and the next open converts the new `.xopp`.
+        try directory.writer.sync {
+            KallioLibrary.keepBookmarks(id: meta.id, in: directory)
+            try directory.writeSupersedingDocument(id: meta.id, data: data)
             try directory.writeMeta(local)
-        } else {
-            try directory.makeNotebook(local, xopp: data)
         }
         if let pdfPath = meta.pdfPath {
             let pdf = try store.download(path: pdfPath)
@@ -66,11 +66,13 @@ enum NotebookDownloader {
         let entries = metas.compactMap { meta -> DownloadCacheEntry? in
             guard !alsoProtecting.contains(meta.id) else { return nil }
             guard isEvictableCacheNotebook(cloudId: meta.cloudId, unsent: meta.unsent) else { return nil }
-            let bytes = meta.byteSize ?? ((try? directory.readDocument(id: meta.id).count) ?? 0)
+            let bytes = meta.byteSize ?? directory.documentFile(id: meta.id)
+                .flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
             let opened = LocalLayout.parseTimestamp(meta.lastOpenedAt ?? meta.updatedAt)?.timeIntervalSince1970 ?? 0
             return DownloadCacheEntry(id: meta.id, bytes: bytes, openedAt: opened)
         }
         for id in idsToEvict(entries, protecting: protecting) {
+            KallioLibrary.keepBookmarks(id: id, in: directory)
             directory.removeNotebook(id)
         }
     }

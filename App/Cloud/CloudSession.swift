@@ -135,7 +135,8 @@ final class CloudSession {
 
         let directory = LocalStore.directory.pinned()
         let meta = try? directory.readMeta(id: folder)
-        let cloud = activeStore()
+        // A file from a newer app is shown, never written back or uploaded.
+        let cloud = session.isReadOnly ? nil : activeStore()
         let owner = ownerId ?? (usingPreview ? PreviewLibrary.ownerId : nil)
         let cloudId = meta?.cloudId ?? folder
         let version = meta?.baseVersion ?? 0
@@ -166,7 +167,8 @@ final class CloudSession {
                     made.pdf = data
                     made.pdfName = name ?? "background.pdf"
                 }
-                if unsent, let bytes = try? directory.readDocument(id: folder), !bytes.isEmpty {
+                if unsent,
+                   let bytes = Self.storedXopp(id: folder, in: directory), !bytes.isEmpty {
                     made.noteEdit(generation: generation)
                     made.noteLanded(bytes: bytes, generation: generation)
                 }
@@ -205,10 +207,15 @@ final class CloudSession {
                 CloudSession.shared.edited(notebookId: notebookId, generation: generation)
             }
         }
-        session.onLanded = { [weak session] bytes, generation in
-            let notebookId = session?.notebookId ?? folder
-            Task { @MainActor in
-                CloudSession.shared.landed(notebookId: notebookId, bytes: bytes, generation: generation)
+        // Only with a cloud controller: a `.kallio` session builds `.xopp` bytes only for a listener.
+        if entry.controller == nil {
+            session.onLanded = nil
+        } else {
+            session.onLanded = { [weak session] bytes, generation in
+                let notebookId = session?.notebookId ?? folder
+                Task { @MainActor in
+                    CloudSession.shared.landed(notebookId: notebookId, bytes: bytes, generation: generation)
+                }
             }
         }
         if session.dirty {
@@ -448,7 +455,7 @@ final class CloudSession {
                 if openIds.contains(meta.id) { continue }
                 guard CloudClaims.claim(meta.id) else { continue }
                 guard let cloudId = meta.cloudId, let version = meta.baseVersion, version >= 1,
-                      let bytes = try? directory.readDocument(id: meta.id), !bytes.isEmpty else {
+                      let bytes = Self.storedXopp(id: meta.id, in: directory), !bytes.isEmpty else {
                     CloudClaims.release(meta.id)
                     continue
                 }
@@ -533,6 +540,24 @@ final class CloudSession {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
                 finish()
+            }
+        }
+    }
+
+    /// The notebook on disk as `.xopp`, whichever file holds it. On the sync queue.
+    nonisolated private static func storedXopp(id: String, in directory: LocalDirectory) -> Data? {
+        directory.writer.sync {
+            // A file from a newer app is not converted back: `.xopp` would drop what is new in it.
+            if directory.documentKind(id: id) == .kallio,
+               let url = directory.fileURL(id: id, name: LocalNotebookName.kallio),
+               case .readOnly = KallioManifestReader.manifest(at: url)?.compatibility() {
+                return nil
+            }
+            do {
+                return try KallioLibrary.xoppBytes(id: id, in: directory)
+            } catch {
+                NSLog("kallio-cloud-read-failed %@ %@", id, String(describing: error))
+                return nil
             }
         }
     }

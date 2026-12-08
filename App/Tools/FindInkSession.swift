@@ -69,6 +69,8 @@ final class FindInkSession {
     /// The pages given to the indexer, in its order; the revisions last seen; and the revision
     /// each of the indexer's keys was worked out from.
     private var tracked: [Page] = []
+    /// Which of `tracked` were loaded, so are in the indexer. A lazy page is not loaded for this.
+    private var listed: [Bool] = []
     private var revisions: [Int] = []
     private var keyed: [Int] = []
     private var position: [ObjectIdentifier: Int] = [:]
@@ -145,7 +147,8 @@ final class FindInkSession {
     func documentChanged() {
         guard !stopped, indexer != nil, !preparing else { return }
         let pages = document.pages
-        guard pages.count == tracked.count, zip(pages, tracked).allSatisfy({ $0 === $1 }) else {
+        guard pages.count == tracked.count, zip(pages, tracked).allSatisfy({ $0 === $1 }),
+              !zip(pages, listed).contains(where: { $0.isLoaded && !$1 }) else {
             prepare()
             return
         }
@@ -188,24 +191,24 @@ final class FindInkSession {
             if let known = cache[ObjectIdentifier(page)], known.page === page, known.revision == page.revision {
                 return (known.key, nil)
             }
-            return (nil, InkPageSnapshot(page: page))
+            return (nil, page.isLoaded ? InkPageSnapshot(page: page) : nil)
         }
         let load = indexer == nil ? store : nil
         Self.preparing.async { [weak self] in
             let recognizer = Self.recognizer
             let stored = load?.load(engine: recognizer.engine, langs: recognizer.languages)
-            let keys = work.map { $0.key ?? InkContentKey.key(for: $0.ink!) }
+            let keys = work.map { item in item.key ?? item.ink.map { InkContentKey.key(for: $0) } }
             DispatchQueue.main.async {
                 self?.install(pages, revisions: seen, keys: keys, stored: stored)
             }
         }
     }
 
-    private func install(_ pages: [Page], revisions seen: [Int], keys: [String], stored: InkIndex?) {
+    private func install(_ pages: [Page], revisions seen: [Int], keys: [String?], stored: InkIndex?) {
         guard !stopped else { return }
         preparing = false
         for (index, page) in pages.enumerated() {
-            cache[ObjectIdentifier(page)] = (page, seen[index], keys[index])
+            if let key = keys[index] { cache[ObjectIdentifier(page)] = (page, seen[index], key) }
         }
         let indexer = self.indexer ?? makeIndexer(stored)
         let now = document.pages
@@ -216,13 +219,18 @@ final class FindInkSession {
             return
         }
         tracked = pages
+        listed = keys.map { $0 != nil }
         revisions = seen
         keyed = seen
         position = [:]
         for (index, page) in pages.enumerated() { position[ObjectIdentifier(page)] = index }
         // Only the pages in use stay cached.
         cache = cache.filter { position[$0.key] != nil }
-        indexer.setPages(pages.enumerated().map { (index: $0.offset, key: keys[$0.offset], page: $0.element) }, visible: visible)
+        let loaded = pages.enumerated().compactMap { index, page in
+            keys[index].map { (index: index, key: $0, page: page) }
+        }
+        // With pages still to load, what was read of them before must stay in the sidecar.
+        indexer.setPages(loaded, visible: visible, keepUnused: loaded.count < pages.count)
         onChange?()
     }
 

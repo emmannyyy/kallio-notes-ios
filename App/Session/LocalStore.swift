@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import XoppCore
+import XoppKallio
 import XoppRender
 import XoppSync
 
@@ -115,6 +116,13 @@ enum LocalStore {
         if isUITest { return nil }
         directory.migrateFlatNotebooks()
         directory.migrateIdCase()
+        // Converted notebooks keep their old `.xopp` for 14 days. Opening each one to check it
+        // stays off the main thread and in turn with saves.
+        directory.writer.async {
+            directory.removeExpiredLegacyBackups { url in
+                (try? KallioNotebook.open(url))?.recovered == false
+            }
+        }
         var id = LocalLayout.newNotebookId()
         let taken = Set(list().map(\.id))
         if taken.contains(id) {
@@ -125,10 +133,6 @@ enum LocalStore {
         }
         if lastOpenedId == nil { lastOpenedId = meta.id }
         return meta.id
-    }
-
-    static func documentURL(id: String) -> URL? {
-        directory.fileURL(id: id, name: LocalNotebookName.document)
     }
 
     static func pdfURL(id: String) -> URL? {
@@ -178,10 +182,13 @@ enum LocalStore {
             throw LocalStoreError.badId
         }
         if staged.standardizedFileURL == pdf.standardizedFileURL { return pdf }
-        if FileManager.default.fileExists(atPath: pdf.path) {
-            _ = try FileManager.default.replaceItemAt(pdf, withItemAt: staged)
-        } else {
-            try FileManager.default.moveItem(at: staged, to: pdf)
+        // In turn with saves: a `.kallio` save reads this file on the writer queue.
+        try directory.writer.sync {
+            if FileManager.default.fileExists(atPath: pdf.path) {
+                _ = try FileManager.default.replaceItemAt(pdf, withItemAt: staged)
+            } else {
+                try FileManager.default.moveItem(at: staged, to: pdf)
+            }
         }
         return pdf
     }
@@ -205,10 +212,10 @@ enum LocalStore {
         var document: XoppDocument
         var handle: PdfDocumentHandle
         var title: String
+        var notebook: KallioNotebook
     }
 
-    /// New notebook from a PDF. Runs off the main thread. The page cache is warmed
-    /// before the document is returned, so the first autosave rewrites one page.
+    /// New notebook from a PDF, embedded in its `doc.kallio`. Runs off the main thread.
     static func createFromPDF(
         source: URL,
         displayName: String,
@@ -224,8 +231,6 @@ enum LocalStore {
             let handle = try PdfDocumentHandle(url: stored, onPage: onPage)
             let sizes = handle.pageSizes.map { (width: $0.width, height: $0.height) }
             let document = documentFromPdf(filename: displayName, pages: sizes)
-            let xml = document.saver.xml(document)
-            let data = try encodeXopp(xml)
             let now = LocalLayout.timestamp()
             let title = explicitTitle ?? titleFromFilename(displayName)
             let meta = LocalNotebookMeta(
@@ -238,9 +243,16 @@ enum LocalStore {
                 missingPdf: nil,
                 pdfHash: hash
             )
-            try directory.storeNotebook(meta, xopp: data)
+            let notebook = try KallioLibrary.create(
+                id: id,
+                in: directory,
+                document: document,
+                title: title,
+                pdfName: displayName
+            )
+            try directory.writeMeta(meta)
             rememberOpen(id)
-            return OpenedPDF(id: id, document: document, handle: handle, title: title)
+            return OpenedPDF(id: id, document: document, handle: handle, title: title, notebook: notebook)
         } catch {
             discardStagedPDF(id)
             removeNotebook(id)

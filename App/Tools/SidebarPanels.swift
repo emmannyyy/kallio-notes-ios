@@ -2,7 +2,8 @@ import PDFKit
 import UIKit
 import XoppCore
 
-/// Page bookmarks (web `src/ui/bookmarks.ts`), kept outside the .xopp in UserDefaults. A bookmark
+/// Page bookmarks (web `src/ui/bookmarks.ts`). A `.kallio` notebook keeps them in its file; any
+/// other keeps them outside the `.xopp` in UserDefaults. A bookmark
 /// belongs to the page object, so it follows its page through moves and undo; indexes are only
 /// written to storage, rewritten on every page change (`save`). A deleted page keeps its entry
 /// here (an undo brings it back) but is left out of storage.
@@ -11,6 +12,8 @@ final class BookmarkStore {
     private var labels: [ObjectIdentifier: (page: Page, label: String)] = [:]
     private(set) var key = ""
     private let defaults: UserDefaults
+    /// Set for a notebook that stores bookmarks itself: UserDefaults is then not written.
+    private var persist: (([String: String]) -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -24,8 +27,27 @@ final class BookmarkStore {
 
     func load(key: String, pages: [Page]) {
         labels.removeAll()
+        persist = nil
         self.key = key
         read(key, pages: pages)
+    }
+
+    /// Bookmarks by page id, as the notebook stores them; `persist` takes every change.
+    func load(labelsByPageId stored: [String: String], pages: [Page], persist: @escaping ([String: String]) -> Void) {
+        labels.removeAll()
+        key = ""
+        self.persist = persist
+        for page in pages {
+            if let label = stored[page.id] { labels[ObjectIdentifier(page)] = (page, label) }
+        }
+    }
+
+    func labelsByPageId(pages: [Page]) -> [String: String] {
+        var out: [String: String] = [:]
+        for page in pages {
+            if let label = label(page) { out[page.id] = label }
+        }
+        return out
     }
 
     private func read(_ key: String, pages: [Page]) {
@@ -65,6 +87,10 @@ final class BookmarkStore {
     /// Write the current page indexes under `newKey` (default: the current key), moving them off
     /// the old key. A notebook that just got its cloud id first takes in what is stored under it.
     func save(pages: [Page], key newKey: String? = nil) {
+        if let persist {
+            persist(labelsByPageId(pages: pages))
+            return
+        }
         let target = newKey ?? key
         if target != key, target.hasPrefix("id:"), !key.hasPrefix("id:") {
             read(target, pages: pages)

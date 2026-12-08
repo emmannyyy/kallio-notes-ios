@@ -120,6 +120,24 @@ final class LocalLayoutKallioTests: XCTestCase {
         XCTAssertEqual(directory.documentKind(id: "flat-one"), .kallio)
     }
 
+    /// A writer with an older view of the file must not append to it or compact from it.
+    func testHasMovedOn() throws {
+        try makeKallio(title: "Old")
+        let url = file(LocalNotebookName.kallio)
+        let first = try KallioNotebook.open(url)
+        XCTAssertFalse(KallioManifestReader.hasMovedOn(url, from: first.archive))
+        // Bytes left by an interrupted save are not another save.
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(repeating: 0, count: 64))
+        try handle.close()
+        XCTAssertFalse(KallioManifestReader.hasMovedOn(url, from: first.archive))
+
+        let second = try KallioNotebook.open(url)
+        _ = try second.planSave(KallioSaveInput(title: "Newer", generator: "tests"))?.write()
+        XCTAssertTrue(KallioManifestReader.hasMovedOn(url, from: first.archive))
+    }
+
     func testRoomToMigrate() {
         let floor: Int64 = 50 * 1024 * 1024
         XCTAssertTrue(LocalDirectory.hasRoomToMigrate(available: nil, xoppBytes: 10, pdfBytes: 10))
