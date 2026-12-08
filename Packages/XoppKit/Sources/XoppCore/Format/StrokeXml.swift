@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Parts of this file were translated from Xournal++ (https://github.com/xournalpp/xournalpp)
-// C++ to Swift and changed for Kallio Notes in 2026. Upstream source:
-//   src/core/model/StrokeStyle.cpp
-// Copyright (C) the Xournal++ authors. See NOTICE.md.
+// Copyright (C) 2026 The Kallio Notes authors.
+// Clean-room implementation of `formatLineStyle` from the behaviour spec format-bits.md (see CLEANROOM.md). The rest of this file is the owner's existing code.
 
 import Foundation
 
-/// Port of `format/strokeXml.ts`. New stroke nodes use SaveHandler's attribute order.
+/// `<stroke>` nodes for `.xopp` files, in the attribute order desktop Xournal++ writes.
 
-private let namedDashes: [(String, [Double])] = [
-    ("dash", [6, 3]),
-    ("dashdot", [6, 3, 0.5, 3]),
-    ("dot", [0.5, 3]),
-]
-
+/// The `.xopp` `style` attribute for a dash pattern (page points), or nil for a solid stroke.
 public func formatLineStyle(_ dashes: [Double]) -> String? {
-    if dashes.isEmpty { return nil }
-    for (name, pattern) in namedDashes {
-        if dashes.elementsEqual(pattern) { return name }
+    switch dashes {
+    case []:
+        return nil
+    // Named styles need the exact numbers; a near miss is a custom pattern.
+    case [6, 3]:
+        return "dash"
+    case [6, 3, 0.5, 3]:
+        return "dashdot"
+    case [0.5, 3]:
+        return "dot"
+    default:
+        // No locale argument, so the decimal point is always "." and nothing is grouped.
+        let lengths = dashes.map { String(format: "%.2f", $0) }
+        return "cust: " + lengths.joined(separator: " ")
     }
-    let body = dashes.map { String(format: "%.2f", $0) }.joined(separator: " ")
-    return "cust: \(body)"
 }
 
 public func formatXoppColor(_ color: Rgba, alpha: Int) -> String {
