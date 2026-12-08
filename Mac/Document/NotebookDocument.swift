@@ -59,6 +59,12 @@ final class NotebookDocument: NSDocument {
 
     override class var autosavesInPlace: Bool { true }
 
+    /// Undo is XoppCore's `history`. AppKit's own (always empty) manager must not take ⌘Z.
+    override var hasUndoManager: Bool {
+        get { false }
+        set {}
+    }
+
     override class var readableTypes: [String] { [xoppType, pdfType] }
 
     override class var writableTypes: [String] { [xoppType] }

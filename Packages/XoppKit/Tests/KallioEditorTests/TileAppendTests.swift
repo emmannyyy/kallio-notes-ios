@@ -48,6 +48,34 @@ final class TileAppendTests: XCTestCase {
         XCTAssertEqual(tiles.bytes, 100 * 100 * 4)
     }
 
+    func testOneUnreadyTileReturnsEveryCrossedTile() throws {
+        let stroke = makeStroke()
+        let page = page([stroke])
+        let second = TileIndex(column: 1, row: 0)
+        let tiles = TileLayerController(host: CALayer())
+        tiles.apply([index, second].map { tile in
+            TileLayerController.Spec(
+                index: tile,
+                region: CGRect(x: tile.column * 30, y: 0, width: 30, height: 100),
+                pixelWidth: 30,
+                pixelHeight: 100,
+                scale: 1,
+                inMargin: false
+            )
+        })
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 30, height: 100, bitsPerComponent: 8, bytesPerRow: 120,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        // The first tile is ready, the second has no bitmap yet.
+        tiles.setImage(try XCTUnwrap(context.makeImage()), scale: 1, at: index, revision: page.revision)
+        let result = tiles.appendStroke(
+            stroke, page: page, layerIndex: 0, fromRevision: page.revision, counters: PerfCounters()
+        )
+        XCTAssertFalse(result.committed)
+        XCTAssertEqual(Set(result.missed), [index, second])
+    }
+
     private func makeStroke() -> Stroke {
         Stroke(
             tool: "pen", color: black, width: 2,

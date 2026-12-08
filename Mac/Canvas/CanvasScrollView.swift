@@ -23,6 +23,8 @@ final class CenteringClipView: NSClipView {
 final class CanvasScrollView: NSScrollView {
     /// Fired for every ⌘-wheel zoom step. No live-magnify notification is posted for these.
     var onWheelZoom: (() -> Void)?
+    /// Viewport-sized views above the clip view and below the scrollers (the wet ink).
+    private var overlays: [NSView] = []
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -43,6 +45,29 @@ final class CanvasScrollView: NSScrollView {
     }
 
     var centeringClipView: CenteringClipView? { contentView as? CenteringClipView }
+
+    /// Adds the overlays bottom to top, the first just above the clip view.
+    func installOverlays(_ views: [NSView]) {
+        var below: NSView = contentView
+        for view in views {
+            addSubview(view, positioned: .above, relativeTo: below)
+            below = view
+        }
+        // A view placed by its own content (held ink) is not stretched.
+        overlays = views.filter { !($0 is HeldInkView) }
+        layoutOverlays()
+    }
+
+    func layoutOverlays() {
+        for view in overlays where view.frame != contentView.frame {
+            view.frame = contentView.frame
+        }
+    }
+
+    override func tile() {
+        super.tile()
+        layoutOverlays()
+    }
 
     override func scrollWheel(with event: NSEvent) {
         guard event.modifierFlags.contains(.command), let documentView else {

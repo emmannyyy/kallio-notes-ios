@@ -75,6 +75,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         ])
 
         installBar()
+        canvasViewController.attachInput(state: state)
         applyBarHidden()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: MacSettings.didChange,
