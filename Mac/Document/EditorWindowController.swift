@@ -25,6 +25,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 
         editorViewController = EditorViewController()
         let editorItem = NSSplitViewItem(viewController: editorViewController)
+        // The bar never gets narrower than its 560 pt layout (UI_SPEC §5).
+        editorItem.minimumThickness = 560
 
         splitViewController.addSplitViewItem(notesItem)
         splitViewController.addSplitViewItem(editorItem)
@@ -74,9 +76,28 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         #selector(CanvasViewController.goToPage(_:)),
     ]
 
+    /// The tool and toolbar items of the editor itself (UI_SPEC §5): reachable from a sidebar too.
+    private static let editorActions: Set<Selector> = [
+        #selector(KallioActions.toggleEditorBar(_:)),
+        #selector(KallioActions.selectPenTool(_:)),
+        #selector(KallioActions.selectHighlighterTool(_:)),
+        #selector(KallioActions.selectEraserTool(_:)),
+        #selector(KallioActions.selectShapesTool(_:)),
+        #selector(KallioActions.selectTextTool(_:)),
+        #selector(KallioActions.selectSelectTool(_:)),
+        #selector(KallioActions.selectLaserTool(_:)),
+        #selector(KallioActions.selectRulerTool(_:)),
+        #selector(KallioActions.insertLatex(_:)),
+    ]
+
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
         if Self.canvasActions.contains(action) {
             return editorViewController.canvasViewController
+        }
+        // The editor bar's own actions, so they still work when the focus is in a sidebar
+        // or the bar is hidden.
+        if Self.editorActions.contains(action) {
+            return editorViewController
         }
         return super.supplementalTarget(forAction: action, sender: sender)
     }
