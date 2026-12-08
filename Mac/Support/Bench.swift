@@ -254,72 +254,102 @@ private final class BenchRun {
         after(0.05) { $0.awaitTiles(deadline: deadline) }
     }
 
+    private struct PenRun {
+        var locations: [NSPoint] = []
+        var timestamp: TimeInterval = 0
+        /// Main-thread time of each down or move event, its wet draw included.
+        var work: [Double] = []
+        /// How long each event waited for the main thread after it was due.
+        var wait: [Double] = []
+        var strokesBefore = 0
+        var commits = 0
+        var draws = 0
+        var pixels = 0.0
+    }
+
+    private var pen = PenRun()
+
+    private var pageStrokes: Int {
+        guard let notebook else { return 0 }
+        return editingLayer(notebook.model.pages[0]).layer.elements.count
+    }
+
     /// A smooth open curve, 240 samples a second for two seconds, through the real input path.
+    /// The samples are delivered in real time with the run loop turning in between, as a tablet's
+    /// are, so Core Animation commits when it would.
     private func measurePen() {
-        guard let canvas, let notebook, let ink = canvas.ink, let wet = canvas.wetView else { return finish() }
+        guard let canvas, let wet = canvas.wetView else { return finish() }
         let frame = canvas.pageFrame(0)
         let count = Self.penEvents
-        let locations: [NSPoint] = (0..<count).map { index in
+        pen.locations = (0..<count).map { index in
             let t = Double(index) / Double(count - 1)
             let point = NSPoint(x: frame.minX + 90 + 280 * t, y: frame.minY + 120 + 130 * t + 40 * sin(2 * .pi * t))
             return canvas.documentView.convert(point, to: nil)
         }
-        let strokes = { editingLayer(notebook.model.pages[0]).layer.elements.count }
-        let before = strokes()
-        let counters = canvas.counters.snapshot
-        let draws = wet.drawCount
-        let pixels = wet.drawnPixels
-        let start = ProcessInfo.processInfo.systemUptime
-        var milliseconds: [Double] = []
-        var drawMilliseconds: [Double] = []
-        milliseconds.reserveCapacity(count)
-        drawMilliseconds.reserveCapacity(count)
-        for index in 0..<(count - 1) {
-            let began = CACurrentMediaTime()
-            ink.feed(
-                locationInWindow: locations[index],
-                timestamp: start + Double(index) / 240,
-                pointer: .pen,
-                pressure: 0.6,
-                phase: index == 0 ? .down : .move
-            )
-            let fed = CACurrentMediaTime()
-            wet.displayIfNeeded()
-            CATransaction.flush()
-            let ended = CACurrentMediaTime()
-            milliseconds.append((ended - began) * 1000)
-            drawMilliseconds.append((ended - fed) * 1000)
+        pen.work.reserveCapacity(count)
+        pen.wait.reserveCapacity(count)
+        pen.strokesBefore = pageStrokes
+        pen.commits = canvas.counters.snapshot.incrementalCommits
+        pen.draws = wet.drawCount
+        pen.pixels = wet.drawnPixels
+        pen.timestamp = ProcessInfo.processInfo.systemUptime
+        let first = CACurrentMediaTime() + 0.05
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            for index in 0..<count {
+                let due = first + Double(index) / 240
+                let early = due - CACurrentMediaTime()
+                if early > 0 { Thread.sleep(forTimeInterval: early) }
+                DispatchQueue.main.async { self.penEvent(index, due: due) }
+            }
         }
-        let wetDraws = wet.drawCount - draws
-        let area = wetDraws > 0 ? (wet.drawnPixels - pixels) / Double(wetDraws) : 0
-        let up = CACurrentMediaTime()
+    }
+
+    private func penEvent(_ index: Int, due: CFTimeInterval) {
+        guard let canvas, let ink = canvas.ink, let wet = canvas.wetView else { return finish() }
+        let last = index == Self.penEvents - 1
+        let began = CACurrentMediaTime()
         ink.feed(
-            locationInWindow: locations[count - 1],
-            timestamp: start + Double(count - 1) / 240,
+            locationInWindow: pen.locations[index],
+            timestamp: pen.timestamp + Double(index) / 240,
             pointer: .pen,
-            pressure: 0,
-            phase: .up
+            pressure: last ? 0 : 0.6,
+            phase: index == 0 ? .down : (last ? .up : .move)
         )
-        var pen: [String: Any] = [
-            "events": count,
-            "event_p50_ms": Self.round2(Self.percentile(milliseconds, 0.5)),
-            "event_p95_ms": Self.round2(Self.percentile(milliseconds, 0.95)),
-            "event_max_ms": Self.round2(milliseconds.max() ?? 0),
-            "draw_p95_ms": Self.round2(Self.percentile(drawMilliseconds, 0.95)),
-            "up_ms": Self.round2((CACurrentMediaTime() - up) * 1000),
-            "wet_draws": wetDraws,
-            "wet_draw_mean_px": Int(area),
+        wet.displayIfNeeded()
+        let ended = CACurrentMediaTime()
+        pen.wait.append(max(0, (began - due) * 1000))
+        guard last else {
+            pen.work.append((ended - began) * 1000)
+            return
+        }
+        penUp(began: began, handled: ended)
+    }
+
+    private func penUp(began: CFTimeInterval, handled: CFTimeInterval) {
+        guard let canvas, let wet = canvas.wetView else { return finish() }
+        let draws = wet.drawCount - pen.draws
+        var values: [String: Any] = [
+            "events": Self.penEvents,
+            "event_p50_ms": Self.round2(Self.percentile(pen.work, 0.5)),
+            "event_p95_ms": Self.round2(Self.percentile(pen.work, 0.95)),
+            "event_max_ms": Self.round2(pen.work.max() ?? 0),
+            "delivery_wait_p95_ms": Self.round2(Self.percentile(pen.wait, 0.95)),
+            "delivery_wait_max_ms": Self.round2(pen.wait.max() ?? 0),
+            "up_ms": Self.round2((handled - began) * 1000),
+            "wet_draws": draws,
+            "wet_draw_mean_px": draws > 0 ? Int((wet.drawnPixels - pen.pixels) / Double(draws)) : 0,
             "wet_view_px": wet.canvasWidth * wet.canvasHeight,
         ]
-        awaitCommit(deadline: up + 5) { bench in
-            wet.displayIfNeeded()
+        awaitCommit(deadline: began + 5) { bench in
+            // Includes handing the frame to the render server, which can wait for the display.
             CATransaction.flush()
-            pen["commit_ms"] = Self.round2((CACurrentMediaTime() - up) * 1000)
-            pen["strokes_added"] = strokes() - before
-            pen["page_strokes"] = strokes()
-            pen["incremental_commits"] = canvas.counters.snapshot.incrementalCommits - counters.incrementalCommits
-            pen["commit_tiles"] = canvas.counters.lastCommitTiles
-            bench.results.set("pen", pen)
+            values["commit_ms"] = Self.round2((CACurrentMediaTime() - began) * 1000)
+            values["strokes_added"] = bench.pageStrokes - bench.pen.strokesBefore
+            values["page_strokes"] = bench.pageStrokes
+            values["incremental_commits"] = canvas.counters.snapshot.incrementalCommits - bench.pen.commits
+            values["commit_tiles"] = canvas.counters.lastCommitTiles
+            if bench.pageStrokes - bench.pen.strokesBefore != 1 { values["error"] = "expected one new stroke" }
+            bench.results.set("pen", values)
             // After the preview refresh the stroke scheduled.
             bench.after(1) { $0.measureExport() }
         }
