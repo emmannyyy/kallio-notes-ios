@@ -16,6 +16,7 @@ let package = Package(
         .library(name: "XoppFind", targets: ["XoppFind"]),
         .library(name: "KallioEditor", targets: ["KallioEditor"]),
         .library(name: "KallioKit", targets: ["KallioKit"]),
+        .library(name: "XoppKallio", targets: ["XoppKallio"]),
     ],
     dependencies: [
         .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.7.3"),
@@ -68,7 +69,7 @@ let package = Package(
             // XoppRender is for FixtureGenerator's reference renders.
             dependencies: ["XoppCore", "XoppRender"],
             path: "Tests",
-            exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests", "XoppFindTests", "KallioKitTests", "KallioEditorTests"],
+            exclude: ["XoppRenderTests", "XoppLatexTests", "XoppSyncTests", "XoppFindTests", "KallioKitTests", "KallioEditorTests", "XoppKallioTests"],
             sources: ["XoppCoreTests"],
             resources: [
                 .copy("Fixtures"),
@@ -102,6 +103,17 @@ let package = Package(
             name: "KallioKitTests",
             dependencies: ["KallioKit"],
             path: "Tests/KallioKitTests"
+        ),
+        // `XoppDocument` ⇄ `.kallio`: open, save, convert and compact.
+        .target(
+            name: "XoppKallio",
+            dependencies: ["XoppCore", "KallioKit"]
+        ),
+        .testTarget(
+            name: "XoppKallioTests",
+            dependencies: ["XoppKallio", "XoppCore", "KallioKit", "XoppRender", "XoppLatex"],
+            path: "Tests/XoppKallioTests",
+            resources: [.copy("Fixtures")]
         ),
     ],
     swiftLanguageModes: [.v5]
