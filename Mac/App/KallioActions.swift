@@ -1,0 +1,43 @@
+import AppKit
+
+/// The menu actions of the Mac app. Only the selectors live here: later cards put the
+/// implementations on the document's responder chain. A menu item whose action no
+/// responder implements is greyed out by AppKit, which is what we want until then.
+@objc protocol KallioActions {
+    @objc optional func newWhiteboard(_ sender: Any?)
+    @objc optional func importPDF(_ sender: Any?)
+    @objc optional func importXournal(_ sender: Any?)
+    @objc optional func exportPDF(_ sender: Any?)
+    @objc optional func zoomIn(_ sender: Any?)
+    @objc optional func zoomOut(_ sender: Any?)
+    @objc optional func zoomActualSize(_ sender: Any?)
+    @objc optional func zoomFitWidth(_ sender: Any?)
+    @objc optional func toggleNotesPanel(_ sender: Any?)
+    @objc optional func togglePagesSidebar(_ sender: Any?)
+    @objc optional func toggleEditorBar(_ sender: Any?)
+    @objc optional func nextPage(_ sender: Any?)
+    @objc optional func previousPage(_ sender: Any?)
+    @objc optional func firstPage(_ sender: Any?)
+    @objc optional func lastPage(_ sender: Any?)
+    @objc optional func goToPage(_ sender: Any?)
+    @objc optional func insertPageAfter(_ sender: Any?)
+    @objc optional func duplicatePage(_ sender: Any?)
+    @objc optional func deletePage(_ sender: Any?)
+    @objc optional func choosePaperStyle(_ sender: Any?)
+    @objc optional func showLayers(_ sender: Any?)
+    @objc optional func selectPenTool(_ sender: Any?)
+    @objc optional func selectHighlighterTool(_ sender: Any?)
+    @objc optional func selectEraserTool(_ sender: Any?)
+    @objc optional func selectShapesTool(_ sender: Any?)
+    @objc optional func selectTextTool(_ sender: Any?)
+    @objc optional func selectSelectTool(_ sender: Any?)
+    @objc optional func selectLaserTool(_ sender: Any?)
+    @objc optional func selectRulerTool(_ sender: Any?)
+    @objc optional func insertLatex(_ sender: Any?)
+    @objc optional func showFind(_ sender: Any?)
+    @objc optional func findNext(_ sender: Any?)
+    @objc optional func findPrevious(_ sender: Any?)
+    @objc optional func toggleBookmark(_ sender: Any?)
+    @objc optional func showContents(_ sender: Any?)
+    @objc optional func showSettings(_ sender: Any?)
+}
