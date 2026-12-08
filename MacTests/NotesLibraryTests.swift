@@ -1,5 +1,6 @@
 import XCTest
 import XoppCore
+import XoppKallio
 @testable import KallioMac
 
 final class NotesLibraryTests: XCTestCase {
@@ -121,17 +122,18 @@ final class NotesLibraryTests: XCTestCase {
         try library.setRoot(root, create: true)
 
         let first = try library.createNotebook(in: root, whiteboard: false)
-        XCTAssertEqual(first.lastPathComponent, "Untitled.xopp")
+        XCTAssertEqual(first.lastPathComponent, "Untitled.kallio")
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
-        let document = try XoppCore.read(data: Data(contentsOf: first))
-        XCTAssertEqual(document.pages.count, 1)
+        XCTAssertEqual(try KallioNotebook.open(first).document.pages.count, 1)
 
         let second = try library.createNotebook(in: root, whiteboard: false)
-        XCTAssertEqual(second.lastPathComponent, "Untitled 2.xopp")
+        XCTAssertEqual(second.lastPathComponent, "Untitled 2.kallio")
 
         let board = try library.createNotebook(in: root, whiteboard: true)
-        XCTAssertEqual(board.lastPathComponent, "Whiteboard.xopp")
-        XCTAssertEqual(try XoppCore.read(data: Data(contentsOf: board)).pages.count, 1)
+        XCTAssertEqual(board.lastPathComponent, "Whiteboard.kallio")
+        let opened = try KallioNotebook.open(board).document
+        XCTAssertEqual(opened.pages.count, 1)
+        XCTAssertTrue(opened.isWhiteboard)
     }
 
     // MARK: - Renaming

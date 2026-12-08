@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        // A compaction started when a window closed finishes before the process goes.
+        _ = KallioSaver.compactions.wait(timeout: .now() + 3)
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
     }

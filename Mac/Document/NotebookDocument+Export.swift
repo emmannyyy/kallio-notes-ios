@@ -10,33 +10,11 @@ private enum SharePicker {
 }
 
 extension NotebookDocument {
-    // MARK: - What the notebook draws on
-
-    /// The first PDF background that names a file, as the notebook stores it.
-    private var firstPdfBackground: (filename: String, domain: String?)? {
-        for page in model.pages {
-            guard case .pdf(_, let filename, let domain) = page.background else { continue }
-            guard let filename, !filename.isEmpty else { continue }
-            return (filename, domain)
-        }
-        return nil
-    }
-
-    /// The PDF this notebook draws on, if any: beside the notebook when it has a file
-    /// (a saved notebook keeps its PDF next to itself), else the PDF it was opened from.
-    var backgroundPDFURL: URL? {
-        guard let background = firstPdfBackground else { return nil }
-        guard let fileURL else { return pdfSourceURL }
-        return PdfLookup.fileURL(
-            beside: fileURL,
-            filename: background.filename,
-            domain: background.domain
-        ) ?? pdfSourceURL
-    }
+    // MARK: - Names
 
     /// The notebook's name, as a file name may use it. An untitled notebook gets the plain fallback.
     private var exportTitle: String {
-        displayName ?? "Notebook"
+        DocumentTitle.notebookName(displayName ?? "Notebook")
     }
 
     // MARK: - Export as PDF…
@@ -107,13 +85,14 @@ extension NotebookDocument {
 
     private func writeXournal(to url: URL, title: String, in window: NSWindow) {
         let snapshot: Data
+        let pdfURL: URL?
         do {
             snapshot = try NotebookExport.snapshot(model)
+            pdfURL = try requiredPDFURL()
         } catch {
             presentExportError(error, message: "Could not export for Xournal++.", in: window)
             return
         }
-        let pdfURL = backgroundPDFURL
         let progress = ExportProgress(title: "Exporting for Xournal++…", indeterminate: true)
         presentProgress(progress, in: window)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -136,7 +115,7 @@ extension NotebookDocument {
         // Printing is modal anyway, so the PDF is made right here.
         let data = try NotebookExport.makePDF(
             snapshot: NotebookExport.snapshot(model),
-            pdfURL: backgroundPDFURL
+            pdfURL: requiredPDFURL()
         )
         let info = (printInfo.copy() as? NSPrintInfo) ?? NSPrintInfo.shared
         var attributes: [AnyHashable: Any] = [:]
@@ -161,6 +140,12 @@ extension NotebookDocument {
              #selector(exportForXournal(_:)),
              #selector(NSDocument.printDocument(_:)):
             return !model.pages.isEmpty
+        case #selector(NSDocument.save(_:)),
+             #selector(NSDocument.saveAs(_:)),
+             #selector(NSDocument.saveTo(_:)),
+             #selector(NSDocument.duplicate(_:)):
+            // A read-only notebook is never written (G7).
+            return !isReadOnly && super.validateUserInterfaceItem(item)
         default:
             return super.validateUserInterfaceItem(item)
         }
@@ -177,13 +162,14 @@ extension NotebookDocument {
         then done: ((URL) -> Void)? = nil
     ) {
         let snapshot: Data
+        let pdfURL: URL?
         do {
             snapshot = try NotebookExport.snapshot(model)
+            pdfURL = try requiredPDFURL()
         } catch {
             presentExportError(error, message: message, in: window)
             return
         }
-        let pdfURL = backgroundPDFURL
         let progress = ExportProgress(title: "Making your PDF…", indeterminate: false)
         presentProgress(progress, in: window)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in

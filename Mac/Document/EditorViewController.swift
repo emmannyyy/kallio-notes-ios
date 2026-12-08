@@ -250,7 +250,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     private static func isNotebookOrPDF(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        return ext == "xopp" || ext == "pdf"
+        return ["kallio", "xopp", "xoj", "pdf"].contains(ext)
     }
 }
 

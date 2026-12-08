@@ -46,9 +46,9 @@ enum NotebookExport {
         )
     }
 
-    /// "Lecture 3" → "Lecture 3.pdf", and "Lecture 3.xopp" likewise.
+    /// "Lecture 3" → "Lecture 3.pdf", and "Lecture 3.kallio" or "Lecture 3.xopp" likewise.
     static func pdfFileName(title: String) -> String {
-        "\(ExportNames.exportBaseName(title)).pdf"
+        "\(ExportNames.exportBaseName(DocumentTitle.notebookName(title))).pdf"
     }
 
     /// Snapshot plus PDF, for the `export_ms` number in the benchmark JSON.

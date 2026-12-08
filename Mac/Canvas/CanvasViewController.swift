@@ -80,6 +80,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// Pages whose preview waits for a pause in the edits (`schedulePreviewRefresh`).
     private var deferredPreviews: Set<Int> = []
     private var previewRefresh: DispatchWorkItem?
+    /// The mounted range whose neighbours were last asked to be decoded ahead.
+    private var prefetchedRange: Range<Int>?
 
     private struct TileSpan: Equatable {
         var column0 = -1
@@ -224,6 +226,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         pendingInitialFit = false
         lastFrameKey = nil
         revealedPage = nil
+        prefetchedRange = nil
         viewport.currentPage = 0
         viewport.pageCount = 0
         viewport.isWhiteboard = false
@@ -288,6 +291,12 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         viewport.pageCount = model.pages.count
         viewport.isWhiteboard = isWhiteboard
         lastFrameKey = nil
+    }
+
+    /// The notebook's PDF arrived (it is extracted from the file after opening).
+    func pdfDidChange() {
+        guard let notebook else { return }
+        openPDF(for: notebook)
     }
 
     private func openPDF(for notebook: NotebookDocument) {
@@ -746,6 +755,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             mountedLayers(index).setFrame(pageFrame(index))
         }
 
+        prefetchPages(notebook, mounted: range)
+
         var keep: Set<String> = []
         if !isWhiteboard {
             prefetchPreviews(model: model, mounted: range, keep: &keep)
@@ -819,6 +830,15 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         for (index, layers) in mountedPages {
             unmount(index, layers)
         }
+    }
+
+    // MARK: Lazy pages
+
+    /// Decodes a `.kallio`'s pages around the mounted ones ahead of time. Not waited for.
+    private func prefetchPages(_ notebook: NotebookDocument, mounted: Range<Int>) {
+        guard mounted != prefetchedRange, let session = notebook.kallioNotebook else { return }
+        prefetchedRange = mounted
+        session.prefetch(pageIndexes: Array((mounted.lowerBound - 8)..<(mounted.upperBound + 8)))
     }
 
     // MARK: Previews
