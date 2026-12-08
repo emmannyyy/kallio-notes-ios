@@ -1,21 +1,20 @@
 import AppKit
 
-/// The window's content: the 44 pt bar slot on top (card 005 fills it) and the canvas
-/// slot below (card 003 fills it). Until then the canvas slot shows the page count.
+/// The window's content: the 44 pt bar slot on top (card 005 fills it) and the canvas below.
 final class EditorViewController: NSViewController {
     static let barHeight: CGFloat = 44
 
     let barContainer = ColorFillView(fillColor: Palette.bar)
     let canvasContainer = ColorFillView(fillColor: Palette.canvasDesk)
+    let canvasViewController = CanvasViewController()
     /// Set by the window controller; the view may load before the document is attached.
     var notebook: NotebookDocument? {
         didSet {
-            if isViewLoaded { updatePageLabel() }
+            if isViewLoaded, notebook !== oldValue { reloadNotebook() }
         }
     }
 
     private let hairline = ColorFillView(fillColor: Palette.line)
-    private let pageLabel = NSTextField(labelWithString: "")
 
     override func loadView() {
         let root = DropView()
@@ -31,12 +30,10 @@ final class EditorViewController: NSViewController {
         barContainer.translatesAutoresizingMaskIntoConstraints = false
         canvasContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        pageLabel.translatesAutoresizingMaskIntoConstraints = false
-        pageLabel.alignment = .center
-        pageLabel.font = .systemFont(ofSize: 15)
-        pageLabel.textColor = Palette.muted
-        pageLabel.lineBreakMode = .byTruncatingTail
-        canvasContainer.addSubview(pageLabel)
+        addChild(canvasViewController)
+        let canvas = canvasViewController.view
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        canvasContainer.addSubview(canvas)
 
         root.addSubview(barContainer)
         root.addSubview(hairline)
@@ -58,17 +55,22 @@ final class EditorViewController: NSViewController {
             canvasContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             canvasContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
-            pageLabel.centerXAnchor.constraint(equalTo: canvasContainer.centerXAnchor),
-            pageLabel.centerYAnchor.constraint(equalTo: canvasContainer.centerYAnchor),
-            pageLabel.widthAnchor.constraint(lessThanOrEqualTo: canvasContainer.widthAnchor, constant: -32),
+            canvas.topAnchor.constraint(equalTo: canvasContainer.topAnchor),
+            canvas.leadingAnchor.constraint(equalTo: canvasContainer.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: canvasContainer.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: canvasContainer.bottomAnchor),
         ])
 
-        updatePageLabel()
+        if notebook != nil { reloadNotebook() }
     }
 
-    private func updatePageLabel() {
-        let count = notebook?.model.pages.count ?? 0
-        pageLabel.stringValue = count == 1 ? "1 page" : "\(count) pages"
+    /// Shows the notebook's current model from the top: on attach, and after a revert.
+    func reloadNotebook() {
+        if let notebook {
+            canvasViewController.load(notebook)
+        } else {
+            canvasViewController.unload()
+        }
     }
 
     // MARK: - Drag and drop

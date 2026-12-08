@@ -1,0 +1,814 @@
+import AppKit
+import KallioEditor
+import QuartzCore
+import XoppCore
+import XoppRender
+
+/// The editor canvas: a magnifying scroll view over the stacked pages. Only the pages near
+/// the viewport have layers. Scrolling and zooming mark the canvas dirty; at most once per
+/// display frame it mounts pages, plans tiles and queues renders on the shared rasteriser.
+/// All per-frame work is proportional to the mounted pages, never to the page count.
+final class CanvasViewController: NSViewController, NSMenuItemValidation {
+    /// A desktop window is wider than a tablet, so an uncapped fit would open A4 at ~240 %.
+    static let initialFitCap = 1.25
+    static let zoomStep: CGFloat = 1.25
+    /// Tiles wait this long after the last fast scroll step or ⌘-wheel step.
+    static let settleDelay: CFTimeInterval = 0.15
+    /// Faster than this many viewport heights per second, only previews are rendered.
+    static let fastViewportsPerSecond: CGFloat = 2
+    private static let idleStop: CFTimeInterval = 0.5
+
+    let viewport = ViewportState()
+    let rasterizer = PageRasterizer()
+    let counters = PerfCounters()
+    let previews = PagePreviewStore()
+    /// Starts empty: the first fit waits for a real size.
+    let scrollView = CanvasScrollView(frame: .zero)
+    let documentView = CanvasDocumentView(frame: .zero)
+    let ticker = FrameTicker()
+
+    /// Called after a rendered tile has been put on screen.
+    var onTilesLanded: (() -> Void)?
+    /// Benchmark: called at the start of every frame (the ticker keeps running while set).
+    var onFrameStart: ((CFTimeInterval) -> Void)?
+    /// Benchmark: called after the frame's refresh with the seconds the refresh took.
+    var onFrameEnd: ((CFTimeInterval, Double) -> Void)?
+    /// Benchmark: render as if the display had this many pixels per point.
+    var backingScaleOverride: CGFloat?
+    /// Seconds the last `load` took on the main thread.
+    private(set) var lastLoadSeconds: Double = 0
+
+    private(set) var notebook: NotebookDocument?
+    private(set) var mount = PageMount(placements: [])
+    /// Layers of the mounted pages only, by page index.
+    private(set) var mountedPages: [Int: MacPageLayers] = [:]
+    private var contentWidth: Double = 1
+    private var isWhiteboard = false
+    private var structure = 0
+    /// Pixel scale the page origins and tiles were last placed for. Unchanged during a pinch.
+    private var placedScale: Double = 1
+    private var pendingInitialFit = false
+    /// The initial fit was applied before the window was on screen, so a new size fits again.
+    private var fitIsProvisional = false
+    private var laidOutSize = CGSize.zero
+    private var needsRefresh = false
+    private var lastFrameKey: FrameKey?
+    private var liveMagnifying = false
+    private var wheelZoomUntil: CFTimeInterval = 0
+    private var lastActivity: CFTimeInterval = 0
+    private var lastMidY: CGFloat?
+    private var lastScrollTime: CFTimeInterval = 0
+    private var lastMagnification: CGFloat = 1
+    private var movingFast = false
+    private var scrollDirection = 0
+    /// The page the last navigation action went to, until the user scrolls or zooms.
+    private var revealedPage: Int?
+
+    private struct TileSpan: Equatable {
+        var column0 = -1
+        var column1 = -1
+        var row0 = -1
+        var row1 = -1
+    }
+
+    private struct PageKey: Equatable {
+        var revision: Int
+        var strict: TileSpan
+        var wanted: TileSpan
+    }
+
+    private struct FrameKey: Equatable {
+        var mounted: Range<Int>
+        var scaleKey: Int
+        var allowTiles: Bool
+        var fast: Bool
+        var direction: Int
+        var pages: [PageKey]
+        var epoch: Int
+        var structure: Int
+    }
+
+    // MARK: View
+
+    override func loadView() {
+        scrollView.documentView = documentView
+        view = scrollView
+        scrollView.onWheelZoom = { [weak self] in
+            guard let self else { return }
+            self.wheelZoomUntil = CACurrentMediaTime() + Self.settleDelay
+            self.setNeedsRefresh()
+        }
+        documentView.onBackingChange = { [weak self] in
+            self?.invalidate()
+        }
+        ticker.onFrame = { [weak self] timestamp in
+            self?.frame(timestamp)
+        }
+        let clip = scrollView.contentView
+        clip.postsBoundsChangedNotifications = true
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(boundsDidChange), name: NSView.boundsDidChangeNotification, object: clip)
+        center.addObserver(self, selector: #selector(magnifyWillStart), name: NSScrollView.willStartLiveMagnifyNotification, object: scrollView)
+        center.addObserver(self, selector: #selector(magnifyDidEnd), name: NSScrollView.didEndLiveMagnifyNotification, object: scrollView)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        ticker.invalidate()
+        rasterizer.cancelAll()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        ticker.attach(to: view)
+        invalidate()
+        // After the layout that showing the window (or joining a tab group) brings.
+        DispatchQueue.main.async { [weak self] in self?.fitIsProvisional = false }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        ticker.invalidate()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if pendingInitialFit {
+            applyInitialViewport()
+            return
+        }
+        let size = scrollView.contentView.frame.size
+        guard notebook != nil, size != laidOutSize else { return }
+        if fitIsProvisional {
+            pendingInitialFit = true
+            applyInitialViewport()
+            return
+        }
+        // A resize keeps the magnification; only the limits and the mounted range follow.
+        laidOutSize = size
+        updateZoomLimits()
+        resetMotion()
+        setNeedsRefresh()
+    }
+
+    // MARK: Document
+
+    /// Layout and the first mount. No layer, render or PDF work for pages away from the top.
+    func load(_ notebook: NotebookDocument) {
+        loadViewIfNeeded()
+        let started = CACurrentMediaTime()
+        unload()
+        self.notebook = notebook
+        rebuildLayout()
+        // Resolve the window's constraints, so the fit uses the real viewport.
+        view.window?.layoutIfNeeded()
+        pendingInitialFit = true
+        applyInitialViewport()
+        openPDF(for: notebook)
+        lastLoadSeconds = CACurrentMediaTime() - started
+    }
+
+    /// Drops every layer and cache of the current notebook.
+    func unload() {
+        rasterizer.cancelAll()
+        rasterizer.pdfDocument = nil
+        rasterizer.backdrops.removeAll()
+        rasterizer.images.removeAll()
+        previews.removeAll()
+        unmountAll()
+        notebook = nil
+        mount = PageMount(placements: [])
+        pendingInitialFit = false
+        lastFrameKey = nil
+        revealedPage = nil
+        viewport.currentPage = 0
+        viewport.pageCount = 0
+        viewport.isWhiteboard = false
+        documentView.frame = .zero
+        resetMotion()
+    }
+
+    /// After a page insert, delete, move or resize. Keeps the magnification and the centre point.
+    func reloadLayout() {
+        guard let notebook else { return }
+        let visible = visibleRect
+        let center = CGPoint(x: visible.midX, y: visible.midY)
+        let moved = structure != notebook.model.structureGeneration
+        rasterizer.cancelAll()
+        if moved { rasterizer.backdrops.removeAll() }
+        unmountAll()
+        rebuildLayout()
+        revealedPage = nil
+        guard !pendingInitialFit else { return }
+        updateZoomLimits()
+        let size = scrollView.contentView.bounds.size
+        scroll(to: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
+        invalidate()
+        refresh()
+    }
+
+    /// After an edit to one page: its visible tiles and preview are rendered at the new revision.
+    func pageDidChange(_ index: Int) {
+        guard notebook != nil, mount.placements.indices.contains(index) else { return }
+        lastFrameKey = nil
+        refresh()
+    }
+
+    private func rebuildLayout() {
+        guard let notebook else { return }
+        let model = notebook.model
+        let layout = ZoomMath.layout(pageSizes: model.pages.map { (width: $0.width, height: $0.height) })
+        mount = PageMount(placements: layout.pages)
+        contentWidth = layout.contentWidth
+        structure = model.structureGeneration
+        isWhiteboard = model.isWhiteboard
+        scrollView.centeringClipView?.centersHorizontally = !isWhiteboard
+        documentView.frame = CGRect(x: 0, y: 0, width: layout.contentWidth, height: layout.contentHeight)
+        viewport.pageCount = model.pages.count
+        viewport.isWhiteboard = isWhiteboard
+        lastFrameKey = nil
+    }
+
+    private func openPDF(for notebook: NotebookDocument) {
+        guard let url = PdfBackdropSource.url(for: notebook) else { return }
+        PdfBackdropSource.open(url) { [weak self, weak notebook] handle in
+            // A missing or unreadable PDF leaves blank pages.
+            guard let self, let handle, let notebook, self.notebook === notebook else { return }
+            self.rasterizer.cancelAll()
+            self.rasterizer.pdfDocument = handle
+            // Bumps the epoch, so pages drawn blank so far are rendered again.
+            self.rasterizer.backdrops.removeAll()
+            self.previews.removeAll()
+            self.lastFrameKey = nil
+            self.refresh()
+        }
+    }
+
+    // MARK: Geometry
+
+    /// The viewport in zoom-1 document points.
+    var visibleRect: CGRect { scrollView.contentView.bounds }
+
+    private var backingScale: CGFloat {
+        backingScaleOverride ?? view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    /// Device pixels per page point.
+    var tilePixelScale: Double {
+        Double(scrollView.magnification * backingScale)
+    }
+
+    /// Zoom-1 points in document-view coordinates, as the page is placed on screen.
+    func pageFrame(_ index: Int) -> CGRect {
+        guard mount.placements.indices.contains(index) else { return .null }
+        let place = mount.placements[index]
+        // The origin lands on a device pixel; the size stays in page points.
+        let scale = max(placedScale, 0.0001)
+        return CGRect(
+            x: (place.x * scale).rounded() / scale,
+            y: (place.y * scale).rounded() / scale,
+            width: place.width,
+            height: place.height
+        )
+    }
+
+    /// The page under a window point and the point in that page's coordinates. Nil off every page.
+    func pagePoint(fromWindow point: NSPoint) -> (page: Int, point: CGPoint)? {
+        let inDocument = documentView.convert(point, from: nil)
+        let near = CGRect(x: inDocument.x, y: inDocument.y - 1, width: 1, height: 2)
+        for index in mount.pages(intersecting: near) {
+            let frame = pageFrame(index)
+            if frame.contains(inDocument) {
+                return (index, CGPoint(x: inDocument.x - frame.minX, y: inDocument.y - frame.minY))
+            }
+        }
+        return nil
+    }
+
+    /// A window point in one page's coordinates, also outside the page (for a stroke in progress).
+    func point(fromWindow point: NSPoint, onPage index: Int) -> CGPoint {
+        let inDocument = documentView.convert(point, from: nil)
+        let frame = pageFrame(index)
+        return CGPoint(x: inDocument.x - frame.minX, y: inDocument.y - frame.minY)
+    }
+
+    /// True when every tile of `index` inside the viewport shows the current bitmap.
+    func tilesReady(page index: Int) -> Bool {
+        guard let notebook, let layers = mountedPages[index], notebook.model.pages.indices.contains(index) else { return false }
+        let revision = notebook.model.pages[index].revision
+        let epoch = rasterizer.backdrops.epoch
+        let wanted = layers.specs.filter { !$0.inMargin }
+        guard !wanted.isEmpty else { return false }
+        return wanted.allSatisfy {
+            layers.tiles.matches(scale: $0.scale, backdrop: epoch, revision: revision, at: $0.index)
+        }
+    }
+
+    /// Pages inside the viewport that show neither a preview nor any tile.
+    func blankVisiblePageCount() -> Int {
+        mount.pages(intersecting: visibleRect).reduce(0) { count, index in
+            count + (mountedPages[index]?.showsContent == true ? 0 : 1)
+        }
+    }
+
+    // MARK: Zoom and scroll
+
+    /// The zoom at which the widest page fills the viewport's width.
+    private var fitWidthZoom: Double {
+        var width = Double(scrollView.frame.width)
+        let pageWidth = max(contentWidth, 1)
+        // A scroller that takes space (a mouse is connected) shows up once the pages are taller
+        // than the view, which may not be so yet.
+        let height = Double(documentView.frame.height) * width / pageWidth
+        if scrollView.scrollerStyle == .legacy, height > Double(scrollView.frame.height) {
+            width -= Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
+        }
+        return width / pageWidth
+    }
+
+    private var minimumZoom: Double {
+        if isWhiteboard { return Whiteboard.minZoom }
+        return ZoomMath.minimumZoom(
+            pageWidth: contentWidth,
+            viewportWidth: Double(scrollView.contentView.frame.width)
+        )
+    }
+
+    private func updateZoomLimits() {
+        scrollView.maxMagnification = CGFloat(ZoomMath.maxZoom)
+        // Never above the current zoom, so a resize does not change it.
+        let minimum = CGFloat(minimumZoom)
+        scrollView.minMagnification = pendingInitialFit ? minimum : min(minimum, scrollView.magnification)
+    }
+
+    private func applyInitialViewport() {
+        let size = scrollView.contentView.frame.size
+        guard pendingInitialFit, notebook != nil, size.width > 1, size.height > 1 else { return }
+        updateZoomLimits()
+        pendingInitialFit = false
+        fitIsProvisional = view.window?.isVisible != true
+        laidOutSize = size
+        let zoom = isWhiteboard
+            ? 1
+            : ZoomMath.clampZoom(min(fitWidthZoom, Self.initialFitCap), minimum: minimumZoom)
+        scrollView.magnification = CGFloat(zoom)
+        scroll(to: .zero)
+        invalidate()
+        refresh()
+    }
+
+    /// Scrolls the viewport's top-left corner to a document point, within the scroll range.
+    func scroll(to origin: CGPoint) {
+        let clip = scrollView.contentView
+        let bounds = CGRect(origin: origin, size: clip.bounds.size)
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// Puts the top of a page at the top of the viewport.
+    func reveal(page index: Int) {
+        guard mount.placements.indices.contains(index) else { return }
+        scroll(to: CGPoint(x: visibleRect.minX, y: pageFrame(index).minY))
+        revealedPage = index
+        // A jump is not a fast scroll: render its tiles now.
+        resetMotion()
+        refresh()
+    }
+
+    private func setZoom(_ zoom: CGFloat) {
+        guard notebook != nil, !pendingInitialFit else { return }
+        let lower = min(CGFloat(minimumZoom), scrollView.magnification)
+        let target = min(CGFloat(ZoomMath.maxZoom), max(lower, zoom))
+        scrollView.minMagnification = min(CGFloat(minimumZoom), target)
+        let visible = visibleRect
+        scrollView.setMagnification(target, centeredAt: NSPoint(x: visible.midX, y: visible.midY))
+        resetMotion()
+        refresh()
+    }
+
+    @objc private func boundsDidChange(_ notification: Notification) {
+        revealedPage = nil
+        updateZoomPercent()
+        setNeedsRefresh()
+    }
+
+    @objc private func magnifyWillStart(_ notification: Notification) {
+        // The layers scale with the view; tiles are planned again when the pinch ends.
+        liveMagnifying = true
+    }
+
+    @objc private func magnifyDidEnd(_ notification: Notification) {
+        liveMagnifying = false
+        scrollView.minMagnification = min(CGFloat(minimumZoom), scrollView.magnification)
+        resetMotion()
+        invalidate()
+    }
+
+    private func updateZoomPercent() {
+        let percent = Int((scrollView.magnification * 100).rounded())
+        if viewport.zoomPercent != percent { viewport.zoomPercent = percent }
+    }
+
+    // MARK: Frame loop
+
+    private func setNeedsRefresh() {
+        needsRefresh = true
+        lastActivity = CACurrentMediaTime()
+        ticker.start()
+    }
+
+    private func invalidate() {
+        lastFrameKey = nil
+        setNeedsRefresh()
+    }
+
+    private func resetMotion() {
+        lastMidY = nil
+        movingFast = false
+        scrollDirection = 0
+    }
+
+    private func frame(_ timestamp: CFTimeInterval) {
+        onFrameStart?(timestamp)
+        let started = CACurrentMediaTime()
+        if movingFast, started - lastScrollTime >= Self.settleDelay {
+            movingFast = false
+            needsRefresh = true
+        }
+        if wheelZoomUntil > 0, started >= wheelZoomUntil {
+            wheelZoomUntil = 0
+            needsRefresh = true
+        }
+        if needsRefresh {
+            refresh()
+        }
+        onFrameEnd?(timestamp, CACurrentMediaTime() - started)
+        if !needsRefresh, !movingFast, wheelZoomUntil == 0, onFrameStart == nil,
+           started - lastActivity > Self.idleStop {
+            ticker.stop()
+        }
+    }
+
+    /// Scroll speed and direction, sampled once per refresh.
+    private func noteMotion(_ visible: CGRect, now: CFTimeInterval) {
+        let magnification = scrollView.magnification
+        if abs(magnification - lastMagnification) > 0.0001 {
+            lastMagnification = magnification
+            resetMotion()
+        }
+        guard let last = lastMidY else {
+            lastMidY = visible.midY
+            lastScrollTime = now
+            return
+        }
+        let delta = visible.midY - last
+        guard abs(delta) > 0.01 else { return }
+        let elapsed = now - lastScrollTime
+        lastMidY = visible.midY
+        lastScrollTime = now
+        scrollDirection = delta > 0 ? 1 : -1
+        // One step after a pause is a jump, not a fling.
+        if elapsed >= Self.settleDelay {
+            movingFast = false
+        } else {
+            let speed = abs(delta) / CGFloat(max(elapsed, 1.0 / 240))
+            movingFast = speed > Self.fastViewportsPerSecond * visible.height
+        }
+    }
+
+    /// Mounts, places and plans the pages near the viewport.
+    private func refresh() {
+        needsRefresh = false
+        guard let notebook, !pendingInitialFit else { return }
+        let visible = visibleRect
+        guard visible.width > 1, visible.height > 1, !mount.placements.isEmpty else { return }
+        let model = notebook.model
+        let now = CACurrentMediaTime()
+        noteMotion(visible, now: now)
+        updateZoomPercent()
+        let allowTiles = !liveMagnifying && now >= wheelZoomUntil
+        // A whiteboard has no preview, so its tiles never wait.
+        let fast = movingFast && !isWhiteboard
+        if allowTiles { placedScale = tilePixelScale }
+        let scale = placedScale
+        let center = mount.pageNearestCenter(visible)
+        if viewport.currentPage != center { viewport.currentPage = center }
+        var range = mount.mounted(visible: visible)
+        if range.isEmpty { range = center..<(center + 1) }
+        range = range.clamped(to: 0..<model.pages.count)
+
+        let wantsTiles = allowTiles && !fast
+        let key = FrameKey(
+            mounted: range,
+            scaleKey: PageRasterizer.TileKey.scaleKey(for: scale),
+            allowTiles: allowTiles,
+            fast: fast,
+            direction: scrollDirection,
+            pages: range.map { pageKey($0, model: model, visible: visible, scale: scale, tiles: wantsTiles) },
+            epoch: rasterizer.backdrops.epoch,
+            structure: model.structureGeneration
+        )
+        if key == lastFrameKey { return }
+        lastFrameKey = key
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        for (index, layers) in mountedPages where !range.contains(index) {
+            unmount(index, layers)
+        }
+        // Farthest first: the queue runs the newest job of a priority first.
+        let order = range.sorted { abs($0 - center) > abs($1 - center) }
+        for index in order {
+            mountedLayers(index).setFrame(pageFrame(index))
+        }
+
+        var keep: Set<String> = []
+        if !isWhiteboard {
+            prefetchPreviews(model: model, mounted: range, keep: &keep)
+            let onScreen = mount.pages(intersecting: visible)
+            for index in order {
+                let priority = onScreen.contains(index) ? RasterPriority.preview : RasterPriority.nearbyPreview
+                syncPreview(index, model: model, priority: priority, keep: &keep)
+            }
+        }
+        if wantsTiles {
+            for index in order {
+                guard let layers = mountedPages[index] else { continue }
+                let page = model.pages[index]
+                let frame = pageFrame(index)
+                let specs = TilePlanner.specs(
+                    pageWidth: page.width,
+                    pageHeight: page.height,
+                    visible: visible.offsetBy(dx: -frame.minX, dy: -frame.minY),
+                    scale: scale
+                )
+                layers.specs = specs
+                layers.tiles.apply(specs)
+                syncTiles(layers, page: page, structure: model.structureGeneration, keep: &keep)
+            }
+        }
+        if allowTiles {
+            rasterizer.cancel(idsNotIn: keep)
+            evictOverBudget()
+        }
+        rasterizer.backdrops.setPinnedPages(Set(mount.pages(intersecting: visible)))
+    }
+
+    private func pageKey(_ index: Int, model: XoppDocument, visible: CGRect, scale: Double, tiles: Bool) -> PageKey {
+        let page = model.pages[index]
+        var key = PageKey(revision: page.revision, strict: TileSpan(), wanted: TileSpan())
+        guard tiles, scale > 0 else { return key }
+        let frame = pageFrame(index)
+        let local = visible.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let bounds = CGRect(x: 0, y: 0, width: page.width, height: page.height)
+        let side = CGFloat(TileGrid.pageSize(scale: scale))
+        key.strict = Self.span(local.intersection(bounds), side: side)
+        key.wanted = Self.span(local.insetBy(dx: -side, dy: -side).intersection(bounds), side: side)
+        return key
+    }
+
+    private static func span(_ rect: CGRect, side: CGFloat) -> TileSpan {
+        guard !rect.isNull, rect.width > 0, rect.height > 0 else { return TileSpan() }
+        return TileSpan(
+            column0: Int(floor(rect.minX / side)),
+            column1: Int(floor((rect.maxX - 1e-9) / side)),
+            row0: Int(floor(rect.minY / side)),
+            row1: Int(floor((rect.maxY - 1e-9) / side))
+        )
+    }
+
+    private func mountedLayers(_ index: Int) -> MacPageLayers {
+        if let layers = mountedPages[index] { return layers }
+        let layers = MacPageLayers(index: index)
+        mountedPages[index] = layers
+        documentView.layer?.addSublayer(layers.root)
+        return layers
+    }
+
+    private func unmount(_ index: Int, _ layers: MacPageLayers) {
+        rasterizer.cancelPage(index)
+        layers.release()
+        mountedPages[index] = nil
+    }
+
+    private func unmountAll() {
+        for (index, layers) in mountedPages {
+            unmount(index, layers)
+        }
+    }
+
+    // MARK: Previews
+
+    /// Previews for the pages just beyond the mounted range, further ahead the way we scroll.
+    private func prefetchPreviews(model: XoppDocument, mounted: Range<Int>, keep: inout Set<String>) {
+        let below = scrollDirection > 0 ? 6 : (scrollDirection < 0 ? 1 : 3)
+        let above = scrollDirection < 0 ? 6 : (scrollDirection > 0 ? 1 : 3)
+        for distance in stride(from: max(below, above), through: 1, by: -1) {
+            if distance <= below {
+                syncPreview(mounted.upperBound + distance - 1, model: model, priority: RasterPriority.nearbyPreview, keep: &keep)
+            }
+            if distance <= above {
+                syncPreview(mounted.lowerBound - distance, model: model, priority: RasterPriority.nearbyPreview, keep: &keep)
+            }
+        }
+    }
+
+    /// Shows the stored preview on a mounted page, or queues the render.
+    private func syncPreview(_ index: Int, model: XoppDocument, priority: Int, keep: inout Set<String>) {
+        guard model.pages.indices.contains(index) else { return }
+        let page = model.pages[index]
+        let revision = page.revision
+        let epoch = rasterizer.backdrops.epoch
+        let layers = mountedPages[index]
+        if layers?.hasPreview(revision: revision, epoch: epoch) == true { return }
+        let structure = model.structureGeneration
+        if let image = previews.image(page: index, revision: revision, structure: structure) {
+            layers?.setPreview(image, revision: revision, epoch: epoch)
+            return
+        }
+        let id = rasterizer.previewID(page: index, revision: revision, backdrop: epoch, structure: structure)
+        keep.insert(id)
+        if rasterizer.hasCurrentJob(id: id) { return }
+        let snapshot = PageSnapshot(page: page)
+        let pixelWidth = PagePreviewStore.pixelWidth
+        let pixelHeight = max(1, Int((Double(pixelWidth) * snapshot.height / max(snapshot.width, 1)).rounded()))
+        rasterizer.renderPreview(
+            page: index,
+            snapshot: snapshot,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            priority: priority,
+            handle: rasterizer.pdfDocument,
+            epoch: epoch,
+            structure: structure,
+            counters: counters
+        ) { [weak self, weak model] index, revision, image in
+            guard let self, let model, self.notebook?.model === model else { return }
+            guard model.structureGeneration == structure, self.rasterizer.backdrops.epoch == epoch else { return }
+            guard index < model.pages.count, model.pages[index].revision == revision else { return }
+            self.previews.store(page: index, revision: revision, structure: structure, image: image)
+            self.mountedPages[index]?.setPreview(image, revision: revision, epoch: epoch)
+        }
+    }
+
+    // MARK: Tiles
+
+    private func syncTiles(_ layers: MacPageLayers, page: Page, structure: Int, keep: inout Set<String>) {
+        guard !layers.specs.isEmpty else { return }
+        let snapshot = PageSnapshot(page: page)
+        let backdrop = rasterizer.backdrops.epoch
+        let handle = rasterizer.pdfDocument
+        let cover = layers.specs.reduce(CGRect.null) { $0.union($1.region) }
+        // Reversed, so the top-left tile is the newest job and renders first.
+        for spec in layers.specs.reversed() {
+            let key = PageRasterizer.TileKey(
+                page: layers.index,
+                column: spec.index.column,
+                row: spec.index.row,
+                scaleKey: PageRasterizer.TileKey.scaleKey(for: spec.scale),
+                revision: snapshot.revision,
+                backdrop: backdrop,
+                structure: structure
+            )
+            let id = key.id
+            keep.insert(id)
+            if layers.tiles.matches(scale: spec.scale, backdrop: backdrop, revision: snapshot.revision, at: spec.index) {
+                continue
+            }
+            if rasterizer.hasCurrentJob(id: id) { continue }
+            rasterizer.renderTile(
+                key: key,
+                snapshot: snapshot,
+                region: spec.region,
+                cover: cover,
+                scale: spec.scale,
+                pixelWidth: spec.pixelWidth,
+                pixelHeight: spec.pixelHeight,
+                priority: spec.inMargin ? RasterPriority.marginTile : RasterPriority.visibleTile,
+                handle: handle,
+                epoch: backdrop,
+                counters: counters
+            ) { [weak self, weak model = notebook?.model] key, image in
+                guard let model else { return }
+                self?.install(key, image: image, model: model)
+            }
+        }
+    }
+
+    private func install(_ key: PageRasterizer.TileKey, image: CGImage, model: XoppDocument) {
+        guard notebook?.model === model, key.backdrop == rasterizer.backdrops.epoch else { return }
+        guard key.structure == model.structureGeneration, key.page < model.pages.count else { return }
+        if model.pages[key.page].revision != key.revision {
+            // The page changed while this bitmap was in flight: ask again.
+            invalidate()
+            return
+        }
+        let index = TileIndex(column: key.column, row: key.row)
+        guard let layers = mountedPages[key.page], let record = layers.tiles.records[index] else { return }
+        guard PageRasterizer.TileKey.scaleKey(for: record.scale) == key.scaleKey else { return }
+        if image.width != TilePlanner.tilePixels(record.region.width, scale: record.scale)
+            || image.height != TilePlanner.tilePixels(record.region.height, scale: record.scale) {
+            // A whiteboard edge tile grew while this was rendering.
+            invalidate()
+            return
+        }
+        layers.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop, revision: key.revision)
+        evictOverBudget()
+        onTilesLanded?()
+    }
+
+    /// Over budget: margin and stale tiles go, farthest pages first.
+    private func evictOverBudget() {
+        var total = mountedPages.values.reduce(0) { $0 + $1.tiles.bytes }
+        guard total > PageRasterizer.tileBudgetBytes else { return }
+        let visible = visibleRect
+        let anchorPage = mount.pageNearestCenter(visible)
+        let farthestFirst = mountedPages.values.sorted { abs($0.index - anchorPage) > abs($1.index - anchorPage) }
+        for layers in farthestFirst {
+            let frame = pageFrame(layers.index)
+            let onPage = visible.intersection(frame)
+            let local = onPage.isNull || onPage.isEmpty ? CGRect.null : onPage.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            let anchor = local.isNull ? CGPoint.zero : CGPoint(x: local.midX, y: local.midY)
+            for record in layers.tiles.recordsToEvict(outside: local, anchor: anchor) {
+                total -= record.bytes
+                layers.tiles.remove(record)
+                if total <= PageRasterizer.tileBudgetBytes { return }
+            }
+        }
+    }
+
+    // MARK: Menu actions
+
+    @objc func zoomIn(_ sender: Any?) {
+        setZoom(scrollView.magnification * Self.zoomStep)
+    }
+
+    @objc func zoomOut(_ sender: Any?) {
+        setZoom(scrollView.magnification / Self.zoomStep)
+    }
+
+    @objc func zoomActualSize(_ sender: Any?) {
+        setZoom(1)
+    }
+
+    @objc func zoomFitWidth(_ sender: Any?) {
+        setZoom(CGFloat(fitWidthZoom))
+    }
+
+    /// Where page navigation starts from.
+    private var navigationPage: Int {
+        revealedPage ?? mount.pageNearestCenter(visibleRect)
+    }
+
+    @objc func nextPage(_ sender: Any?) {
+        reveal(page: navigationPage + 1)
+    }
+
+    @objc func previousPage(_ sender: Any?) {
+        reveal(page: navigationPage - 1)
+    }
+
+    @objc func firstPage(_ sender: Any?) {
+        reveal(page: 0)
+    }
+
+    @objc func lastPage(_ sender: Any?) {
+        reveal(page: mount.placements.count - 1)
+    }
+
+    @objc func goToPage(_ sender: Any?) {
+        let count = mount.placements.count
+        guard count > 0, let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Go to Page"
+        alert.informativeText = "Page 1 to \(count)"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.integerValue = navigationPage + 1
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn,
+                  let number = Int(field.stringValue.trimmingCharacters(in: .whitespaces)) else { return }
+            self?.reveal(page: min(count, max(1, number)) - 1)
+        }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard notebook != nil, let action = menuItem.action else { return false }
+        let count = mount.placements.count
+        switch action {
+        case #selector(nextPage(_:)), #selector(lastPage(_:)):
+            return !isWhiteboard && navigationPage < count - 1
+        case #selector(previousPage(_:)), #selector(firstPage(_:)):
+            return !isWhiteboard && navigationPage > 0
+        case #selector(goToPage(_:)):
+            return !isWhiteboard && count > 0
+        default:
+            return true
+        }
+    }
+}

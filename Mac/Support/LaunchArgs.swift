@@ -4,9 +4,17 @@ import AppKit
 /// It exists so a build can be checked without anyone touching the app. The code is
 /// compiled in Debug and Release; it does nothing unless the argument is present.
 enum LaunchArgs {
-    static var smokePath: String? {
+    static var smokePath: String? { value(after: "-kallioSmoke") }
+
+    /// `-kallioBench <out.json>`: run the benchmark (`Bench`) and quit.
+    static var benchPath: String? { value(after: "-kallioBench") }
+
+    /// `-kallioBenchScale <n>`: benchmark as if the display had `n` pixels per point.
+    static var benchScale: Double? { value(after: "-kallioBenchScale").flatMap(Double.init) }
+
+    private static func value(after flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
-        guard let index = args.firstIndex(of: "-kallioSmoke"), index + 1 < args.count else { return nil }
+        guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
         return args[index + 1]
     }
 

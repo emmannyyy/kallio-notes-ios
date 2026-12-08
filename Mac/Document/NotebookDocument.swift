@@ -22,6 +22,14 @@ final class NotebookDocument: NSDocument {
         fileType = Self.xoppType
     }
 
+    /// A notebook built in memory (the benchmark and tests).
+    init(model: XoppDocument) {
+        self.model = model
+        history = History(limit: 100)
+        super.init()
+        fileType = Self.xoppType
+    }
+
     init(whiteboard: Void) {
         model = whiteboardDocument()
         history = History(limit: 100)
@@ -61,6 +69,14 @@ final class NotebookDocument: NSDocument {
 
     override func makeWindowControllers() {
         addWindowController(EditorWindowController())
+    }
+
+    /// Revert and "Browse Versions" replace the model under an open window.
+    override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        try super.revert(toContentsOf: url, ofType: typeName)
+        for case let controller as EditorWindowController in windowControllers {
+            controller.editorViewController.reloadNotebook()
+        }
     }
 
     override func read(from data: Data, ofType typeName: String) throws {

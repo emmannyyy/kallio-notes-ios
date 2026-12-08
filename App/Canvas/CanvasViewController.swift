@@ -991,56 +991,18 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     }
 
     private func tileSpecs(for pageView: PageView) -> [TileLayerController.Spec] {
-        let scale = scrollView.tilePixelScale
-        guard scale > 0 else { return [] }
-        let local = expandedLocalRect(pageView)
-        guard !local.isNull else { return [] }
         let pageFrame = pageView.frame
-        let strictVisible = scrollView.visibleContentRect().intersection(pageFrame)
-        let strictLocal: CGRect
-        if strictVisible.isNull || strictVisible.width <= 0 || strictVisible.height <= 0 {
-            strictLocal = .null
-        } else {
-            strictLocal = strictVisible.offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY)
-        }
-        let strict = strictLocal.isNull ? [] : TileGrid.tiles(
-            intersecting: strictLocal,
-            scale: scale,
-            margin: 0,
+        return TilePlanner.specs(
             pageWidth: pageView.page.width,
-            pageHeight: pageView.page.height
+            pageHeight: pageView.page.height,
+            visible: scrollView.visibleContentRect().offsetBy(dx: -pageFrame.minX, dy: -pageFrame.minY),
+            scale: scrollView.tilePixelScale
         )
-        let withMargin = TileGrid.tiles(
-            intersecting: local,
-            scale: scale,
-            margin: 0,
-            pageWidth: pageView.page.width,
-            pageHeight: pageView.page.height
-        )
-        let strictSet = Set(strict)
-        return withMargin.compactMap { index in
-            guard let region = TileGrid.clippedPageRect(
-                column: index.column,
-                row: index.row,
-                scale: scale,
-                pageWidth: pageView.page.width,
-                pageHeight: pageView.page.height
-            ) else { return nil }
-            return TileLayerController.Spec(
-                index: index,
-                region: region,
-                pixelWidth: tilePixels(region.width, scale: scale),
-                pixelHeight: tilePixels(region.height, scale: scale),
-                scale: scale,
-                inMargin: !strictSet.contains(index)
-            )
-        }
     }
 
     /// Edge tiles round up so the bitmap covers the fractional last pixel.
     func tilePixels(_ points: CGFloat, scale: Double) -> Int {
-        let pixels = Int(ceil(Double(points) * scale - 1e-6))
-        return min(TileGrid.pixelSize, max(1, pixels))
+        TilePlanner.tilePixels(points, scale: scale)
     }
 
     private func evictOverBudget() {

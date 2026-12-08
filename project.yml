@@ -165,6 +165,8 @@ targets:
         product: XoppRender
       - package: XoppKit
         product: XoppLatex
+      - package: XoppKit
+        product: KallioEditor
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.studyszn.xournal
