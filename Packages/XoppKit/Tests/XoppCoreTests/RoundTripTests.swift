@@ -1,9 +1,9 @@
 import XCTest
 @testable import XoppCore
 
-/// Section 4.5 items 1–4 for the 12 public fixtures, without the eraser.
+/// Section 4.5 items 1–4 for the 12 generated fixtures, without the eraser.
 final class RoundTripTests: XCTestCase {
-    func testFixturesMatchTheWebXmlAndRoundTrip() throws {
+    func testFixturesMatchTheExpectedXmlAndRoundTrip() throws {
         let ids = try fixtureIDs()
         XCTAssertEqual(ids.count, 12)
         for id in ids {
@@ -95,7 +95,7 @@ final class RoundTripTests: XCTestCase {
         XCTAssertEqual(restored, first)
     }
 
-    private let dumpIDs: Set<String> = ["strokes", "text-fileversion-5", "image-fileversion-4"]
+    private let dumpIDs: Set<String> = ["strokes", "text-v5", "images-v4"]
 
     private func dumpEdited(_ id: String, _ data: Data) throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -122,7 +122,7 @@ final class RoundTripTests: XCTestCase {
 
     private func fixtureData(_ id: String) throws -> Data {
         let url = try XCTUnwrap(
-            Bundle.module.url(forResource: "doc", withExtension: "xopp", subdirectory: "Fixtures/public/\(id)")
+            Bundle.module.url(forResource: "doc", withExtension: "xopp", subdirectory: "Fixtures/kallio/\(id)")
         )
         return try Data(contentsOf: url)
     }

@@ -1,0 +1,9 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="xournal-ios" fileversion="4">
+<title>Xournal++ document - see https://xournalpp.github.io/</title>
+<page width="460" height="520">
+<background type="solid" color="#ffffffff" style="lined"/>
+<layer><text font="Sans" size="22" x="40" y="36" color="#1f2a44ff">Kallio text sample</text><text font="Serif" size="14" x="40" y="84" color="#0f7c78ff" wrap="180" align="center">Serif, centred, wrapped to a narrow column of words.</text><text font="Monospace" size="11" x="40" y="150" color="#1f2a44ff">Monospace 11 pt: let total = a + b</text><text font="Sans" size="13" x="260" y="180" color="#7a3b8fff" wrap="150" align="right">Right aligned
+over two lines</text><text font="Sans" size="12" x="40" y="240" color="#1f2a44ff" wrap="220" justify="true">Justified words stretch so that both edges of the paragraph line up neatly.</text><text font="Sans" size="13" x="40" y="330" color="#1f2a44ff">Symbols: a &lt; b &amp;&amp; c &gt; d, café, π ≈ 3.14</text><text font="Sans" size="15" x="40" y="370" color="#1f2a44ff">Scaled by a half again</text><text font="Sans" size="15" x="60" y="420" matrix="0.9781476 0.20791169 -0.20791169 0.9781476 60 420" color="#1f2a44ff">Turned twelve degrees</text></layer>
+</page>
+</xournal>

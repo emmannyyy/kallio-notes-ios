@@ -4,7 +4,7 @@ Read [docs/PLAN.md](docs/PLAN.md) and [docs/PROGRESS.md](docs/PROGRESS.md) befor
 
 ## Standing rules
 
-- `../xournal-web` is read-only. Never edit it. Never read, copy, or mention `../xournal-web/fixtures/private/` (student data). Use only the public fixtures in `Packages/XoppKit/Tests/Fixtures/public/`.
+- `../xournal-web` is read-only. Never edit it. Never read, copy, or mention `../xournal-web/fixtures/private/` (student data). Use only the fixtures in `Packages/XoppKit/Tests/Fixtures/`.
 - Never hand-edit `*.xcodeproj`. Change `project.yml` and run `xcodegen generate` (`/opt/homebrew/bin/xcodegen`). The generated project is gitignored. `App/Info.plist` is also generated from `info.properties` in `project.yml`: add Info.plist keys there, never only in the plist, or the next `xcodegen generate` deletes them (issue #89).
 - Never commit secrets (`Config/Secrets.xcconfig`, `Config/Signing.local.xcconfig`, `.env*`). `scripts/make-secrets.sh` writes the secrets file and prints only `written`.
 - Port from xournal-web function by function. Do not reinvent a module that already exists there.
@@ -19,7 +19,7 @@ From the repo root:
 - `scripts/uitest.sh` — runs `scripts/sim-guard.sh`, then XCUITests on "iPad Pro 11-inch (M5)", then shuts every simulator down. Optional extra arguments are passed to `xcodebuild` (for example `-only-testing:XournalUITests/SmokeTests`).
 - `scripts/p7-shots.sh <outdir> [surface ...]` — screenshots of any popover, sheet or screen on the two iPad simulators (portrait, landscape, 320 pt split, light/dark, two text sizes) using `simctl` and DEBUG launch arguments only, no XCUITest. `--quick` for one shot each, `--list` for surface names, `-h` for the options. Look at the images and at `report.tsv`. A new popover or sheet needs a case in `App/Debug/ShotHarness.swift`.
 - `scripts/make-secrets.sh` — writes `Config/Secrets.xcconfig` from `../xournal-web/.env.local`. Prints only `written`.
-- `scripts/gen-goldens.sh` — placeholder until M1a and M2b. Node only, no browser.
+- `XOPP_REGEN_FIXTURES=1` with the `FixtureGenerator` test rewrites `Tests/Fixtures/kallio`, its goldens and the app's sample notebook.
 
 ## Machine rules
 
@@ -42,12 +42,12 @@ MACHINE RULES — this is a 16 GB Mac that shut down twice on 19–20 Nov 2026. 
 6. Shut the simulator down when done:  xcrun simctl shutdown all   (scripts/uitest.sh does it on exit).
    Do not leave Simulator.app or Xcode open.
 7. Never run anything in ../xournal-web that starts a browser (`npm run visual`, playwright). You may
-   read its source. You may run `scripts/gen-goldens.sh` (Node only, no browser).
+   read its source.
 8. Never commit secrets. The Supabase host and publishable anon key come from xournal-web's .env.local
    (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) into the gitignored Config/Secrets.xcconfig, written by
    scripts/make-secrets.sh. Never print them, never paste them into code, logs, tests or docs.
 9. Never read, copy or mention ../xournal-web/fixtures/private/ (student data). Use only the public
-   fixtures already copied into Packages/XoppKit/Tests/Fixtures/public/.
+   fixtures already in Packages/XoppKit/Tests/Fixtures/.
 10. Never hand-edit the .xcodeproj. Edit project.yml and run `xcodegen generate` (/opt/homebrew/bin/xcodegen).
 11. If a command hangs or the machine feels slow (swap), stop, shut down the simulator, and report
     instead of retrying in a loop.

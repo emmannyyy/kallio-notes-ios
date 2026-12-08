@@ -1,0 +1,15 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="Kallio Notes fixtures" fileversion="5">
+<title>Text with matrices</title>
+<page width="440" height="460">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer>
+<text font="Sans" size="20" matrix="1 0 0 1 40 40" color="#1f2a44ff">Placed by a matrix</text>
+<text font="Serif" size="12" matrix="1.75 0 0 1.75 40 90" color="#0f7c78ff">Scaled by its matrix</text>
+<text font="Monospace" size="13" matrix="0.9396926 0.3420201 -0.3420201 0.9396926 60 150" color="#7a3b8fff">turned twenty degrees</text>
+<text font="Sans" size="12" matrix="1 0 0 1 40 270" color="#1f2a44ff" wrap="160" align="center">Centred lines inside a wrap width of one hundred and sixty points.</text>
+<text font="Sans" size="12" matrix="1 0 0 1 240 270" color="#1f2a44ff" wrap="150" align="right">Right edge &amp; &lt;angle&gt; brackets</text>
+<text font="Serif" size="12" matrix="1 0 0 1 40 380" color="#1f2a44ff" wrap="300" justify="true">A justified paragraph in the newer form, long enough to break onto a second line so the spacing has something to do.</text>
+</layer>
+</page>
+</xournal>

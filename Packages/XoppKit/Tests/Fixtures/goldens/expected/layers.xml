@@ -1,17 +1,11 @@
 <?xml version="1.0" standalone="no"?>
-<xournal creator="xournalpp 1.2.7+dev" fileversion="4">
+<xournal creator="xournal-ios" fileversion="4">
 <title>Xournal++ document - see https://xournalpp.github.io/</title>
-<preview>iVBORw0KGgoAAAANSUhEUgAAAGMAAACACAIAAACQiUDuAAAABmJLR0QA/wD/AP+gvaeTAAAB2UlEQVR4nO3ZQUrDUBSF4Zv2NRIdOHGSJYhuJcvOSHEbmUjASaG2NO7A+2MrRt7/je8gHHoOD22WZYnvve/j4Ta5qcDmrz/g3zApyqQok6JMijIpyqQok6JMijIpyqSo8nFILprPWLKbGpT7m+ykjUhvKmD7KJOi3CnKnaJsH2VSlDtF/cpOTdPU9/1PP2mlGv83A7lTlDtF+Z6ibB9lUpQ7RblTlO2jTIpypyh3irJ9lElR7hR1zZ0ax3Ge52EYLv6qNfLvU5Q7RblTlO8pyvZRto+yfZTto0yKcqcod4qyfZRJUVfeqbfXl67rHp+eL/ysFfJvCZTto0yK8j1F+Z6ibB9lUpQ7RblTlO2jTIpypyh3irJ9lElR7hTlTlG2jzIpyp2i3CnK9lFlf0wummMs2U0Nyi79VW385UVElN02O9lGpDcV8NdC+UqgfCVQto8yKcqdotwpyvZRJkW5U5Q7Rdk+yqQod4pypyjbR5kU5U5R7hRl+yiTotwpyp2ibB9lUpQ7RblTlO2jyumcnZwj0psKlMMpuWhOsWQ3NSh3bXbSRqQ3FXCnKF8JlK8EyvZRJkW5U5Q7Rdk+yqQod4pypyjbR5kUZVKUSVEmRZkUZVKUSVEmRX0Bbk2xQHs35FIAAAAASUVORK5CYII=</preview>
-<page width="612" height="792">
-<background type="solid" color="#ffffffff" style="lined"/>
-<layer>
-<text font="Sans" size="12" x="171.75" y="122.25" color="#000000ff">l1</text>
-</layer>
-<layer name="Named layer">
-<text font="Sans" size="12" x="156" y="223.5" color="#000000ff">l2</text>
-</layer>
-<layer>
-<text font="Sans" size="12" x="162" y="309.75" color="#000000ff">l3</text>
-</layer>
+<page width="360" height="300">
+<background type="solid" color="#ffffffff" style="graph"/>
+<layer name="Axes"><stroke tool="pen" color="#1f2a44ff" width="1.8" capStyle="round">50 40 50 240 320 240</stroke><text font="Sans" size="11" x="18" y="20" color="#1f2a44ff">price</text></layer>
+<layer name="Curve"><stroke tool="pen" color="#7a3b8fff" width="2.2" capStyle="round">60 220 72 219.6 84 218.4 96 216.4 108 213.6 120 210 132 205.6 144 200.4 156 194.4 168 187.6 180 180 192 171.6 204 162.4 216 152.4 228 141.6 240 130 252 117.6 264 104.4 276 90.4 288 75.6 300 60</stroke></layer>
+<layer/>
+<layer name="Remarks &amp; &lt;ticks&gt;"><stroke tool="highlighter" color="#f2b7057f" width="12" capStyle="round">150 190 230 150</stroke><text font="Serif" size="14" x="190" y="196" color="#0f7c78ff">turning point</text></layer>
 </page>
 </xournal>

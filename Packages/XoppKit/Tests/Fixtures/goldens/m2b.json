@@ -1,22 +1,22 @@
 {
-  "fixtures": 12,
-  "insertBetween": {
-    "contentIndex": 1,
-    "childIndex": 5
+  "fixtures" : 12,
+  "insertBetween" : {
+    "childIndex" : 5,
+    "contentIndex" : 1
   },
-  "replaceText": {
-    "elementIndex": 0,
-    "x": 30,
-    "y": 40,
-    "attributeOrder": [
+  "removeText" : {
+    "elementIndex" : 0
+  },
+  "replaceText" : {
+    "attributeOrder" : [
       "font",
       "size",
       "x",
       "y",
       "color"
-    ]
-  },
-  "removeText": {
-    "elementIndex": 0
+    ],
+    "elementIndex" : 0,
+    "x" : 30,
+    "y" : 40
   }
 }

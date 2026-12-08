@@ -1,0 +1,8 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="xournal-ios" fileversion="4">
+<title>Xournal++ document - see https://xournalpp.github.io/</title>
+<page width="300" height="200">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer><teximage text="v = u + at" left="60" top="70" right="180" bottom="110">iVBORw0KGgoAAAANSUhEUgAAAHgAAAAoCAYAAAA16j4lAAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAeKADAAQAAAABAAAAKAAAAAAw8ZolAAABG0lEQVR4Ae2YQQ7CMAwEC+If3HkHz+47uPMSuFZWotoKWnnFcILEtZcZRa26bXwgAAEIQAACEIAABCAAAQhAAAL/Q+Ay+6v3x/Mz2xutv1/7sFfsM6sb9TyuxT7HvdH32ZzYZ1Y36um4dnUMTeY8AQTnWVlWIthSWz70LVva7V7VLU+Wo7qOE6wmLp6HYDFw9TgEq4mL5yFYDFw9DsFq4uJ56afoX+WKb5JiX/XTcbc8kcfqb07wKsHm1yO4uaDVeAheJdj8evk9WH2PPePfLc9Z3uo+J7hKzKwewWbCqnERXCVmVo9gM2HVuAiuEjOrR7CZsGpcBFeJmdUj2ExYNS6Cq8SohwAEIAABCEAAAhCAAAQgAAEIQKAtgS+UjSIGINRwlgAAAABJRU5ErkJggg==</teximage></layer>
+</page>
+</xournal>

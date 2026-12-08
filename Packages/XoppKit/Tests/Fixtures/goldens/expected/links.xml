@@ -1,0 +1,13 @@
+<?xml version="1.0" standalone="no"?>
+<xournal creator="Kallio Notes fixtures" fileversion="5">
+<title>Links</title>
+<page width="400" height="240">
+<background type="solid" color="#ffffffff" style="plain"/>
+<layer>
+<link align="left" font="Sans" size="16" matrix="1 0 0 1 40 40" color="#1a56dbff" url="https://example.com/notes">Reading list</link>
+<link align="center" font="Serif" size="14" matrix="1 0 0 1 40 100" color="#1a56dbff" url="https://example.org/search?topic=waves&amp;level=2">Waves &amp; optics</link>
+<link align="right" font="Sans" size="12" matrix="1.25 0 0 1.25 40 160" color="#7a3b8fff" url="mailto:tutor@example.com">Ask a question</link>
+<!-- a comment the writer must keep -->
+</layer>
+</page>
+</xournal>

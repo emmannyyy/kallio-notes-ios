@@ -8,7 +8,7 @@ final class XoppCoreTests: XCTestCase {
             Bundle.module.url(
                 forResource: "doc",
                 withExtension: "xopp",
-                subdirectory: "Fixtures/public/strokes"
+                subdirectory: "Fixtures/kallio/strokes"
             )
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.path))
