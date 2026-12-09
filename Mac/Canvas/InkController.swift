@@ -36,8 +36,6 @@ final class InkController: CanvasInputHandler {
     private var anchor: StrokeAnchor?
     private var strokeTool = EditorTool.pen
     private var strokePointer = InkPointer.mouse
-    /// A drag from the tablet's eraser end: taken, and ignored.
-    private var swallowing = false
     /// One-sample buffer handed to the pipeline, so a drag event allocates no array here.
     private var batch = [InkSample(x: 0, y: 0, time: 0)]
 
@@ -45,7 +43,8 @@ final class InkController: CanvasInputHandler {
     private var heldHold: Hold?
     private var holdWork: DispatchWorkItem?
 
-    private var proximityDevice: NSEvent.PointingDeviceType?
+    /// The last tablet proximity event: the eraser tool reads it to tell the eraser end from the pen tip.
+    private(set) var proximityDevice: NSEvent.PointingDeviceType?
     private var proximityMonitor: Any?
     private var coalescingOff = false
 
@@ -142,10 +141,6 @@ final class InkController: CanvasInputHandler {
             batch[0] = sample(locationInWindow, timestamp, pressure, anchor)
             pipeline.move(coalesced: batch, predicted: [])
         case .up:
-            if swallowing {
-                swallowing = false
-                return true
-            }
             guard let anchor else { return true }
             guard state.tool == strokeTool else {
                 cancel()
@@ -157,7 +152,6 @@ final class InkController: CanvasInputHandler {
     }
 
     func cancel() {
-        swallowing = false
         guard anchor != nil else { return }
         anchor = nil
         pipeline.cancel()
@@ -170,10 +164,8 @@ final class InkController: CanvasInputHandler {
     private func begin(locationInWindow: NSPoint, timestamp: TimeInterval, pointer: InkPointer, pressure: Float) -> Bool {
         // A lost mouse-up must not leave two strokes open.
         cancel()
-        if pointer == .eraser {
-            swallowing = true
-            return true
-        }
+        // The tablet's eraser end is the eraser tool's: ink turns the press away.
+        if pointer == .eraser { return false }
         guard state.tool == .pen || state.tool == .highlighter else { return false }
         // A read-only notebook takes no ink (spec §7).
         guard let canvas, let notebook = canvas.notebook, !notebook.isReadOnly,
