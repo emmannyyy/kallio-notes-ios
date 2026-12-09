@@ -74,7 +74,13 @@ final class EditorState {
     var shapeKind: ShapeKind = .line
     /// Select: lasso (true, the default) or rectangle.
     var selectLasso = true
+    /// Select: resizing keeps each stroke's width instead of scaling it.
+    var selectKeepWidth = false
     var rulerOn = false
+
+    /// Select popover restyle actions, wired by `CanvasViewController.attachInput`.
+    @ObservationIgnored var onRestyleSelectionColor: ((Rgba) -> Void)?
+    @ObservationIgnored var onRestyleSelectionWidth: ((Double) -> Void)?
 
     /// Whether the document can step back or forward. The canvas sets these once it records edits.
     var canUndo = false

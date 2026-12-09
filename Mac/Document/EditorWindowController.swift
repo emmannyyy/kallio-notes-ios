@@ -95,6 +95,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         #selector(KallioActions.choosePaperStyle(_:)),
     ]
 
+    /// Cut, copy, paste, delete and select all operate on the canvas selection (card 012).
+    private static let clipboardActions: Set<Selector> = [
+        #selector(CanvasDocumentView.cut(_:)),
+        #selector(CanvasDocumentView.copy(_:)),
+        #selector(CanvasDocumentView.paste(_:)),
+        #selector(CanvasDocumentView.delete(_:)),
+        #selector(CanvasDocumentView.selectAll(_:)),
+    ]
+
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
         if Self.canvasActions.contains(action) {
             return editorViewController.canvasViewController
@@ -107,6 +116,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         // Undo and redo from a sidebar too; a text field being edited keeps its own.
         if action == #selector(CanvasDocumentView.undo(_:)) || action == #selector(CanvasDocumentView.redo(_:)),
            !(window?.firstResponder is NSText) {
+            return editorViewController.canvasViewController.documentView
+        }
+        // The Edit menu's clipboard commands belong to the canvas selection, unless a text field
+        // is being edited (it keeps its own cut/copy/paste).
+        if Self.clipboardActions.contains(action), !(window?.firstResponder is NSText) {
             return editorViewController.canvasViewController.documentView
         }
         return super.supplementalTarget(forAction: action, sender: sender)

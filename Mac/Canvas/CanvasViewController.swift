@@ -46,6 +46,10 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     private(set) var wetView: MacWetInkView?
     /// The ring under the pointer while the eraser tool is active.
     private(set) var eraserRing: EraserRingView?
+    /// Select-tool input: rectangle/lasso, move, resize, rotate and the clipboard actions.
+    private(set) var selection: SelectionController?
+    /// The selection frame, handles and rubber band, above the wet ink.
+    private(set) var selectionChrome: SelectionChromeView?
     /// While a stroke is down no tile is planned or evicted; releasing it refreshes once.
     var penDown = false {
         didSet {
@@ -131,6 +135,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             self.wheelZoomUntil = CACurrentMediaTime() + Self.settleDelay
             self.documentView.cancelActiveInput()
             self.ink?.viewportChanged()
+            self.selection?.viewportChanged()
             self.textTool?.relayout()
             self.setNeedsRefresh()
         }
@@ -167,6 +172,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         textTool?.commit()
         documentView.cancelActiveInput()
         ink?.cancel()
+        selection?.cancel()
         eraserRing?.hide()
         ticker.invalidate()
     }
@@ -188,6 +194,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         // A resize keeps the magnification; only the limits and the mounted range follow.
         documentView.cancelActiveInput()
         ink?.viewportChanged()
+        selection?.viewportChanged()
         laidOutSize = size
         updateZoomLimits()
         resetMotion()
@@ -198,25 +205,30 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     /// Gives the canvas the window's tools: the wet-ink overlay, the eraser's ring, ink and
     /// eraser input and tool keys.
-    func attachInput(state: EditorState) {
+    func attachInput(state: EditorState, clipboard: MacClipboard = .shared) {
         loadViewIfNeeded()
         let wet = MacWetInkView(frame: scrollView.contentView.frame)
         let ring = EraserRingView(frame: scrollView.contentView.frame)
+        let chrome = SelectionChromeView(frame: scrollView.contentView.frame)
         // One call: `installOverlays` replaces the list, so a second would drop the wet view.
-        scrollView.installOverlays([wet.heldView, wet, ring])
+        scrollView.installOverlays([wet.heldView, wet, ring, chrome])
         let controller = InkController(canvas: self, state: state, wet: wet)
         let eraser = EraserController(canvas: self, state: state, ink: controller, ring: ring)
+        let selection = SelectionController(canvas: self, state: state, chrome: chrome, clipboard: clipboard)
         let text = TextToolController(canvas: self, state: state)
         wetView = wet
         ink = controller
         self.eraser = eraser
         textTool = text
         eraserRing = ring
+        selectionChrome = chrome
+        self.selection = selection
         documentView.ink = controller
+        documentView.selection = selection
+        documentView.clipboard = clipboard
         documentView.textTool = text
-        // The eraser is asked first: the pen never takes a press meant for it. Text sits between
-        // the eraser and the pen, so a Text-tool click places or reopens a box.
-        documentView.inputHandlers = [eraser, text, controller]
+        // The eraser is asked first: selection is second, text third, and pen/highlighter last.
+        documentView.inputHandlers = [eraser, selection, text, controller]
         documentView.onPointerMoved = { [weak eraser] point in eraser?.mouseMoved(at: point) }
         documentView.onToolKey = { [weak self, weak controller, weak state] tool in
             guard let self, let state, state.tool != tool else { return }
@@ -224,10 +236,17 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             controller?.cancel()
             state.tool = tool
         }
+        // Tool changes are synchronous: leaving Select drops any drag and the selection.
+        state.onToolChange { [weak selection] tool in
+            guard tool != .select else { return }
+            selection?.cancel()
+            selection?.clear()
+        }
+        state.onRestyleSelectionColor = { [weak selection] color in selection?.recolor(color) }
+        state.onRestyleSelectionWidth = { [weak selection] width in selection?.restyleWidth(width) }
     }
 
-    /// True when the notebook is a read-only view (spec §7). False until card 010's read-only
-    /// open path lands, which is also what Card 012's selection uses.
+    /// A damaged or newer-format notebook takes no edits; selecting and copying still work.
     var isReadOnly: Bool { notebook?.isReadOnly == true }
 
     // MARK: Document
@@ -246,6 +265,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         openPDF(for: notebook)
         documentView.cancelActiveInput()
         ink?.documentChanged()
+        selection?.documentChanged()
         lastLoadSeconds = CACurrentMediaTime() - started
         onPagesChanged?()
     }
@@ -257,6 +277,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         documentView.cancelActiveInput()
         eraserRing?.hide()
         ink?.documentChanged()
+        selection?.documentChanged()
         clearDeferredPreviews()
         rasterizer.cancelAll()
         rasterizer.pdfDocument = nil
@@ -287,6 +308,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         textTool?.commit()
         documentView.cancelActiveInput()
         ink?.viewportChanged()
+        selection?.clear()
         clearDeferredPreviews()
         let visible = visibleRect
         let center = CGPoint(x: visible.midX, y: visible.midY)
@@ -452,12 +474,13 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     }
 
     /// Paints these tiles on this thread, so ink above them can go at once.
-    /// Returns the ones it could not paint.
+    /// Returns the ones it could not paint. `snapshot` overrides the page (a drag leaves the
+    /// selected elements out of it).
     func renderTilesNow(page index: Int, indexes: [TileIndex], snapshot: PageSnapshot? = nil) -> [TileIndex] {
         guard let model = notebook?.model, model.pages.indices.contains(index), let layers = mountedPages[index] else {
             return indexes
         }
-        let snapshot = snapshot ?? PageSnapshot(page: model.pages[index])
+        let snap = snapshot ?? PageSnapshot(page: model.pages[index])
         let cover = indexes.reduce(CGRect.null) { cover, tile in
             layers.tiles.records[tile].map { cover.union($0.region) } ?? cover
         }
@@ -465,7 +488,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         for tile in indexes {
             guard let record = layers.tiles.records[tile],
                   let image = rasterizer.renderTileImage(
-                      snapshot: snapshot,
+                      snapshot: snap,
                       page: index,
                       region: record.region,
                       cover: cover,
@@ -482,7 +505,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
                 scale: record.scale,
                 at: tile,
                 backdrop: rasterizer.backdrops.epoch,
-                revision: snapshot.revision,
+                revision: snap.revision,
                 transaction: false
             )
         }
@@ -696,6 +719,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             lastClipBounds = bounds
             documentView.cancelActiveInput()
             ink?.viewportChanged()
+            selection?.viewportChanged()
             textTool?.relayout()
         }
         revealedPage = nil
@@ -707,12 +731,14 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         // The layers scale with the view; tiles are planned again when the pinch ends.
         documentView.cancelActiveInput()
         ink?.viewportChanged()
+        selection?.viewportChanged()
         liveMagnifying = true
     }
 
     @objc private func magnifyDidEnd(_ notification: Notification) {
         liveMagnifying = false
         scrollView.minMagnification = min(CGFloat(minimumZoom), scrollView.magnification)
+        selection?.viewportChanged()
         textTool?.relayout()
         resetMotion()
         invalidate()
