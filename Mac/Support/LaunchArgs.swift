@@ -37,6 +37,31 @@ enum LaunchArgs {
     /// `-kallioShowPages`: shows the Pages sidebar for the shot (never saved).
     static var shotShowPages: Bool { ProcessInfo.processInfo.arguments.contains("-kallioShowPages") }
 
+    /// `-kallioShowLayers`: opens the Layers panel for the shot.
+    static var shotShowLayers: Bool { ProcessInfo.processInfo.arguments.contains("-kallioShowLayers") }
+
+    /// `-kallioSidebarTab pages|contents|bookmarks`: which sidebar tab the shot shows.
+    static var shotSidebarTab: PagesSidebarViewController.Tab? {
+        guard let text = value(after: "-kallioSidebarTab") else { return nil }
+        switch text.lowercased() {
+        case "pages": return .pages
+        case "contents": return .contents
+        case "bookmarks": return .bookmarks
+        default: return nil
+        }
+    }
+
+    /// `-kallioBookmarkPages 1,2`: bookmarks those 1-based pages for the shot only, in memory.
+    static var shotBookmarkPages: [Int]? {
+        guard let text = value(after: "-kallioBookmarkPages") else { return nil }
+        let pages = text
+            .split(separator: ",")
+            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            .map { $0 - 1 }
+            .filter { $0 >= 0 }
+        return pages.isEmpty ? nil : pages
+    }
+
     /// `-kallioShotSettings <out.png>`: open the Settings window, write a PNG of it, quit.
     static var shotSettings: String? { value(after: "-kallioShotSettings") }
 
@@ -177,9 +202,19 @@ enum LaunchArgs {
                    let tool = EditorTool(rawValue: popover) {
                     editor.openToolPopover(tool)
                 }
-                if shotShowPages,
-                   let editor = (window.windowController as? EditorWindowController)?.editorViewController {
-                    editor.showPagesSidebarForShot()
+                if let editor = (window.windowController as? EditorWindowController)?.editorViewController {
+                    if shotShowPages {
+                        editor.showPagesSidebarForShot()
+                    }
+                    if let pages = shotBookmarkPages {
+                        editor.seedBookmarksForShot(pages)
+                    }
+                    if let tab = shotSidebarTab {
+                        editor.showSidebarTabForShot(tab)
+                    }
+                    if shotShowLayers {
+                        editor.showLayersForShot()
+                    }
                 }
                 if let page = shotPage,
                    let editor = (window.windowController as? EditorWindowController)?.editorViewController {

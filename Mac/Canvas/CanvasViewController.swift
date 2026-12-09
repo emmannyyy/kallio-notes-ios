@@ -146,6 +146,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             self.ink?.viewportChanged()
             self.selection?.viewportChanged()
             self.textTool?.relayout()
+            self.updateRibbons()
             self.setNeedsRefresh()
         }
         documentView.onBackingChange = { [weak self] in
@@ -189,6 +190,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     override func viewDidLayout() {
         super.viewDidLayout()
         scrollView.layoutOverlays()
+        updateRibbons()
         if pendingInitialFit {
             applyInitialViewport()
             return
@@ -219,8 +221,14 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         let wet = MacWetInkView(frame: scrollView.contentView.frame)
         let ring = EraserRingView(frame: scrollView.contentView.frame)
         let chrome = SelectionChromeView(frame: scrollView.contentView.frame)
-        // One call: `installOverlays` replaces the list, so a second would drop the wet view.
-        scrollView.installOverlays([wet.heldView, wet, ring, chrome])
+        let ribbon = PageRibbonOverlayView(frame: scrollView.contentView.frame)
+        // One call: `installOverlays` replaces the list, so a second would drop the wet view. The
+        // ribbons are bottom-most, so wet ink, the eraser ring and the selection chrome stay above.
+        scrollView.installOverlays([ribbon, wet.heldView, wet, ring, chrome])
+        ribbonOverlay = ribbon
+        let toast = MacBookmarkToast(frame: .zero)
+        view.addSubview(toast, positioned: .above, relativeTo: nil)
+        bookmarkToast = toast
         let controller = InkController(canvas: self, state: state, wet: wet)
         let eraser = EraserController(canvas: self, state: state, ink: controller, ring: ring)
         let selection = SelectionController(canvas: self, state: state, chrome: chrome, clipboard: clipboard)
@@ -236,8 +244,11 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         documentView.selection = selection
         documentView.clipboard = clipboard
         documentView.textTool = text
-        // The eraser is asked first: selection is second, text third, and pen/highlighter last.
-        documentView.inputHandlers = [eraser, selection, text, controller]
+        // The bookmark ribbon is asked first, so a click on it never reaches a tool; the eraser is
+        // next, then selection, text, and pen/highlighter last.
+        let ribbonInput = PageRibbonInputHandler(canvas: self)
+        self.ribbonInput = ribbonInput
+        documentView.inputHandlers = [ribbonInput, eraser, selection, text, controller]
         documentView.onPointerMoved = { [weak eraser] point in eraser?.mouseMoved(at: point) }
         documentView.onToolKey = { [weak self, weak controller, weak state] tool in
             guard let self, let state, state.tool != tool else { return }
@@ -276,6 +287,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         ink?.documentChanged()
         selection?.documentChanged()
         lastLoadSeconds = CACurrentMediaTime() - started
+        updateRibbons()
         onPagesChanged?()
     }
 
@@ -308,6 +320,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         documentView.frame = .zero
         resetMotion()
         thumbnailPages.removeAll()
+        updateRibbons()
         onCurrentPageChange?(0)
         onPagesChanged?()
     }
@@ -336,6 +349,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         invalidate()
         refresh()
         frameDamagedOverlays()
+        updateRibbons()
     }
 
     /// After an edit to one page: its visible tiles and preview are rendered at the new revision.
@@ -354,6 +368,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             return
         }
         for index in pages { pageDidChange(index) }
+        updateRibbons()
     }
 
     private var layoutMatchesModel: Bool {
@@ -736,6 +751,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         }
         revealedPage = nil
         updateZoomPercent()
+        updateRibbons()
         setNeedsRefresh()
     }
 
@@ -745,6 +761,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         ink?.viewportChanged()
         selection?.viewportChanged()
         liveMagnifying = true
+        updateRibbons()
     }
 
     @objc private func magnifyDidEnd(_ notification: Notification) {
@@ -754,6 +771,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         textTool?.relayout()
         resetMotion()
         invalidate()
+        updateRibbons()
     }
 
     private func updateZoomPercent() {
@@ -871,6 +889,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         )
         if key == lastFrameKey { return }
         lastFrameKey = key
+        // Ribbons follow their pages here too, so a page mounted without a scroll step gets one.
+        updateRibbons()
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1169,6 +1189,91 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
                 if total <= PageRasterizer.tileBudgetBytes { return }
             }
         }
+    }
+
+    // MARK: Bookmarks & Ribbons
+
+    /// Page bookmarks, keyed by the page object (PDF-10), so they follow moves, reorders, undo.
+    let bookmarks = MacBookmarkStore()
+    /// The page-corner ribbons: screen space, never part of a page.
+    private(set) var ribbonOverlay: PageRibbonOverlayView?
+    private var ribbonInput: PageRibbonInputHandler?
+    private var bookmarkToast: MacBookmarkToast?
+    /// The bookmarks changed: the sidebar's badges, list and the menu titles follow.
+    var onBookmarksChanged: (() -> Void)?
+
+    /// Opens the bookmark store for the loaded notebook. `defaultsKey` is the import-only copy in
+    /// UserDefaults; a `.kallio` manifest is written back through `persist`.
+    func loadBookmarks(defaultsKey: String?) {
+        guard let notebook else {
+            bookmarks.unload()
+            bookmarksDidChange()
+            return
+        }
+        bookmarks.load(
+            pages: notebook.model.pages,
+            labelsByPageId: notebook.manifestBookmarks,
+            defaultsKey: defaultsKey
+        ) { [weak notebook] labels in
+            notebook?.updateBookmarks(labels)
+        }
+        notebook.seedManifestBookmarks(bookmarks.labelsByPageId(pages: notebook.model.pages))
+        bookmarksDidChange()
+    }
+
+    /// The store changed, from a ribbon, the menu, a thumbnail or the sidebar.
+    func bookmarksDidChange() {
+        updateRibbons()
+        onBookmarksChanged?()
+    }
+
+    /// Bookmark or un-bookmark one page. False where the page cannot be bookmarked at all
+    /// (a whiteboard, a read-only notebook, an index off the end).
+    @discardableResult
+    func toggleBookmark(_ index: Int, announce: Bool = false) -> Bool {
+        guard let notebook, !notebook.isReadOnly, !notebook.model.isWhiteboard,
+              notebook.model.pages.indices.contains(index) else { return false }
+        let page = notebook.model.pages[index]
+        bookmarks.toggle(page, pages: notebook.model.pages)
+        bookmarksDidChange()
+        if announce {
+            showBookmarkToast(bookmarks.has(page) ? "Page \(index + 1) bookmarked" : "Bookmark removed")
+        }
+        return true
+    }
+
+    /// A short message at the bottom of the canvas, there for 1.5 s.
+    func showBookmarkToast(_ message: String) {
+        bookmarkToast?.show(message, in: view)
+    }
+
+    /// Places one 44 pt target per visible page in the viewport overlay (card 015 M5). Called on
+    /// every scroll and zoom step, so it must stay proportional to the pages on screen.
+    func updateRibbons() {
+        guard let overlay = ribbonOverlay else { return }
+        guard let notebook else {
+            overlay.update(targets: [:], marked: [])
+            return
+        }
+        var targets: [Int: Box] = [:]
+        var marked: Set<Int> = []
+        let pages = notebook.model.pages
+        if !notebook.model.isWhiteboard, !pages.isEmpty, mount.placements.count == pages.count {
+            let margin = PageRibbon.targetSize
+            let wanted = visibleRect.insetBy(dx: -margin, dy: -margin)
+            for index in mount.pages(intersecting: wanted) where pages.indices.contains(index) {
+                let screen = overlay.convert(pageFrame(index), from: documentView)
+                guard let target = PageRibbon.target(page: Box(
+                    minX: Double(screen.minX),
+                    minY: Double(screen.minY),
+                    maxX: Double(screen.maxX),
+                    maxY: Double(screen.maxY)
+                )) else { continue }
+                targets[index] = target
+                if bookmarks.has(pages[index]) { marked.insert(index) }
+            }
+        }
+        overlay.update(targets: targets, marked: marked)
     }
 
     // MARK: Menu actions
