@@ -64,4 +64,59 @@ final class CompactCopyTests: KallioBridgeTestCase {
         try assertPassesCheck(copy)
         try assertPassesCheck(file())
     }
+
+    func testCompactCopyUpdatesIdAndTitle() throws {
+        _ = try KallioNotebook.create(
+            at: file(),
+            from: try xoppDocument(layers: [strokesXml(2)]),
+            notebookId: nil,
+            input: input("Original Title")
+        )
+        let notebook = try KallioNotebook.open(file())
+        let new = UUID().uuidString.lowercased()
+        let copy = file("renamed.kallio")
+
+        try notebook.writeCompactCopy(to: copy, notebookId: new, title: "Copied Title")
+
+        let reopened = try KallioNotebook.open(copy)
+        XCTAssertEqual(reopened.notebookId, new)
+        XCTAssertEqual(reopened.title, "Copied Title")
+        XCTAssertEqual(notebook.title, "Original Title")
+        try assertPassesCheck(copy)
+    }
+
+    func testCompactCopyPreservesDamagedPageBytes() throws {
+        _ = try KallioNotebook.create(
+            at: file(),
+            from: try xoppDocument(layers: [strokesXml(3), strokesXml(2)]),
+            notebookId: nil,
+            input: input()
+        )
+        let damagedURL = file("damaged.kallio")
+        var bytes = try Data(contentsOf: file())
+        let archive = try KallioArchive.open(file())
+        let openedClean = try KallioNotebook.open(file())
+        let secondId = openedClean.manifest.pages[1].id
+        let entryName = "pages/\(secondId).kpage"
+        let entry = try XCTUnwrap(archive.entry(entryName), "missing \(entryName)")
+        let headerOffset = Int(entry.localHeaderOffset)
+        let nameLen = Int(bytes[headerOffset + 26]) | (Int(bytes[headerOffset + 27]) << 8)
+        let extraLen = Int(bytes[headerOffset + 28]) | (Int(bytes[headerOffset + 29]) << 8)
+        let payloadOffset = headerOffset + 30 + nameLen + extraLen
+        bytes[payloadOffset] ^= 0xFF
+        try bytes.write(to: damagedURL)
+
+        let damaged = try KallioNotebook.open(damagedURL)
+        let copy = file("damaged-copy.kallio")
+        try damaged.writeCompactCopy(to: copy)
+
+        let copyArchive = try KallioArchive.open(copy)
+        XCTAssertNotNil(copyArchive.entry(entryName), "damaged page raw bytes must remain in the copy")
+
+        let reopened = try KallioNotebook.open(copy)
+        loadAll(reopened.document)
+        XCTAssertNil(reopened.document.pages[0].damage)
+        XCTAssertEqual(reopened.document.pages[0].layers.first?.elements.count, 3)
+        XCTAssertNotNil(reopened.document.pages[1].damage)
+    }
 }

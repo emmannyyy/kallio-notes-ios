@@ -17,6 +17,7 @@ enum KallioLibrary {
     static let readOnlyNotice = "Made with a newer version of Kallio Notes. Update the app to edit it."
     static let tooNewMessage = "This notebook was made with a newer version of Kallio Notes. Update the app to open it."
     static let damagedMessage = "This notebook is damaged and can't be opened."
+    static let notKallioMessage = "This file isn't a Kallio notebook."
 
     /// A banner that only informs (no "Choose PDF").
     static func isNotice(_ banner: String) -> Bool {

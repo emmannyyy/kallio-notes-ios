@@ -767,26 +767,37 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
     }
 
+    /// False when the notebook was made by a newer version and is read-only (spec §7).
+    func notebookAcceptsEdit() -> Bool {
+        guard session?.isReadOnly == true else { return true }
+        if announcedBlocks.insert("read-only").inserted {
+            showBookmarkToast("Update Kallio Notes to edit this notebook.")
+        }
+        return false
+    }
+
+    /// False when `pageIndex` is missing, damaged (spec §8), or belongs to a read-only notebook.
+    func pageIndexAcceptsEdit(_ pageIndex: Int) -> Bool {
+        guard document.pages.indices.contains(pageIndex) else { return false }
+        return pageAcceptsEdit(document.pages[pageIndex], index: pageIndex)
+    }
+
     /// False when this page must not be edited: it is damaged (spec §8), or the notebook was made
     /// by a newer version and is read-only (spec §7). Says why at the bottom, once per page (once
     /// for a read-only notebook).
     func pageAcceptsInput(_ pageView: PageView) -> Bool {
-        pageView.page.load()
-        let message: String
-        let key: String
-        if pageView.page.damage != nil {
-            message = "This page is damaged and can't be edited."
-            key = "page-\(pageView.index)"
-        } else if session?.isReadOnly == true {
-            message = "Update Kallio Notes to edit this notebook."
-            key = "read-only"
-        } else {
-            return true
+        pageAcceptsEdit(pageView.page, index: pageView.index)
+    }
+
+    private func pageAcceptsEdit(_ page: Page, index: Int) -> Bool {
+        page.load()
+        if page.damage != nil {
+            if announcedBlocks.insert("page-\(index)").inserted {
+                showBookmarkToast("This page is damaged and can't be edited.")
+            }
+            return false
         }
-        if announcedBlocks.insert(key).inserted {
-            showBookmarkToast(message)
-        }
-        return false
+        return notebookAcceptsEdit()
     }
 
     /// Cheap stand-in for the tile set: row and column span of the expanded viewport.
@@ -2697,18 +2708,21 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
             }
             // The store's writer queue holds off a save landing half way through the copy.
             store.writer.async {
+                var folder: URL?
                 do {
-                    let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
-                    let fileURL = try KallioShare.copy(id: id, title: title, in: store, folder: folder)
+                    let staged = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                    folder = staged
+                    let fileURL = try KallioShare.copy(id: id, title: title, in: store, folder: staged, newId: true)
                     DispatchQueue.main.async {
                         self.setShareBusy(false)
                         self.shareBanner.hide()
                         self.lastShareName = fileURL.lastPathComponent
                         self.lastShareEntries = []
                         self.publishDebug()
-                        ShareController.present(urls: [fileURL], from: self, source: anchor, folder: folder)
+                        ShareController.present(urls: [fileURL], from: self, source: anchor, folder: staged)
                     }
                 } catch {
+                    if let folder { try? FileManager.default.removeItem(at: folder) }
                     DispatchQueue.main.async {
                         self.setShareBusy(false)
                         self.showShareError("Could not save a copy. Please try again.")

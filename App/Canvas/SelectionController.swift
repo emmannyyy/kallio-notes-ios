@@ -616,9 +616,9 @@ final class SelectionController {
             onBoardChange?(board)
         }
         guard !board.isEmpty else { return }
-        canvas.setEditorTool(.select)
         let page = canvas.scrollView.pageNearestCenter
-        guard canvas.document.pages.indices.contains(page) else { return }
+        guard canvas.pageIndexAcceptsEdit(page) else { return }
+        canvas.setEditorTool(.select)
         let layer = editingLayer(canvas.document.pages[page]).index
         boardUses += 1
         do {

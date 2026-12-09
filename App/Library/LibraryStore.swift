@@ -323,31 +323,45 @@ final class LibraryStore {
                 }
                 return
             }
-            let onDevice = directory.writer.sync {
-                guard let url = directory.fileURL(id: id, name: LocalNotebookName.kallio) else { return false }
-                return FileManager.default.fileExists(atPath: url.path)
+            let (onDevice, localMeta, localPdf) = directory.writer.sync { () -> (Bool, LocalNotebookMeta?, Data?) in
+                let hasKallio = directory.fileURL(id: id, name: LocalNotebookName.kallio)
+                    .map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                if hasKallio { return (true, nil, nil) }
+                let meta = try? directory.readMeta(id: id)
+                let pdfData = directory.fileURL(id: id, name: LocalNotebookName.background)
+                    .flatMap { try? Data(contentsOf: $0) }
+                return (false, meta, pdfData)
             }
             var xopp: Data?
             var pdf: Data?
             if !onDevice {
-                if let cloud, !xoppPath.isEmpty, let downloaded = try? cloud.download(path: xoppPath), !downloaded.isEmpty {
+                if let cloud, !xoppPath.isEmpty, localMeta?.unsent != true,
+                   let downloaded = try? cloud.download(path: xoppPath), !downloaded.isEmpty {
                     xopp = downloaded
                     if let pdfPath, !pdfPath.isEmpty {
-                        pdf = try? cloud.download(path: pdfPath)
+                        pdf = (try? cloud.download(path: pdfPath)) ?? localPdf
+                    } else {
+                        pdf = localPdf
                     }
                 }
                 if xopp == nil {
                     xopp = directory.writer.sync { try? directory.readDocument(id: id) }
-                }
-                if pdf == nil, let url = directory.fileURL(id: id, name: LocalNotebookName.background) {
-                    pdf = try? Data(contentsOf: url)
+                    pdf = localPdf
                 }
             }
 
             let fileURL: URL
             do {
                 fileURL = try directory.writer.sync {
-                    try KallioShare.copy(id: id, title: title, in: directory, folder: folder, xopp: xopp, pdf: pdf)
+                    try KallioShare.copy(
+                        id: id,
+                        title: title,
+                        in: directory,
+                        folder: folder,
+                        xopp: xopp,
+                        pdf: pdf,
+                        newId: true
+                    )
                 }
             } catch {
                 try? FileManager.default.removeItem(at: folder)

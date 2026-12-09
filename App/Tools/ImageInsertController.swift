@@ -100,12 +100,12 @@ final class ImageInsertController: NSObject, PHPickerViewControllerDelegate, UID
 
     func place(data: Data, pixels: CGSize) {
         guard let canvas, pixels.width >= 1, pixels.height >= 1 else { return }
+        let pageIndex = canvas.scrollView.pageNearestCenter
+        guard canvas.pageIndexAcceptsEdit(pageIndex) else { return }
         canvas.setEditorTool(.select)
         lastPixelW = Int(pixels.width.rounded())
         lastPixelH = Int(pixels.height.rounded())
         lastByteCount = data.count
-        let pageIndex = canvas.scrollView.pageNearestCenter
-        guard canvas.document.pages.indices.contains(pageIndex) else { return }
         let page = canvas.document.pages[pageIndex]
         let centre = viewCentre(pageIndex: pageIndex)
         // A whiteboard page is huge: size the image to the view instead.
