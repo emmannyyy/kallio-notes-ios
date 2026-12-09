@@ -188,18 +188,36 @@ final class KallioDocumentTests: XCTestCase {
         let url = try copy("example", "kallio")
         let document = try open(url)
         let first = try addStroke(to: document)
+        let before = try bytes(url)
 
+        // Hold the writer queue, so the write cannot finish before the second edit.
+        document.saver.queue.suspend()
+        var held = true
+        defer { if held { document.saver.queue.resume() } }
+        var finished = false
         let done = expectation(description: "save")
         document.save(to: url, ofType: NotebookDocument.kallioType, for: .saveOperation) { error in
             XCTAssertNil(error)
+            finished = true
             done.fulfill()
         }
-        XCTAssertGreaterThan(document.saver.lastPlanSeconds, 0, "planned before the call returned")
+        // AppKit may grant file access on a later turn of the run loop; the plan is made then.
+        let planned = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in document.saver.lastPlanSeconds > 0 },
+            object: nil
+        )
+        wait(for: [planned], timeout: 20)
+        XCTAssertFalse(finished)
+        XCTAssertEqual(try bytes(url), before, "the write is still in flight")
+
         let second = try addStroke(to: document, y: 300)
+        document.saver.queue.resume()
+        held = false
         wait(for: [done], timeout: 30)
 
         XCTAssertTrue(document.isDocumentEdited)
         XCTAssertTrue(try ids(onPage: 0, of: url).contains(first))
+        XCTAssertFalse(try ids(onPage: 0, of: url).contains(second), "made after the plan")
         XCTAssertNil(save(document, to: url))
         XCTAssertFalse(document.isDocumentEdited)
         XCTAssertTrue(try ids(onPage: 0, of: url).contains(second))
