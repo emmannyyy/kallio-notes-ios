@@ -524,16 +524,15 @@ final class BenchCorpusRun {
         penWait.append(wait)
         if last {
             // The up event commits the stroke; its own time is not a sample.
-            awaitPenCommit()
+            awaitPenCommit(deadline: CACurrentMediaTime() + 20)
             return
         }
         penWork.append((ended - began) * 1000)
     }
 
     /// Waits for the stroke's tiles and the wet layer to clear, then writes T4a.
-    private func awaitPenCommit() {
+    private func awaitPenCommit(deadline: CFTimeInterval) {
         guard let canvas, let wet = canvas.wetView else { return }
-        let deadline = CACurrentMediaTime() + 20
         if (!wet.hasInk && canvas.tilesReady(page: 0)) || CACurrentMediaTime() >= deadline {
             let overBudget = zip(penWork, penWait.prefix(penWork.count))
                 .filter { $0.0 > Self.penBudgetMs || $0.1 > Self.penBudgetMs }
@@ -553,7 +552,9 @@ final class BenchCorpusRun {
             measureErase()
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in self?.awaitPenCommit() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            self?.awaitPenCommit(deadline: deadline)
+        }
     }
 
     // MARK: - T5 erase

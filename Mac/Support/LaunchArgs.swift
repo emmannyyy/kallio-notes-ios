@@ -300,7 +300,7 @@ enum LaunchArgs {
             ) else { continue }
             context.draw(image, in: CGRect(
                 x: (piece.frame.minX - frame.minX) * scale,
-                y: (frame.maxY - piece.frame.maxY) * scale,
+                y: (piece.frame.minY - frame.minY) * scale,
                 width: piece.frame.width * scale,
                 height: piece.frame.height * scale
             ))
