@@ -361,20 +361,23 @@ final class PagesSidebarViewController: NSViewController {
         }
         let editable = canEdit
         let count = notebook.model.pages.count
+        let page = notebook.model.pages[index]
+        page.load()
+        let undamaged = page.damage == nil
         var solid = false
-        if case .solid = notebook.model.pages[index].background { solid = true }
+        if case .solid = page.background { solid = true }
 
         let menu = NSMenu()
         menu.autoenablesItems = false
         add(menu, "Insert page before", #selector(insertBefore(_:)), index, editable)
         add(menu, "Insert page after", #selector(insertAfter(_:)), index, editable)
-        add(menu, "Duplicate page", #selector(duplicate(_:)), index, editable)
+        add(menu, "Duplicate page", #selector(duplicate(_:)), index, editable && undamaged)
         add(menu, "Delete page…", #selector(deletePage(_:)), index, editable && count > 1)
         menu.addItem(.separator())
         add(menu, "Move page up", #selector(contextMoveUp(_:)), index, editable && index > 0)
         add(menu, "Move page down", #selector(contextMoveDown(_:)), index, editable && index < count - 1)
         menu.addItem(.separator())
-        add(menu, "Page paper…", #selector(pagePaper(_:)), index, editable && solid)
+        add(menu, "Page paper…", #selector(pagePaper(_:)), index, editable && solid && undamaged)
         add(
             menu,
             isBookmarked?(index) == true ? "Remove bookmark" : "Bookmark",
@@ -471,7 +474,10 @@ extension PagesSidebarViewController: NSCollectionViewDelegateFlowLayout {
         sizeForItemAt indexPath: IndexPath
     ) -> NSSize {
         let aspect: CGFloat
-        if let page = notebook?.model.pages[indexPath.item], page.width > 0 {
+        if let pages = notebook?.model.pages,
+           pages.indices.contains(indexPath.item),
+           pages[indexPath.item].width > 0 {
+            let page = pages[indexPath.item]
             aspect = CGFloat(page.height / page.width)
         } else {
             aspect = 1.414

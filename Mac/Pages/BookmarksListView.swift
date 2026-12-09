@@ -129,6 +129,13 @@ final class BookmarksListView: NSView {
         var paper: NSSize
     }
 
+    private struct PendingReload {
+        let current: Int
+        let currentMarked: Bool
+        let marks: [Mark]
+        let editable: Bool
+    }
+
     private let toggleButton = NSButton()
     private let empty = SidebarEmptyStateView()
     private let scroll = NSScrollView()
@@ -136,6 +143,8 @@ final class BookmarksListView: NSView {
     private var rowViews: [BookmarkPageRow] = []
     private var current = 0
     private var editable = true
+    private var isReloading = false
+    private var pendingReload: PendingReload?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -168,26 +177,60 @@ final class BookmarksListView: NSView {
 
     /// `marks` in page order.
     func reload(current: Int, currentMarked: Bool, marks: [Mark], editable: Bool) {
-        self.current = current
-        self.editable = editable
-        let title = currentMarked ? "Remove bookmark from page \(current + 1)" : "Bookmark page \(current + 1)"
-        toggleButton.title = title
-        toggleButton.image = KallioIconImage.image(
-            currentMarked ? .bookmarkFilled : .bookmark,
-            side: 12,
-            color: currentMarked ? BookmarkGlyph.red : nil
+        let request = PendingReload(
+            current: current,
+            currentMarked: currentMarked,
+            marks: marks,
+            editable: editable
         )
-        toggleButton.contentTintColor = Palette.ink
-        toggleButton.toolTip = title
-        toggleButton.isEnabled = editable
-        toggleButton.setAccessibilityLabel(title)
-        toggleButton.setAccessibilityValue(currentMarked ? "on" : "off")
-        rowViews.forEach { $0.removeFromSuperview() }
-        rowViews = marks.map(makeRow)
-        rowViews.forEach(rowsView.addSubview)
-        empty.isHidden = !marks.isEmpty
-        scroll.isHidden = marks.isEmpty
-        needsLayout = true
+        if isReloading {
+            pendingReload = request
+            return
+        }
+        isReloading = true
+        defer { isReloading = false }
+
+        var next = request
+        while true {
+            pendingReload = nil
+            let oldRows = rowViews
+            rowViews.removeAll()
+            oldRows.forEach { $0.removeFromSuperview() }
+            rowsView.subviews.forEach { $0.removeFromSuperview() }
+
+            if let queued = pendingReload {
+                next = queued
+                pendingReload = nil
+            }
+
+            self.current = next.current
+            self.editable = next.editable
+            let title = next.currentMarked
+                ? "Remove bookmark from page \(next.current + 1)"
+                : "Bookmark page \(next.current + 1)"
+            toggleButton.title = title
+            toggleButton.image = KallioIconImage.image(
+                next.currentMarked ? .bookmarkFilled : .bookmark,
+                side: 12,
+                color: next.currentMarked ? BookmarkGlyph.red : nil
+            )
+            toggleButton.contentTintColor = Palette.ink
+            toggleButton.toolTip = title
+            toggleButton.isEnabled = next.editable
+            toggleButton.setAccessibilityLabel(title)
+            toggleButton.setAccessibilityValue(next.currentMarked ? "on" : "off")
+            rowViews = next.marks.map(makeRow)
+            rowViews.forEach(rowsView.addSubview)
+            empty.isHidden = !next.marks.isEmpty
+            scroll.isHidden = next.marks.isEmpty
+            needsLayout = true
+
+            if let again = pendingReload {
+                next = again
+                continue
+            }
+            break
+        }
     }
 
     /// A preview landed on the canvas: put it under that page's row.

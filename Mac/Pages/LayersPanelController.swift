@@ -6,6 +6,9 @@ import XoppCore
 /// model edits stay one undo step each and the tiles repaint.
 final class LayersPanelController: NSViewController {
     let panel = LayersPanelView()
+    var onClose: (() -> Void)? {
+        didSet { panel.onClose = onClose }
+    }
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -27,5 +30,9 @@ final class LayersPanelController: NSViewController {
     func reload(page: Page, index: Int, editable: Bool) {
         loadViewIfNeeded()
         panel.show(page: page, index: index, editable: editable)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onClose?()
     }
 }

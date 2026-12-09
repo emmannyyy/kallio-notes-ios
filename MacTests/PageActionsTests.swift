@@ -147,4 +147,36 @@ final class PageActionsTests: XCTestCase {
         XCTAssertFalse(try pageActions.setPaper(at: 0, style: "graph", color: color, size: nil))
         XCTAssertEqual(pushes.count, 1)
     }
+
+    func testDuplicateAndSetPaperRefuseDamagedPages() throws {
+        let damaged = Page(
+            lazyId: "00000000-0000-4000-8000-000000000099",
+            width: 595.275591,
+            height: 841.889764,
+            background: .solid(color: white, style: "plain", config: ""),
+            backgroundNode: XmlElement(name: "background"),
+            loader: FailingPageLoader()
+        )
+        let document = XoppDocument(
+            creator: "PageActionsTests",
+            fileversion: 4,
+            title: "Damaged",
+            pages: [damaged],
+            xml: XmlDocument(declaration: nil, root: XmlElement(name: "xournal"))
+        )
+        let pageActions = actions(document, history: History())
+
+        XCTAssertNil(try pageActions.run(.duplicate, at: 0))
+        XCTAssertFalse(try pageActions.setPaper(at: 0, style: "graph", color: templateColors[0].id, size: nil))
+        XCTAssertEqual(document.pages.count, 1)
+        XCTAssertNotNil(document.pages[0].damage)
+        XCTAssertTrue(pushes.isEmpty)
+    }
+}
+
+private final class FailingPageLoader: PageContentLoader {
+    func loadLayers(for page: Page) throws -> [Layer] {
+        struct CorruptError: Error {}
+        throw CorruptError()
+    }
 }

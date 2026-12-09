@@ -313,9 +313,8 @@ final class InkController: CanvasInputHandler {
         let before = model.pages[page].revision
         do {
             let edits = try deleteSelection(model, Selection(pageIndex: page, layerIndex: layer, indexes: indexes))
-            let removed = edits.flatMap { $0.removed.compactMap(\.model.stroke) }
-            // Text or images crossed by the scribble are not strokes: the page refresh paints them.
-            canvas.repaint(page: page, strokes: removed, fromRevision: before)
+            let boxes = edits.flatMap { $0.removed.compactMap { elementBox($0.model, measure: measureTextBox) } }
+            canvas.repaint(page: page, boxes: boxes, fromRevision: before)
             pipeline.releaseOverlay(drawFinal: false)
             push(edits)
             return false

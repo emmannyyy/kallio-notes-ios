@@ -120,6 +120,7 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>xopp</string>
+					<string>xoj</string>
 				</array>
 			</dict>
 		</dict>

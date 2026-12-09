@@ -84,6 +84,7 @@ extension NotebookDocument {
     }
 
     private func writeXournal(to url: URL, title: String, in window: NSWindow) {
+        commitActiveText()
         let snapshot: Data
         let pdfURL: URL?
         do {
@@ -112,6 +113,7 @@ extension NotebookDocument {
     // MARK: - Print…
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
+        commitActiveText()
         // Printing is modal anyway, so the PDF is made right here.
         let data = try NotebookExport.makePDF(
             snapshot: NotebookExport.snapshot(model),
@@ -161,6 +163,7 @@ extension NotebookDocument {
         failure message: String,
         then done: ((URL) -> Void)? = nil
     ) {
+        commitActiveText()
         let snapshot: Data
         let pdfURL: URL?
         do {

@@ -218,6 +218,30 @@ final class NotesLibraryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
+    func testCloseForTrashSkipsCompactionAndCoordinatedTrashCleansUp() throws {
+        try library.setRoot(root, create: true)
+        let savedCache = NotebookDocument.pdfCacheRoot
+        let cache = root.appendingPathComponent("pdf-cache", isDirectory: true)
+        NotebookDocument.pdfCacheRoot = cache
+        addTeardownBlock { NotebookDocument.pdfCacheRoot = savedCache }
+
+        let url = try library.createNotebook(in: root, whiteboard: false)
+        let document = try NotebookDocument(contentsOf: url, ofType: NotebookDocument.kallioType)
+        document.closeForTrash()
+
+        var trashed: URL?
+        addTeardownBlock {
+            if let trashed { try? FileManager.default.removeItem(at: trashed) }
+        }
+        let item = try notebookItem(named: "Untitled")
+        trashed = try library.trash(item)
+        XCTAssertNotNil(trashed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0 != "pdf-cache" }
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
     // MARK: - Root
 
     func testSetRootCreatesAndPersistsTheFolder() throws {

@@ -246,6 +246,7 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - xopp
+                - xoj
         CFBundleDocumentTypes:
           - CFBundleTypeName: Kallio notebook
             CFBundleTypeRole: Editor

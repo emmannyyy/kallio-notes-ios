@@ -642,7 +642,7 @@ final class NotesPanelViewController: NSViewController, NSOutlineViewDataSource,
                 ? NotesLibrary.isInside(url, item.url)
                 : NotesLibrary.canonical(url) == NotesLibrary.canonical(item.url)
             if matches {
-                document.close()
+                (document as? NotebookDocument)?.closeForTrash() ?? document.close()
             }
         }
     }

@@ -326,4 +326,49 @@ final class InkCommitTests: XCTestCase {
         XCTAssertFalse(wet.heldView.hasImage)
         canvas.ink!.cancel()
     }
+
+    func testAScribbleRepaintsNonStrokeElementsOnOtherTiles() throws {
+        window.setContentSize(NSSize(width: 900, height: 700))
+        window.layoutIfNeeded()
+
+        // Put one stroke on tile (0,0) and a text box on tile (1,0) past x = 512.
+        draw(from: CGPoint(x: 100, y: 100))
+        let ghostText = TextBox(
+            kind: .text,
+            font: "Sans",
+            size: 18,
+            color: Rgba(r: 0, g: 0, b: 0),
+            matrix: .translation(x: 530, y: 95),
+            text: "GHOST"
+        )
+        let edit = try insertElements(notebook.model, pageIndex: 0, elements: [.text(ghostText)])
+        canvas.ink!.push([edit])
+        canvas.pageDidChange(0)
+
+        let layers = try XCTUnwrap(canvas.mountedPages[0])
+        _ = canvas.renderTilesNow(page: 0, indexes: Array(layers.tiles.records.keys))
+        let textTile = try XCTUnwrap(canvas.tileIndexes(
+            page: 0,
+            intersecting: Box(minX: 530, minY: 95, maxX: 575, maxY: 120)
+        ).first)
+        let beforeImage = layers.tiles.records[textTile]?.layer.contents as AnyObject?
+
+        var index = 0
+        feed(100, 100, .down, at: index)
+        for pass in 0..<8 {
+            for step in 0...20 {
+                index += 1
+                let t = pass % 2 == 0 ? Double(step) / 20 : 1 - Double(step) / 20
+                feed(100 + t * 470, 106 + Double(pass) * 1.5, .move, at: index)
+            }
+        }
+        feed(100, 120, .up, at: index + 1)
+
+        XCTAssertTrue(editingLayer(page).layer.elements.isEmpty)
+        let afterRecord = try XCTUnwrap(layers.tiles.records[textTile])
+        XCTAssertEqual(afterRecord.imageRevision, page.revision)
+        let afterImage = afterRecord.layer.contents as AnyObject?
+        XCTAssertNotNil(afterImage)
+        XCTAssertFalse(afterImage === beforeImage, "tile holding erased text must re-render")
+    }
 }

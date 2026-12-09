@@ -288,4 +288,29 @@ final class SelectionControllerTests: XCTestCase {
         XCTAssertFalse(canvas.ink!.canUndo)
         XCTAssertFalse(canvas.penDown)
     }
+
+    func testScalingPastDoubledSelectionRepaintsExpandedTiles() throws {
+        window.setContentSize(NSSize(width: 900, height: 900))
+        window.layoutIfNeeded()
+        canvas.pageDidChange(0)
+
+        let layers = try XCTUnwrap(canvas.mountedPages[0])
+        _ = canvas.renderTilesNow(page: 0, indexes: Array(layers.tiles.records.keys))
+        let targetTile = try XCTUnwrap(canvas.tileIndexes(
+            page: 0,
+            intersecting: Box(minX: 540, minY: 600, maxX: 560, maxY: 620)
+        ).first)
+        let beforeImage = layers.tiles.records[targetTile]?.layer.contents as AnyObject?
+
+        canvas.selection?.feedDrag(
+            page: 0, from: CGPoint(x: 40, y: 40), to: CGPoint(x: 100, y: 100), lasso: false
+        )
+        canvas.selection?.feedResize(page: 0, handleId: "se", to: CGPoint(x: 560, y: 650))
+
+        let updatedRecord = try XCTUnwrap(layers.tiles.records[targetTile])
+        XCTAssertEqual(updatedRecord.imageRevision, page.revision)
+        let afterImage = updatedRecord.layer.contents as AnyObject?
+        XCTAssertNotNil(afterImage)
+        XCTAssertFalse(afterImage === beforeImage, "far tile must re-render rather than keep its pre-scale image")
+    }
 }
