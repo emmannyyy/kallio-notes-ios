@@ -41,6 +41,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     private(set) var ink: InkController?
     /// Eraser input: it is asked for a press before the pen is.
     private(set) var eraser: EraserController?
+    /// Text boxes: it is asked after the eraser and before the pen (card 013).
+    private(set) var textTool: TextToolController?
     private(set) var wetView: MacWetInkView?
     /// The ring under the pointer while the eraser tool is active.
     private(set) var eraserRing: EraserRingView?
@@ -129,6 +131,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             self.wheelZoomUntil = CACurrentMediaTime() + Self.settleDelay
             self.documentView.cancelActiveInput()
             self.ink?.viewportChanged()
+            self.textTool?.relayout()
             self.setNeedsRefresh()
         }
         documentView.onBackingChange = { [weak self] in
@@ -161,6 +164,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        textTool?.commit()
         documentView.cancelActiveInput()
         ink?.cancel()
         eraserRing?.hide()
@@ -202,13 +206,17 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         scrollView.installOverlays([wet.heldView, wet, ring])
         let controller = InkController(canvas: self, state: state, wet: wet)
         let eraser = EraserController(canvas: self, state: state, ink: controller, ring: ring)
+        let text = TextToolController(canvas: self, state: state)
         wetView = wet
         ink = controller
         self.eraser = eraser
+        textTool = text
         eraserRing = ring
         documentView.ink = controller
-        // The eraser is asked first: the pen never takes a press meant for it.
-        documentView.inputHandlers = [eraser, controller]
+        documentView.textTool = text
+        // The eraser is asked first: the pen never takes a press meant for it. Text sits between
+        // the eraser and the pen, so a Text-tool click places or reopens a box.
+        documentView.inputHandlers = [eraser, text, controller]
         documentView.onPointerMoved = { [weak eraser] point in eraser?.mouseMoved(at: point) }
         documentView.onToolKey = { [weak self, weak controller, weak state] tool in
             guard let self, let state, state.tool != tool else { return }
@@ -217,6 +225,10 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             state.tool = tool
         }
     }
+
+    /// True when the notebook is a read-only view (spec §7). False until card 010's read-only
+    /// open path lands, which is also what Card 012's selection uses.
+    var isReadOnly: Bool { notebook?.isReadOnly == true }
 
     // MARK: Document
 
@@ -240,6 +252,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     /// Drops every layer and cache of the current notebook.
     func unload() {
+        // An open text box is written before the model goes away (card 013).
+        textTool?.commit()
         documentView.cancelActiveInput()
         eraserRing?.hide()
         ink?.documentChanged()
@@ -269,6 +283,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// After a page insert, delete, move or resize. Keeps the magnification and the centre point.
     func reloadLayout() {
         guard let notebook else { return }
+        // Commit first: the session's page reference guards against a delete or reorder below.
+        textTool?.commit()
         documentView.cancelActiveInput()
         ink?.viewportChanged()
         clearDeferredPreviews()
@@ -437,11 +453,11 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     /// Paints these tiles on this thread, so ink above them can go at once.
     /// Returns the ones it could not paint.
-    func renderTilesNow(page index: Int, indexes: [TileIndex]) -> [TileIndex] {
+    func renderTilesNow(page index: Int, indexes: [TileIndex], snapshot: PageSnapshot? = nil) -> [TileIndex] {
         guard let model = notebook?.model, model.pages.indices.contains(index), let layers = mountedPages[index] else {
             return indexes
         }
-        let snapshot = PageSnapshot(page: model.pages[index])
+        let snapshot = snapshot ?? PageSnapshot(page: model.pages[index])
         let cover = indexes.reduce(CGRect.null) { cover, tile in
             layers.tiles.records[tile].map { cover.union($0.region) } ?? cover
         }
@@ -494,6 +510,40 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// Undo or redo of one stroke: at most four tiles on this thread.
     func refreshTiles(page index: Int, stroke: Stroke, fromRevision: Int) {
         repaint(page: index, strokes: [stroke], fromRevision: fromRevision, limit: 4)
+    }
+
+    /// The tiles of a mounted page whose regions the box touches, padded by 8 pt (card 012 J1).
+    func tileIndexes(page index: Int, intersecting box: Box) -> [TileIndex] {
+        guard let layers = mountedPages[index] else { return [] }
+        let padded = expandBox(box, 8)
+        return layers.tiles.records.values.compactMap { record in
+            guard record.scale > 0 else { return nil }
+            let region = record.region
+            guard padded.maxX >= region.minX, padded.minX <= region.maxX,
+                  padded.maxY >= region.minY, padded.minY <= region.maxY else { return nil }
+            return record.index
+        }
+    }
+
+    /// After a non-stroke edit (text, images, selection): every other tile is stamped current and
+    /// the tiles these boxes touch are painted now. Does not call `pageDidChange` itself.
+    /// An empty `boxes` repaints every tile of the page (card 012 J1).
+    func repaint(page index: Int, boxes: [Box], fromRevision: Int) {
+        guard let model = notebook?.model, model.pages.indices.contains(index),
+              let layers = mountedPages[index] else { return }
+        var hit: Set<TileIndex>
+        if boxes.isEmpty {
+            hit = Set(layers.tiles.records.values.filter { $0.scale > 0 }.map(\.index))
+        } else {
+            hit = []
+            for box in boxes {
+                hit.formUnion(tileIndexes(page: index, intersecting: box))
+            }
+        }
+        layers.tiles.stampRevision(model.pages[index].revision, from: fromRevision, except: hit)
+        if !hit.isEmpty {
+            _ = renderTilesNow(page: index, indexes: Array(hit))
+        }
     }
 
     /// Tiles of a mounted page that do not show its current revision.
@@ -646,6 +696,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             lastClipBounds = bounds
             documentView.cancelActiveInput()
             ink?.viewportChanged()
+            textTool?.relayout()
         }
         revealedPage = nil
         updateZoomPercent()
@@ -662,6 +713,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     @objc private func magnifyDidEnd(_ notification: Notification) {
         liveMagnifying = false
         scrollView.minMagnification = min(CGFloat(minimumZoom), scrollView.magnification)
+        textTool?.relayout()
         resetMotion()
         invalidate()
     }

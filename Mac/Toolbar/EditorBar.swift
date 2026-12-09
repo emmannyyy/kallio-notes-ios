@@ -104,9 +104,11 @@ struct EditorBar: View {
             toolButton(tool, icon: icon, help: help) { ShapesPopover(state: state) }
         case .select:
             toolButton(tool, icon: icon, help: help) { SelectPopover(state: state) }
-        default:
-            // Text has no options yet: one click selects it and never opens a popover.
-            BarButton(active: state.tool == .text, help: help, action: selectText) {
+        case .text:
+            toolButton(tool, icon: icon, help: help) { TextPopover(state: state) }
+        case .latex, .laser:
+            // The More tools popover owns these; the centre row never shows them.
+            BarButton(active: state.tool == tool, help: help, action: { state.tool = tool }) {
                 BarIcon(icon: icon)
             }
         }
@@ -212,11 +214,6 @@ struct EditorBar: View {
         // A click that closed the popover by landing outside it must not reopen it.
         if state.tool == tool, CACurrentMediaTime() - lastDismiss < 0.2 { return }
         state.click(tool)
-    }
-
-    private func selectText() {
-        state.tool = .text
-        state.toolPopoverOpen = false
     }
 
     private func undo() {

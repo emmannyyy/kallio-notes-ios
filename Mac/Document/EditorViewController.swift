@@ -493,8 +493,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 }
 
 extension EditorTool {
-    /// The tools whose second click opens an options popover. Text has none yet.
-    static let popoverTools: Set<EditorTool> = [.pen, .highlighter, .eraser, .shape, .select]
+    /// The tools whose second click opens an options popover.
+    static let popoverTools: Set<EditorTool> = [.pen, .highlighter, .eraser, .shape, .select, .text]
 }
 
 /// The editor's root view: it accepts file drops and forwards them to the controller.
