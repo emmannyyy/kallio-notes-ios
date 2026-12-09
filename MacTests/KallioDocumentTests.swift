@@ -344,6 +344,22 @@ final class KallioDocumentTests: XCTestCase {
         XCTAssertEqual(try bytes(first), original)
     }
 
+    /// Duplicate reads the original's file into a document that has no URL of its own yet.
+    func testTheFirstSaveOfADuplicateIsANewNotebook() throws {
+        let url = try copy("example", "kallio")
+        let original = try bytes(url)
+        let duplicate = try open(url)
+        duplicate.fileURL = nil
+        let id = duplicate.kallioNotebook?.notebookId
+        let target = folder.appendingPathComponent("duplicate.kallio")
+
+        XCTAssertNil(save(duplicate, to: target))
+
+        XCTAssertNotEqual(try KallioNotebook.open(target).notebookId, id)
+        XCTAssertEqual(duplicate.fileURL?.standardizedFileURL, target.standardizedFileURL)
+        XCTAssertEqual(try bytes(url), original)
+    }
+
     func testSaveToWritesACopyAndKeepsTheSession() throws {
         let url = try copy("example", "kallio")
         let document = try open(url)
@@ -359,6 +375,7 @@ final class KallioDocumentTests: XCTestCase {
 
     func testSavingAfterAMoveWritesTheNotebookAtItsNewPlaceWithTheSameId() throws {
         let url = try copy("example", "kallio")
+        let earlier = try ids(onPage: 0, of: url)
         let document = try open(url)
         let id = document.kallioNotebook?.notebookId
         let moved = folder.appendingPathComponent("moved.kallio")
@@ -370,7 +387,8 @@ final class KallioDocumentTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
         XCTAssertEqual(try KallioNotebook.open(moved).notebookId, id)
-        XCTAssertTrue(try ids(onPage: 0, of: moved).contains(stroke))
+        // The page was never loaded before the move, and nothing on it was lost.
+        XCTAssertEqual(try ids(onPage: 0, of: moved), earlier + [stroke])
         XCTAssertEqual(document.kallioNotebook?.url.standardizedFileURL, moved.standardizedFileURL)
     }
 
@@ -468,6 +486,56 @@ final class KallioDocumentTests: XCTestCase {
             document.openNotices,
             ["This notebook was recovered from an interrupted save. Your last few seconds of changes may be missing."]
         )
+    }
+
+    // MARK: - Ink
+
+    /// A pen down in the middle of page 0 of `document`, through the real canvas and controller.
+    private func penDown(on document: NotebookDocument) throws -> Bool {
+        let suite = "KallioDocumentTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        let canvas = CanvasViewController()
+        window.contentViewController = canvas
+        window.setContentSize(NSSize(width: 800, height: 600))
+        canvas.attachInput(state: EditorState(defaults: defaults))
+        window.layoutIfNeeded()
+        canvas.load(document)
+        window.layoutIfNeeded()
+        defer {
+            canvas.ink?.cancel()
+            canvas.unload()
+            window.contentViewController = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let frame = canvas.pageFrame(0)
+        let point = canvas.documentView.convert(NSPoint(x: frame.midX, y: frame.minY + 100), to: nil)
+        return try XCTUnwrap(canvas.ink).feed(
+            locationInWindow: point,
+            timestamp: 1,
+            pointer: .mouse,
+            pressure: 0.5,
+            phase: .down
+        )
+    }
+
+    func testInkStartsOnlyWhereItCanBeSaved() throws {
+        XCTAssertTrue(try penDown(on: open(copy("example", "kallio"))))
+
+        let locked = try variant("locked-ink.kallio") { $0.requires = ["something-new"] }
+        XCTAssertFalse(try penDown(on: open(locked)))
+
+        // The manifest names a page whose entry is not in the file.
+        let broken = try variant("damaged-page.kallio") { $0.pages[0].id = UUID().uuidString.lowercased() }
+        let document = try open(broken)
+        XCTAssertFalse(try penDown(on: document))
+        XCTAssertNotNil(document.model.pages[0].damage)
     }
 
     // MARK: - Compaction

@@ -30,7 +30,6 @@ final class NotebookDocument: NSDocument {
     /// The open file; nil until an untitled notebook is first saved.
     private(set) var kallioNotebook: KallioNotebook?
     /// The file needs a newer app (spec §7 rule 3): nothing may change or write it.
-    /// TODO(card 004): the ink controller must not start a stroke while this is true.
     private(set) var isReadOnly = false
     /// The embedded PDF, once it has been copied out of the file.
     private(set) var extractedPDFURL: URL?
@@ -108,7 +107,10 @@ final class NotebookDocument: NSDocument {
         for page in model.pages {
             guard case .pdf(_, let filename, let domain) = page.background,
                   let filename, !filename.isEmpty else { continue }
+            // The sandbox may not let us read a neighbour of the chosen file. The notebook then
+            // keeps the PDF's name as missing instead of failing every save.
             return PdfLookup.fileURL(beside: url, filename: filename, domain: domain)
+                .flatMap { FileManager.default.isReadableFile(atPath: $0.path) ? $0 : nil }
         }
         return nil
     }
@@ -165,7 +167,16 @@ final class NotebookDocument: NSDocument {
     /// Called by editors after every change to the model.
     func noteEdit() {
         updateChangeCount(.changeDone)
-        if compactionTimer != nil { scheduleCompaction() }
+    }
+
+    /// Every editor reports its edits here, and an edit puts off a waiting compaction.
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        super.updateChangeCount(change)
+        guard compactionTimer != nil else { return }
+        switch change {
+        case .changeDone, .changeUndone, .changeRedone: scheduleCompaction()
+        default: break
+        }
     }
 
     override func close() {
@@ -284,7 +295,7 @@ final class NotebookDocument: NSDocument {
             return
         }
         if typeName == Self.kallioType, let notebook = kallioNotebook,
-           isSessionFile(url, notebook) || mustFollow(notebook, to: url, for: saveOperation) {
+           appends(to: url, of: notebook, for: saveOperation) {
             appendSave(to: url, for: saveOperation, completionHandler: completionHandler)
             return
         }
@@ -294,6 +305,19 @@ final class NotebookDocument: NSDocument {
 
     private func isSessionFile(_ url: URL, _ notebook: KallioNotebook) -> Bool {
         url.standardizedFileURL == notebook.archive.url.standardizedFileURL
+    }
+
+    /// Rule 5 (append) or rule 4 (a whole new file).
+    private func appends(
+        to url: URL,
+        of notebook: KallioNotebook,
+        for saveOperation: NSDocument.SaveOperationType
+    ) -> Bool {
+        guard isSessionFile(url, notebook) else { return mustFollow(notebook, to: url, for: saveOperation) }
+        // A duplicate saved over the file it was read from goes through AppKit, so that it
+        // takes that file's URL.
+        return saveOperation == .saveToOperation || saveOperation == .autosaveElsewhereOperation
+            || url.standardizedFileURL == fileURL?.standardizedFileURL
     }
 
     /// After a move, a file that holds things a full rewrite from the model would drop (a newer
@@ -416,8 +440,10 @@ final class NotebookDocument: NSDocument {
         }
         // A copy leaves the live session where it is (G6).
         let isCopy = saveOperation == .saveToOperation || saveOperation == .autosaveElsewhereOperation
-        // The same notebook only when it follows a moved file; otherwise a new id (spec §3.1).
-        let moved = saveOperation == .saveOperation || saveOperation == .autosaveInPlaceOperation
+        // The same notebook only when it follows its moved file. A Save As, and the first save of
+        // a duplicate (whose original is still there), make a new one (spec §3.1).
+        let inPlace = saveOperation == .saveOperation || saveOperation == .autosaveInPlaceOperation
+        let followsMove = inPlace && current.map { Self.isGone($0.archive.url, nowAt: url) } == true
         let title = saveOperation == .autosaveElsewhereOperation ? displayName ?? "" : url.lastPathComponent
 
         var staging: URL?
@@ -441,7 +467,7 @@ final class NotebookDocument: NSDocument {
             made = try KallioNotebook.create(
                 at: url,
                 from: model,
-                notebookId: moved ? current?.notebookId : nil,
+                notebookId: followsMove ? current?.notebookId : nil,
                 input: input
             )
         } catch {
@@ -453,6 +479,13 @@ final class NotebookDocument: NSDocument {
         kallioNotebook = made
         // The canvas already draws this PDF, so it is not told to open it again.
         prepareEmbeddedPDF(of: made, tellCanvas: false)
+    }
+
+    /// True when nothing but `url` is left of the file that was at `old`.
+    private static func isGone(_ old: URL, nowAt url: URL) -> Bool {
+        // A rename that only changes the case still "exists" at the old name.
+        !FileManager.default.fileExists(atPath: old.path)
+            || old.standardizedFileURL.path.lowercased() == url.standardizedFileURL.path.lowercased()
     }
 
     /// A temporary hard link (or copy) of `source` under the file name `name`.
