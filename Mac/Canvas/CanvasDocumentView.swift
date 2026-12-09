@@ -290,19 +290,25 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     /// The right-click menu: only the commands that apply right now, or no menu at all.
     override func menu(for event: NSEvent) -> NSMenu? {
         let hasSelection = selection?.selection != nil
+        let canEditSelection = hasSelection && (selection?.canEditCurrentSelection ?? false)
         let pasteable = (!clipboard.pasteboardChanged && !clipboard.elements.isEmpty)
             || clipboard.hasExternalPasteContent
-        guard hasSelection || pasteable else { return nil }
+        let canPaste = pasteable && (selection?.canPasteToCurrentPage ?? false)
+        guard hasSelection || canPaste else { return nil }
         let menu = NSMenu(title: "")
-        if hasSelection {
+        if canEditSelection {
             menu.addItem(menuItem("Cut", #selector(cut(_:))))
+        }
+        if hasSelection {
             menu.addItem(menuItem("Copy", #selector(copy(_:))))
+        }
+        if canEditSelection {
             menu.addItem(menuItem("Duplicate", #selector(duplicate(_:))))
         }
-        if pasteable {
+        if canPaste {
             menu.addItem(menuItem("Paste", #selector(paste(_:))))
         }
-        if hasSelection {
+        if canEditSelection {
             menu.addItem(.separator())
             menu.addItem(menuItem("Delete", #selector(delete(_:))))
         }
@@ -321,11 +327,14 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
         switch menuItem.action {
         case #selector(undo(_:)): return ink?.canUndo ?? false
         case #selector(redo(_:)): return ink?.canRedo ?? false
-        case #selector(cut(_:)), #selector(copy(_:)), #selector(delete(_:)), #selector(duplicate(_:)):
+        case #selector(copy(_:)):
             return hasSelection
+        case #selector(cut(_:)), #selector(delete(_:)), #selector(duplicate(_:)):
+            return hasSelection && (selection?.canEditCurrentSelection ?? false)
         case #selector(paste(_:)):
-            return (!clipboard.pasteboardChanged && !clipboard.elements.isEmpty)
-                || clipboard.hasExternalPasteContent
+            return (selection?.canPasteToCurrentPage ?? false)
+                && ((!clipboard.pasteboardChanged && !clipboard.elements.isEmpty)
+                    || clipboard.hasExternalPasteContent)
         case #selector(selectAll(_:)):
             return selection?.canSelectAll ?? false
         default: return true

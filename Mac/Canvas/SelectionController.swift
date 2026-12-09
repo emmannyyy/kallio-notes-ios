@@ -568,6 +568,14 @@ final class SelectionController: CanvasInputHandler {
         return CGPoint(x: shown.midX, y: shown.midY)
     }
 
+    var canEditCurrentSelection: Bool {
+        selection.map { writablePage($0.pageIndex) != nil } ?? false
+    }
+
+    var canPasteToCurrentPage: Bool {
+        canvas.map { writablePage($0.viewport.currentPage) != nil } ?? false
+    }
+
     private func writablePage(_ index: Int) -> Page? {
         guard let canvas, !canvas.isReadOnly, let notebook = canvas.notebook,
               notebook.model.pages.indices.contains(index) else { return nil }
@@ -580,7 +588,8 @@ final class SelectionController: CanvasInputHandler {
     // MARK: Lift, drag, commit
 
     private func lift(_ selection: Selection, box: Box) {
-        guard let canvas, let notebook = canvas.notebook,
+        guard writablePage(selection.pageIndex) != nil,
+              let canvas, let notebook = canvas.notebook,
               notebook.model.pages.indices.contains(selection.pageIndex) else { return }
         let page = notebook.model.pages[selection.pageIndex]
         let elements = elements(of: selection)
@@ -698,6 +707,11 @@ final class SelectionController: CanvasInputHandler {
         dropSprite()
         let source = selection.pageIndex
         let target = live.target
+        guard writablePage(source) != nil, (target == source || writablePage(target) != nil) else {
+            restore(live)
+            refreshChrome()
+            return
+        }
         let sourceRevision = model.pages.indices.contains(source) ? model.pages[source].revision : 0
         let targetRevision = model.pages.indices.contains(target) ? model.pages[target].revision : 0
         var edits: [Edit] = []
