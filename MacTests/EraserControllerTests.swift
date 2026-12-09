@@ -122,7 +122,7 @@ final class EraserControllerTests: XCTestCase {
         canvas.ink!.undo()
         XCTAssertEqual(strokes.count, 3)
         XCTAssertEqual(strokes.map(\.points.count), [20, 20, 20])
-        XCTAssertEqual(strokes[1].points.first?.x, 60, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(strokes[1].points.first).x, 60, accuracy: 0.001)
     }
 
     func testASplitStrokeLeavesTwoPieces() throws {
