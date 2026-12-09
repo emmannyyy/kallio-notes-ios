@@ -344,11 +344,13 @@ final class MacTextWrapHandle: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        onDragBegan?(convert(event.locationInWindow, from: nil).x)
+        guard let host = superview else { return }
+        onDragBegan?(host.convert(event.locationInWindow, from: nil).x)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        onDragged?(convert(event.locationInWindow, from: nil).x)
+        guard let host = superview else { return }
+        onDragged?(host.convert(event.locationInWindow, from: nil).x)
     }
 
     override func mouseUp(with event: NSEvent) {

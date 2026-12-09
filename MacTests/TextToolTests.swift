@@ -165,4 +165,36 @@ final class TextToolTests: XCTestCase {
         XCTAssertEqual(again.textSize, 24)
         XCTAssertEqual(again.textColor, Rgba(r: 255, g: 0, b: 0))
     }
+
+    func testWrapHandleDragUsesDocumentCoordinates() throws {
+        tool.open(page: 0, x: 100, y: 100)
+        tool.setTextForTest("one two three four five six seven eight")
+        tool.setWrap(120)
+        XCTAssertEqual(tool.editorWrap, 120, accuracy: 0.001)
+
+        let handle = try XCTUnwrap(canvas.documentView.subviews.compactMap { $0 as? MacTextWrapHandle }.first)
+        let startDoc = NSPoint(x: handle.frame.midX, y: handle.frame.midY)
+        func mouseEvent(_ type: NSEvent.EventType, dx: CGFloat) throws -> NSEvent {
+            let docPoint = NSPoint(x: startDoc.x + dx, y: startDoc.y)
+            let windowPoint = canvas.documentView.convert(docPoint, to: nil)
+            return try XCTUnwrap(NSEvent.mouseEvent(
+                with: type,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: 1,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 1
+            ))
+        }
+
+        handle.mouseDown(with: try mouseEvent(.leftMouseDown, dx: 0))
+        handle.mouseDragged(with: try mouseEvent(.leftMouseDragged, dx: 25))
+        XCTAssertEqual(tool.editorWrap, 145, accuracy: 1.0)
+        handle.mouseDragged(with: try mouseEvent(.leftMouseDragged, dx: 55))
+        XCTAssertEqual(tool.editorWrap, 175, accuracy: 1.0)
+        handle.mouseUp(with: try mouseEvent(.leftMouseUp, dx: 55))
+    }
 }
