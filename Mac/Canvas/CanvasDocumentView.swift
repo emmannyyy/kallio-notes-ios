@@ -3,9 +3,22 @@ import QuartzCore
 
 /// The scrolled content, sized in page points at zoom 1, top-left origin. It draws nothing
 /// itself: page layers are added to its backing layer as they come near the viewport.
-/// Space-drag and middle-button drag pan; a plain left drag is left for the input cards.
-final class CanvasDocumentView: NSView {
+/// Space-drag and middle-button drag pan; any other left drag goes to the input handlers.
+final class CanvasDocumentView: NSView, NSMenuItemValidation {
     private static let spaceKeyCode: UInt16 = 49
+    private static let escapeKeyCode: UInt16 = 53
+    /// The iPad's single-key tool shortcuts.
+    private static let toolKeys: [String: EditorTool] = [
+        "p": .pen, "h": .highlighter, "e": .eraser, "s": .select, "v": .select,
+        "r": .select, "t": .text, "a": .shape, "l": .laser,
+    ]
+
+    /// Asked in order for each left press; the first to take it gets the drag.
+    var inputHandlers: [CanvasInputHandler] = []
+    /// Ink input, which also owns undo and redo.
+    var ink: InkController?
+    var onToolKey: ((EditorTool) -> Void)?
+    private var activeHandler: CanvasInputHandler?
 
     /// The window moved to a display with another pixel scale.
     var onBackingChange: (() -> Void)?
@@ -37,6 +50,17 @@ final class CanvasDocumentView: NSView {
     // MARK: Space to pan
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == Self.escapeKeyCode, let handler = activeHandler {
+            handler.cancel()
+            activeHandler = nil
+            return
+        }
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           let characters = event.charactersIgnoringModifiers,
+           let tool = Self.toolKeys[characters], let onToolKey {
+            onToolKey(tool)
+            return
+        }
         guard event.keyCode == Self.spaceKeyCode,
               event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
             super.keyDown(with: event)
@@ -77,6 +101,8 @@ final class CanvasDocumentView: NSView {
     @objc private func windowDidResignKey(_ notification: Notification) {
         // The key-up goes to another window, so forget the key now.
         setSpaceHeld(false)
+        activeHandler?.cancel()
+        activeHandler = nil
     }
 
     private func setSpaceHeld(_ held: Bool) {
@@ -101,27 +127,59 @@ final class CanvasDocumentView: NSView {
     // MARK: Pan drags
 
     override func mouseDown(with event: NSEvent) {
-        guard spaceHeld else {
-            super.mouseDown(with: event)
+        if spaceHeld {
+            beginPan(event)
             return
         }
-        beginPan(event)
+        activeHandler = inputHandlers.first { $0.mouseDown(event) }
+        if activeHandler == nil { super.mouseDown(with: event) }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard panPoint != nil else {
+        if let activeHandler {
+            activeHandler.mouseDragged(event)
+        } else if panPoint != nil {
+            pan(event)
+        } else {
             super.mouseDragged(with: event)
-            return
         }
-        pan(event)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard panPoint != nil else {
+        if let handler = activeHandler {
+            activeHandler = nil
+            handler.mouseUp(event)
+        } else if panPoint != nil {
+            endPan()
+        } else {
             super.mouseUp(with: event)
+        }
+    }
+
+    override func tabletPoint(with event: NSEvent) {
+        guard let ink, ink.isDrawing else {
+            super.tabletPoint(with: event)
             return
         }
-        endPan()
+        ink.tabletPoint(event)
+    }
+
+    // MARK: Undo and redo
+
+    @objc func undo(_ sender: Any?) {
+        ink?.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        ink?.redo()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undo(_:)): return ink?.canUndo ?? false
+        case #selector(redo(_:)): return ink?.canRedo ?? false
+        default: return true
+        }
     }
 
     override func otherMouseDown(with event: NSEvent) {

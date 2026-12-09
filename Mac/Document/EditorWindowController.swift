@@ -99,6 +99,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         if Self.editorActions.contains(action) {
             return editorViewController
         }
+        // Undo and redo from a sidebar too; a text field being edited keeps its own.
+        if action == #selector(CanvasDocumentView.undo(_:)) || action == #selector(CanvasDocumentView.redo(_:)),
+           !(window?.firstResponder is NSText) {
+            return editorViewController.canvasViewController.documentView
+        }
         return super.supplementalTarget(forAction: action, sender: sender)
     }
 

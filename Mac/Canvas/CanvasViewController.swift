@@ -29,6 +29,19 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     /// Called after a rendered tile has been put on screen.
     var onTilesLanded: (() -> Void)?
+    /// The same, saying which tile: held wet ink is released when its tiles are in.
+    var onTileInstalled: ((Int, TileIndex) -> Void)?
+    /// Pen and highlighter input, undo and redo. Set by `attachInput`.
+    private(set) var ink: InkController?
+    private(set) var wetView: MacWetInkView?
+    /// While a stroke is down no tile is planned or evicted; releasing it refreshes once.
+    var penDown = false {
+        didSet {
+            guard oldValue, !penDown else { return }
+            refresh()
+            setNeedsRefresh()
+        }
+    }
     /// Benchmark: called at the start of every frame (the ticker keeps running while set).
     var onFrameStart: ((CFTimeInterval) -> Void)?
     /// Benchmark: called after the frame's refresh with the seconds the refresh took.
@@ -63,6 +76,10 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     private var scrollDirection = 0
     /// The page the last navigation action went to, until the user scrolls or zooms.
     private var revealedPage: Int?
+    private var lastClipBounds = CGRect.null
+    /// Pages whose preview waits for a pause in the edits (`schedulePreviewRefresh`).
+    private var deferredPreviews: Set<Int> = []
+    private var previewRefresh: DispatchWorkItem?
 
     private struct TileSpan: Equatable {
         var column0 = -1
@@ -96,6 +113,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         scrollView.onWheelZoom = { [weak self] in
             guard let self else { return }
             self.wheelZoomUntil = CACurrentMediaTime() + Self.settleDelay
+            self.ink?.viewportChanged()
             self.setNeedsRefresh()
         }
         documentView.onBackingChange = { [weak self] in
@@ -128,11 +146,13 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        ink?.cancel()
         ticker.invalidate()
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        scrollView.layoutOverlays()
         if pendingInitialFit {
             applyInitialViewport()
             return
@@ -145,10 +165,30 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             return
         }
         // A resize keeps the magnification; only the limits and the mounted range follow.
+        ink?.viewportChanged()
         laidOutSize = size
         updateZoomLimits()
         resetMotion()
         setNeedsRefresh()
+    }
+
+    // MARK: Input
+
+    /// Gives the canvas the window's tools: the wet-ink overlay, ink input and tool keys.
+    func attachInput(state: EditorState) {
+        loadViewIfNeeded()
+        let wet = MacWetInkView(frame: scrollView.contentView.frame)
+        scrollView.installOverlays([wet.heldView, wet])
+        let controller = InkController(canvas: self, state: state, wet: wet)
+        wetView = wet
+        ink = controller
+        documentView.ink = controller
+        documentView.inputHandlers = [controller]
+        documentView.onToolKey = { [weak controller, weak state] tool in
+            guard let state, state.tool != tool else { return }
+            controller?.cancel()
+            state.tool = tool
+        }
     }
 
     // MARK: Document
@@ -165,11 +205,14 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         pendingInitialFit = true
         applyInitialViewport()
         openPDF(for: notebook)
+        ink?.documentChanged()
         lastLoadSeconds = CACurrentMediaTime() - started
     }
 
     /// Drops every layer and cache of the current notebook.
     func unload() {
+        ink?.documentChanged()
+        clearDeferredPreviews()
         rasterizer.cancelAll()
         rasterizer.pdfDocument = nil
         rasterizer.backdrops.removeAll()
@@ -191,6 +234,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// After a page insert, delete, move or resize. Keeps the magnification and the centre point.
     func reloadLayout() {
         guard let notebook else { return }
+        ink?.viewportChanged()
+        clearDeferredPreviews()
         let visible = visibleRect
         let center = CGPoint(x: visible.midX, y: visible.midY)
         let moved = structure != notebook.model.structureGeneration
@@ -212,6 +257,22 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         guard notebook != nil, mount.placements.indices.contains(index) else { return }
         lastFrameKey = nil
         refresh()
+    }
+
+    /// After a structure step: a new layout when pages were added, removed, moved or resized,
+    /// else only the listed pages are drawn again.
+    func structureDidChange(pages: [Int]) {
+        guard layoutMatchesModel else {
+            reloadLayout()
+            return
+        }
+        for index in pages { pageDidChange(index) }
+    }
+
+    private var layoutMatchesModel: Bool {
+        guard let model = notebook?.model else { return true }
+        guard structure == model.structureGeneration, mount.placements.count == model.pages.count else { return false }
+        return zip(mount.placements, model.pages).allSatisfy { $0.width == $1.width && $0.height == $1.height }
     }
 
     private func rebuildLayout() {
@@ -249,7 +310,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// The viewport in zoom-1 document points.
     var visibleRect: CGRect { scrollView.contentView.bounds }
 
-    private var backingScale: CGFloat {
+    /// Device pixels per view point (the benchmark may override the display's).
+    var backingScale: CGFloat {
         backingScaleOverride ?? view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     }
 
@@ -293,11 +355,12 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     }
 
     /// True when every tile of `index` inside the viewport shows the current bitmap.
-    func tilesReady(page index: Int) -> Bool {
+    /// `includingMargin` asks the same of the tiles just outside it.
+    func tilesReady(page index: Int, includingMargin: Bool = false) -> Bool {
         guard let notebook, let layers = mountedPages[index], notebook.model.pages.indices.contains(index) else { return false }
         let revision = notebook.model.pages[index].revision
         let epoch = rasterizer.backdrops.epoch
-        let wanted = layers.specs.filter { !$0.inMargin }
+        let wanted = includingMargin ? layers.specs : layers.specs.filter { !$0.inMargin }
         guard !wanted.isEmpty else { return false }
         return wanted.allSatisfy {
             layers.tiles.matches(scale: $0.scale, backdrop: epoch, revision: revision, at: $0.index)
@@ -309,6 +372,153 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         mount.pages(intersecting: visibleRect).reduce(0) { count, index in
             count + (mountedPages[index]?.showsContent == true ? 0 : 1)
         }
+    }
+
+    // MARK: Edits
+
+    /// The pen-up path: draws `stroke` onto the tiles it crosses. `fromRevision` is the page's
+    /// revision before the stroke went into the model.
+    func appendStroke(_ stroke: Stroke, page index: Int, layer: Int, fromRevision: Int) -> AppendStrokeResult {
+        guard let model = notebook?.model, model.pages.indices.contains(index), let layers = mountedPages[index] else {
+            return AppendStrokeResult(committed: false, tileCount: 0, missed: [])
+        }
+        return layers.tiles.appendStroke(
+            stroke,
+            page: model.pages[index],
+            layerIndex: layer,
+            fromRevision: fromRevision,
+            counters: counters
+        )
+    }
+
+    /// Paints these tiles on this thread, so ink above them can go at once.
+    /// Returns the ones it could not paint.
+    func renderTilesNow(page index: Int, indexes: [TileIndex]) -> [TileIndex] {
+        guard let model = notebook?.model, model.pages.indices.contains(index), let layers = mountedPages[index] else {
+            return indexes
+        }
+        let snapshot = PageSnapshot(page: model.pages[index])
+        let cover = indexes.reduce(CGRect.null) { cover, tile in
+            layers.tiles.records[tile].map { cover.union($0.region) } ?? cover
+        }
+        var pending: [TileIndex] = []
+        for tile in indexes {
+            guard let record = layers.tiles.records[tile],
+                  let image = rasterizer.renderTileImage(
+                      snapshot: snapshot,
+                      page: index,
+                      region: record.region,
+                      cover: cover,
+                      scale: record.scale,
+                      pixelWidth: TilePlanner.tilePixels(record.region.width, scale: record.scale),
+                      pixelHeight: TilePlanner.tilePixels(record.region.height, scale: record.scale),
+                      counters: counters
+                  ) else {
+                pending.append(tile)
+                continue
+            }
+            layers.tiles.setImage(
+                image,
+                scale: record.scale,
+                at: tile,
+                backdrop: rasterizer.backdrops.epoch,
+                revision: snapshot.revision,
+                transaction: false
+            )
+        }
+        return pending
+    }
+
+    /// After strokes were added to or removed from a page: the tiles they cross are painted now,
+    /// the others are marked current. Up to `limit` tiles are painted on this thread; with more,
+    /// they wait for the render queue. Call `pageDidChange` afterwards for anything left.
+    func repaint(page index: Int, strokes: [Stroke], fromRevision: Int, limit: Int = .max) {
+        guard let model = notebook?.model, model.pages.indices.contains(index),
+              let layers = mountedPages[index], !strokes.isEmpty else { return }
+        var crossed: [TileIndex] = []
+        for record in layers.tiles.records.values where record.scale > 0 {
+            if strokes.contains(where: { StrokeCull.intersects($0, region: record.region, scale: record.scale) }) {
+                crossed.append(record.index)
+            }
+        }
+        layers.tiles.stampRevision(model.pages[index].revision, from: fromRevision, except: Set(crossed))
+        if !crossed.isEmpty, crossed.count <= limit {
+            _ = renderTilesNow(page: index, indexes: crossed)
+        }
+    }
+
+    /// Undo or redo of one stroke: at most four tiles on this thread.
+    func refreshTiles(page index: Int, stroke: Stroke, fromRevision: Int) {
+        repaint(page: index, strokes: [stroke], fromRevision: fromRevision, limit: 4)
+    }
+
+    /// Tiles of a mounted page that do not show its current revision.
+    func pendingTiles(page index: Int) -> Set<TileIndex> {
+        guard let model = notebook?.model, model.pages.indices.contains(index), let layers = mountedPages[index] else {
+            return []
+        }
+        let revision = model.pages[index].revision
+        return Set(layers.tiles.records.values.compactMap { $0.imageRevision == revision ? nil : $0.index })
+    }
+
+    /// A stroke is already in every tile: the next frame need not plan this page again.
+    func noteCommittedRevision(page index: Int) {
+        guard var key = lastFrameKey, key.mounted.contains(index), tilesReady(page: index, includingMargin: true),
+              let revision = notebook?.model.pages[index].revision else { return }
+        key.pages[index - key.mounted.lowerBound].revision = revision
+        lastFrameKey = key
+    }
+
+    /// Renders the page's preview again half a second after the last edit, not after every one.
+    func schedulePreviewRefresh(page index: Int) {
+        deferredPreviews.insert(index)
+        previewRefresh?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.deferredPreviews.removeAll()
+            self.invalidate()
+        }
+        previewRefresh = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func clearDeferredPreviews() {
+        previewRefresh?.cancel()
+        previewRefresh = nil
+        deferredPreviews.removeAll()
+    }
+
+    /// Plans the tiles again on the next frame.
+    func refreshSoon() {
+        invalidate()
+    }
+
+    // MARK: Whiteboard
+
+    /// Keeps at least half a screen of board past the view's right and bottom edges. The page
+    /// grows in the open model only: no edit, nothing moves, and no page is mounted again.
+    func growBoard() {
+        guard isWhiteboard, !penDown, let page = notebook?.model.pages.first, !mount.placements.isEmpty else { return }
+        let frame = pageFrame(0)
+        let visible = visibleRect
+        let view = Box(
+            minX: max(0, Double(visible.minX - frame.minX)),
+            minY: max(0, Double(visible.minY - frame.minY)),
+            maxX: max(0, Double(visible.maxX - frame.minX)),
+            maxY: max(0, Double(visible.maxY - frame.minY))
+        )
+        guard let size = Whiteboard.roomFor(pageWidth: page.width, pageHeight: page.height, view: view) else { return }
+        page.growOpenSize(width: size.width, height: size.height)
+        let layout = ZoomMath.layout(pageSizes: [(width: page.width, height: page.height)])
+        mount = PageMount(placements: layout.pages)
+        contentWidth = layout.contentWidth
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        documentView.setFrameSize(NSSize(width: layout.contentWidth, height: layout.contentHeight))
+        mountedPages[0]?.setFrame(pageFrame(0))
+        CATransaction.commit()
+        // The edge tiles that were cut short need painting even when the spans did not change.
+        lastFrameKey = nil
     }
 
     // MARK: Zoom and scroll
@@ -387,6 +597,11 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     }
 
     @objc private func boundsDidChange(_ notification: Notification) {
+        let bounds = scrollView.contentView.bounds
+        if bounds != lastClipBounds {
+            lastClipBounds = bounds
+            ink?.viewportChanged()
+        }
         revealedPage = nil
         updateZoomPercent()
         setNeedsRefresh()
@@ -394,6 +609,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     @objc private func magnifyWillStart(_ notification: Notification) {
         // The layers scale with the view; tiles are planned again when the pinch ends.
+        ink?.viewportChanged()
         liveMagnifying = true
     }
 
@@ -478,6 +694,11 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     /// Mounts, places and plans the pages near the viewport.
     private func refresh() {
+        // Nothing moves or is evicted under a stroke; `penDown` ending refreshes.
+        guard !penDown else {
+            needsRefresh = true
+            return
+        }
         needsRefresh = false
         guard let notebook, !pendingInitialFit else { return }
         let visible = visibleRect
@@ -487,6 +708,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         noteMotion(visible, now: now)
         updateZoomPercent()
         let allowTiles = !liveMagnifying && now >= wheelZoomUntil
+        if allowTiles { growBoard() }
         // A whiteboard has no preview, so its tiles never wait.
         let fast = movingFast && !isWhiteboard
         if allowTiles { placedScale = tilePixelScale }
@@ -623,6 +845,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         let epoch = rasterizer.backdrops.epoch
         let layers = mountedPages[index]
         if layers?.hasPreview(revision: revision, epoch: epoch) == true { return }
+        if deferredPreviews.contains(index) { return }
         let structure = model.structureGeneration
         if let image = previews.image(page: index, revision: revision, structure: structure) {
             layers?.setPreview(image, revision: revision, epoch: epoch)
@@ -715,7 +938,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             return
         }
         layers.tiles.setImage(image, scale: record.scale, at: index, backdrop: key.backdrop, revision: key.revision)
-        evictOverBudget()
+        if !penDown { evictOverBudget() }
+        onTileInstalled?(key.page, index)
         onTilesLanded?()
     }
 

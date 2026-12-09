@@ -70,7 +70,9 @@ extension TileLayerController {
             var skip = Set(missed)
             for update in updates { skip.insert(update.0) }
             stampRevision(revision, from: fromRevision, except: skip)
-            return AppendStrokeResult(committed: false, tileCount: 0, missed: missed)
+            // The updated bitmaps are not installed, so every crossed tile still lacks the stroke:
+            // the caller must paint (or wait for) all of them, not only the ones that failed.
+            return AppendStrokeResult(committed: false, tileCount: 0, missed: crossed.map(\.index))
         }
         for (index, image, scale) in updates {
             setImage(image, scale: scale, at: index, revision: revision, transaction: false)
