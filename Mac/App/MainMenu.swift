@@ -95,6 +95,7 @@ enum MainMenu {
         journalMenu.addItem(item("Duplicate Page", #selector(KallioActions.duplicatePage(_:))))
         journalMenu.addItem(item("Delete Page", #selector(KallioActions.deletePage(_:))))
         journalMenu.addItem(.separator())
+        journalMenu.addItem(item("Insert Image…", #selector(KallioActions.insertImage(_:))))
         journalMenu.addItem(item("Paper Style…", #selector(KallioActions.choosePaperStyle(_:))))
         journalMenu.addItem(item("Layers…", #selector(KallioActions.showLayers(_:))))
         main.addItem(top("Journal", journalMenu))

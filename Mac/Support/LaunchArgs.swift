@@ -28,6 +28,12 @@ enum LaunchArgs {
     /// `-kallioOpenPopover pen`: opens that tool's options popover before the shot.
     static var shotPopover: String? { value(after: "-kallioOpenPopover") }
 
+    /// `-kallioPage 5`: the 1-based page the shot shows, for a notebook that is damaged elsewhere.
+    static var shotPage: Int? {
+        guard let text = value(after: "-kallioPage"), let page = Int(text), page > 0 else { return nil }
+        return page
+    }
+
     /// `-kallioShowPages`: shows the Pages sidebar for the shot (never saved).
     static var shotShowPages: Bool { ProcessInfo.processInfo.arguments.contains("-kallioShowPages") }
 
@@ -39,6 +45,23 @@ enum LaunchArgs {
 
     /// `-kallioBenchScale <n>`: benchmark as if the display had `n` pixels per point.
     static var benchScale: Double? { value(after: "-kallioBenchScale").flatMap(Double.init) }
+
+    /// `-kallioBenchCorpus <corpusDir> <out.json>`: the conformance corpus benchmark (`BenchCorpus`).
+    static var benchCorpus: (directory: String, output: String)? {
+        guard let pair = pair(after: "-kallioBenchCorpus") else { return nil }
+        return (directory: pair.document, output: pair.output)
+    }
+
+    /// A test, a shot or a benchmark: no sheet may block the run (the damaged-page notice).
+    static var isAutomatedRun: Bool {
+        smokePath != nil
+            || shotDocument != nil
+            || shotSettings != nil
+            || benchPath != nil
+            || benchCorpus != nil
+            || inkDemoPath != nil
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     /// `-kallioInkDemo <out.png>` (Debug): draw three strokes, write the window as a PNG, quit.
     static var inkDemoPath: String? {
@@ -135,16 +158,18 @@ enum LaunchArgs {
                 // Layout (and the saved frame) settle only after the window is on screen.
                 if let size {
                     window.setContentSize(NSSize(width: size.width, height: size.height))
-                    // A window cannot be taller than the screen's visible frame while it is on
-                    // screen, so a taller shot is taken with the window ordered out: only the
-                    // layer tree is drawn from it.
-                    let framed = window.frame.height - (window.contentView?.frame.height ?? window.frame.height)
+                    // A window cannot be taller than the display while it is titled, so a
+                    // taller shot is taken from a borderless window of exactly the shot size.
                     if (window.contentView?.frame.height ?? 0) < size.height {
-                        window.orderOut(nil)
-                        window.setFrame(
-                            NSRect(x: 0, y: 0, width: size.width, height: size.height + framed),
-                            display: true
-                        )
+                        window.styleMask = [.borderless]
+                        window.setContentSize(NSSize(width: size.width, height: size.height))
+                        window.setFrameOrigin(NSPoint(x: 0, y: 0))
+                        window.layoutIfNeeded()
+                        window.contentView?.layoutSubtreeIfNeeded()
+                        if let editor = (window.windowController as? EditorWindowController)?.editorViewController {
+                            editor.canvasViewController.reloadLayout()
+                            editor.canvasViewController.reveal(page: 0)
+                        }
                     }
                 }
                 if let popover,
@@ -155,6 +180,10 @@ enum LaunchArgs {
                 if shotShowPages,
                    let editor = (window.windowController as? EditorWindowController)?.editorViewController {
                     editor.showPagesSidebarForShot()
+                }
+                if let page = shotPage,
+                   let editor = (window.windowController as? EditorWindowController)?.editorViewController {
+                    editor.goToPage(page - 1)
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     closeOtherDocuments(than: document)
@@ -224,38 +253,30 @@ enum LaunchArgs {
     /// material blank. A window that is not on screen (a shot taller than the display) has no
     /// screen image, so its layer tree is drawn.
     static func capture(window: NSWindow, to url: URL) -> Bool {
-        guard let image = onScreenImage(of: window) ?? layerImage(of: window) else { return false }
+        // A window on screen is read from the window server. One that is not (a shot taller than
+        // the display is ordered out) has no window image, so its layer tree is drawn.
+        let image = window.isVisible
+            ? (onScreenImage(of: window) ?? layerImage(of: window))
+            : layerImage(of: window)
+        guard let image else { return false }
         return write(image, scale: window.backingScaleFactor, to: url)
     }
 
+    /// The window's own image, taken from the window server by window number. Capturing the
+    /// window (rather than the screen region under it) needs no Screen Recording permission, so
+    /// the shot is the same whatever is in front and on whichever display the window opened.
+    /// Visible popovers are child windows; they are drawn over it at their own place.
     private static func onScreenImage(of window: NSWindow) -> CGImage? {
-        guard window.isVisible else { return nil }
+        guard window.windowNumber > 0 else { return nil }
+        let children = (window.childWindows ?? []).filter(\.isVisible)
         var frame = window.frame
         // A popover hangs outside the window frame; the union holds both.
-        for child in window.childWindows ?? [] where child.isVisible {
+        for child in children {
             frame = frame.union(child.frame)
         }
-        let display = CGDisplayBounds(CGMainDisplayID())
-        let onScreen = CGRect(
-            x: frame.minX - display.minX,
-            y: display.maxY - frame.maxY,
-            width: frame.width,
-            height: frame.height
-        )
-        guard display.contains(onScreen) else { return nil }
-        // (`CGWindowListCreateImage` is deprecated, but ScreenCaptureKit is asynchronous.)
-        return CGWindowListCreateImage(onScreen, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution])
-    }
-
-    /// `cacheDisplay` misses layer-only content, so the layer tree is rendered instead.
-    private static func layerImage(of window: NSWindow) -> CGImage? {
-        guard let content = window.contentView, let frame = content.superview else { return nil }
-        frame.layoutSubtreeIfNeeded()
-        frame.displayIfNeeded()
-        CATransaction.flush()
         let scale = window.backingScaleFactor
-        let width = Int((frame.bounds.width * scale).rounded())
-        let height = Int((frame.bounds.height * scale).rounded())
+        let width = Int((frame.width * scale).rounded())
+        let height = Int((frame.height * scale).rounded())
         guard width > 0, height > 0,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -267,9 +288,67 @@ enum LaunchArgs {
                   space: space,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ) else { return nil }
-        context.scaleBy(x: scale, y: scale)
-        frame.layer?.render(in: context)
+        // The desk behind the window, so a piece the window server refuses is not a hole.
+        context.setFillColor(CGColor(srgbRed: 0.84, green: 0.85, blue: 0.89, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        var captured = 0
+        // (`CGWindowListCreateImage` is deprecated, but ScreenCaptureKit is asynchronous.)
+        for piece in [window] + children {
+            let id = CGWindowID(piece.windowNumber)
+            guard let image = CGWindowListCreateImage(
+                .null, .optionIncludingWindow, id, [.boundsIgnoreFraming, .bestResolution]
+            ) else { continue }
+            context.draw(image, in: CGRect(
+                x: (piece.frame.minX - frame.minX) * scale,
+                y: (piece.frame.minY - frame.minY) * scale,
+                width: piece.frame.width * scale,
+                height: piece.frame.height * scale
+            ))
+            captured += 1
+        }
+        guard captured > 0 else { return nil }
         return context.makeImage()
+    }
+
+    /// `cacheDisplay` misses layer-only content, so the layer tree is rendered instead. The
+    /// layers go into their own bitmap and are drawn over the desk: rendering them straight
+    /// into the output clears what was painted under them.
+    private static func layerImage(of window: NSWindow) -> CGImage? {
+        guard let content = window.contentView, let frame = content.superview else { return nil }
+        frame.layoutSubtreeIfNeeded()
+        frame.displayIfNeeded()
+        CATransaction.flush()
+        let scale = window.backingScaleFactor
+        let width = Int((frame.bounds.width * scale).rounded())
+        let height = Int((frame.bounds.height * scale).rounded())
+        guard width > 0, height > 0,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        func context() -> CGContext? {
+            CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        }
+        guard let layers = context(), let output = context() else { return nil }
+        layers.scaleBy(x: scale, y: scale)
+        frame.layer?.render(in: layers)
+        guard let contents = layers.makeImage() else { return nil }
+        output.scaleBy(x: scale, y: scale)
+        // The desk behind the page: nothing else paints it when the window never displayed.
+        let desk = Palette.canvasDesk.usingColorSpace(.sRGB) ?? NSColor.windowBackgroundColor
+        output.setFillColor(desk.cgColor)
+        output.fill(frame.bounds)
+        output.saveGState()
+        output.translateBy(x: 0, y: frame.bounds.height)
+        output.scaleBy(x: 1, y: -1)
+        output.draw(contents, in: frame.bounds)
+        output.restoreGState()
+        return output.makeImage()
     }
 
     private static func write(_ image: CGImage, scale: CGFloat, to url: URL) -> Bool {

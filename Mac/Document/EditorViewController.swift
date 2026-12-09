@@ -23,6 +23,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     private let hairline = ColorFillView(fillColor: Palette.line)
     private let pagesDivider = ColorFillView(fillColor: Palette.line)
+    /// IMG-01: the panel and normalisation of a picture inserted from disk.
+    private let imageInsert = ImageInsertController()
+    /// Spec §8: the damaged-page notice is shown once per open notebook.
+    private var announcedDamagedPage = false
     private(set) var barHostingView: NSHostingView<EditorBar>?
     private var barHeightConstraint: NSLayoutConstraint!
     private var hairlineHeightConstraint: NSLayoutConstraint!
@@ -71,6 +75,9 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
         canvasViewController.onCurrentPageChange = { [weak self] page in
             self?.pagesSidebar.setCurrentPage(page)
+        }
+        canvasViewController.onDamagedPageSeen = { [weak self] in
+            self?.announceDamagedPage()
         }
         pagesSidebar.onCommand = { [weak self] command, index in
             self?.runPageCommand(command, at: index)
@@ -216,6 +223,11 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     @objc func selectSelectTool(_ sender: Any?) { choose(.select) }
     @objc func selectLaserTool(_ sender: Any?) { choose(.laser) }
     @objc func insertLatex(_ sender: Any?) { choose(.latex) }
+
+    /// Journal → Insert Image… and the File menu: a picture from disk lands on the current page.
+    @objc func insertImage(_ sender: Any?) {
+        imageInsert.presentOpenPanel(from: self)
+    }
 
     @objc func selectRulerTool(_ sender: Any?) {
         state.rulerOn.toggle()
@@ -431,6 +443,13 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         case #selector(selectLaserTool(_:)): return mark(menuItem, state.tool == .laser)
         case #selector(insertLatex(_:)): return mark(menuItem, state.tool == .latex)
         case #selector(selectRulerTool(_:)): return mark(menuItem, state.rulerOn)
+        case #selector(insertImage(_:)):
+            // A whiteboard has a page too, so this is not `canEditPages` (which excludes it).
+            guard let notebook, !notebook.isReadOnly,
+                  notebook.model.pages.indices.contains(currentPageIndex) else { return false }
+            let page = notebook.model.pages[currentPageIndex]
+            page.load()
+            return page.damage == nil
         default:
             return false
         }
@@ -453,6 +472,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     /// Shows the notebook's current model from the top: on attach, and after a revert.
     func reloadNotebook() {
+        announcedDamagedPage = false
         if let notebook {
             canvasViewController.load(notebook)
             pagesSidebar.notebook = notebook
@@ -461,6 +481,21 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             pagesSidebar.notebook = nil
         }
         applyPagesVisibility()
+    }
+
+    // MARK: - Damaged pages
+
+    /// Spec §8: one non-blocking sheet per open notebook, the first time a damaged page shows.
+    /// Tests, screenshots and benchmarks never get a sheet (it would block the run).
+    private func announceDamagedPage() {
+        guard !announcedDamagedPage else { return }
+        announcedDamagedPage = true
+        guard let window = view.window, !LaunchArgs.isAutomatedRun else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = KallioMessage.damagedPageTitle
+        alert.informativeText = KallioMessage.damagedPageBody
+        alert.beginSheetModal(for: window)
     }
 
     // MARK: - Drag and drop

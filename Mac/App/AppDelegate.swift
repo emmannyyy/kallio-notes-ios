@@ -17,15 +17,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LaunchArgs.runShotIfRequested()
         LaunchArgs.runSettingsShotIfRequested()
         Bench.runIfRequested()
+        BenchCorpus.runIfRequested()
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        // The smoke run, the shots, the benchmark and the unit tests open their own windows;
+        // The smoke run, the shots, the benchmarks and the unit tests open their own windows;
         // an untitled window at launch would only add a window to the smoke line.
         LaunchArgs.smokePath == nil
             && LaunchArgs.shotDocument == nil
             && LaunchArgs.shotSettings == nil
             && LaunchArgs.benchPath == nil
+            && LaunchArgs.benchCorpus == nil
             && LaunchArgs.inkDemoPath == nil
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
@@ -45,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ sender: NSApplication, openFile filename: String) -> Bool {
         guard LaunchArgs.shotDocument == nil,
               LaunchArgs.shotSettings == nil,
+              LaunchArgs.benchPath == nil,
+              LaunchArgs.benchCorpus == nil,
               LaunchArgs.inkDemoPath == nil else { return true }
         NSDocumentController.shared.openDocument(
             withContentsOf: URL(fileURLWithPath: filename),

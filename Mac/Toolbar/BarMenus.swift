@@ -16,6 +16,7 @@ enum BarMenus {
         menu.addItem(item("Delete Page", #selector(KallioActions.deletePage(_:))))
         menu.addItem(item("Paper Style…", #selector(KallioActions.choosePaperStyle(_:))))
         menu.addItem(item("Layers…", #selector(KallioActions.showLayers(_:))))
+        menu.addItem(item("Insert Image…", #selector(KallioActions.insertImage(_:))))
         menu.addItem(.separator())
         menu.addItem(item("Find…", #selector(KallioActions.showFind(_:))))
         menu.addItem(item(barHidden ? "Show Toolbar" : "Hide Toolbar", #selector(KallioActions.toggleEditorBar(_:))))

@@ -36,6 +36,7 @@ import AppKit
     @objc optional func selectLaserTool(_ sender: Any?)
     @objc optional func selectRulerTool(_ sender: Any?)
     @objc optional func insertLatex(_ sender: Any?)
+    @objc optional func insertImage(_ sender: Any?)
     @objc optional func showFind(_ sender: Any?)
     @objc optional func findNext(_ sender: Any?)
     @objc optional func findPrevious(_ sender: Any?)
