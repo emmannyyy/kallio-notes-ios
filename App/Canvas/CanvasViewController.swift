@@ -133,6 +133,10 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     var focusPage: Int?
     var focusIndicator: Int?
     var lastStructureCenter = -1
+    /// The note over each damaged page (spec §8), by page index.
+    var damagedOverlays: [Int: DamagedPageOverlayView] = [:]
+    /// The places input was refused and already explained, so the toast shows once each.
+    private var announcedBlocks = Set<String>()
     #if DEBUG
     /// Page points the UI test samples after a move/undo. Empty unless a replay sets them.
     var inkProbes: [(x: Double, y: Double)] = []
@@ -629,6 +633,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         textTool?.relayout()
         ribbons.update()
+        refreshDamageOverlays()
         if event == .settled {
             scrollView.snapPageOrigins()
         }
@@ -729,6 +734,55 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         guard session?.notebook != nil else { return }
         findInk?.documentChanged()
         syncTapeTap()
+    }
+
+    // MARK: - Damaged pages and read-only notebooks
+
+    /// A page whose entry would not read (spec §8) shows its paper and a note, and takes no ink.
+    private func refreshDamageOverlays() {
+        let mounted = scrollView.mountedPageIndexes()
+        for (index, overlay) in damagedOverlays.map({ ($0.key, $0.value) }) {
+            let current = scrollView.pageViews.indices.contains(index) ? scrollView.pageViews[index] : nil
+            if !mounted.contains(index) || overlay.superview !== current {
+                overlay.removeFromSuperview()
+                damagedOverlays[index] = nil
+            }
+        }
+        for pageView in scrollView.pageViews where mounted.contains(pageView.index) {
+            pageView.page.load()
+            let damaged = pageView.page.damage != nil
+            if damaged, damagedOverlays[pageView.index] == nil {
+                let overlay = DamagedPageOverlayView(pageIndex: pageView.index)
+                overlay.frame = pageView.bounds
+                overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                pageView.addSubview(overlay)
+                damagedOverlays[pageView.index] = overlay
+            } else if !damaged, let overlay = damagedOverlays.removeValue(forKey: pageView.index) {
+                overlay.removeFromSuperview()
+            }
+        }
+    }
+
+    /// False when this page must not be edited: it is damaged (spec §8), or the notebook was made
+    /// by a newer version and is read-only (spec §7). Says why at the bottom, once per page (once
+    /// for a read-only notebook).
+    func pageAcceptsInput(_ pageView: PageView) -> Bool {
+        pageView.page.load()
+        let message: String
+        let key: String
+        if pageView.page.damage != nil {
+            message = "This page is damaged and can't be edited."
+            key = "page-\(pageView.index)"
+        } else if session?.isReadOnly == true {
+            message = "Update Kallio Notes to edit this notebook."
+            key = "read-only"
+        } else {
+            return true
+        }
+        if announcedBlocks.insert(key).inserted {
+            showBookmarkToast(message)
+        }
+        return false
     }
 
     /// Cheap stand-in for the tile set: row and column span of the expanded viewport.
@@ -2449,7 +2503,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         case .print:
             printPDF()
         case .copy:
-            runXournalExport(dated: true, source: toolbar.shareAnchor)
+            runKallioCopy(source: toolbar.shareAnchor)
         case .xournal:
             runXournalExport(dated: false, source: toolbar.shareAnchor)
         }
@@ -2612,6 +2666,52 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
 
     @objc private func shareNotebook() {
         runXournalExport(dated: false, source: shareButton.isHidden ? toolbar.shareAnchor : shareButton)
+    }
+
+    /// "Save a copy": one `.kallio` file holding every live entry (spec §5.4), after the session has
+    /// saved, so the copy is what is on screen. The library's own file is only read.
+    private func runKallioCopy(source: UIView?) {
+        guard !shareBusy else { return }
+        setShareBusy(true)
+        showShareProgress("Saving a copy…")
+        let anchor = source ?? toolbar.shareAnchor
+        let title = currentNotebookTitle()
+        guard let session else {
+            setShareBusy(false)
+            shareBanner.hide()
+            showShareError("Could not save a copy. Please try again.")
+            return
+        }
+        let id = session.notebookId
+        let store = LocalStore.directory.pinned()
+        Task { @MainActor in
+            guard await session.saveAndWait() else {
+                self.setShareBusy(false)
+                self.shareBanner.hide()
+                self.showShareError("Could not save a copy. Please try again.")
+                return
+            }
+            // The store's writer queue holds off a save landing half way through the copy.
+            store.writer.async {
+                do {
+                    let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                    let fileURL = try KallioShare.copy(id: id, title: title, in: store, folder: folder)
+                    DispatchQueue.main.async {
+                        self.setShareBusy(false)
+                        self.shareBanner.hide()
+                        self.lastShareName = fileURL.lastPathComponent
+                        self.lastShareEntries = []
+                        self.publishDebug()
+                        ShareController.present(urls: [fileURL], from: self, source: anchor, folder: folder)
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.setShareBusy(false)
+                        self.showShareError("Could not save a copy. Please try again.")
+                    }
+                }
+            }
+        }
     }
 
     private func runXournalExport(dated: Bool, source: UIView?) {

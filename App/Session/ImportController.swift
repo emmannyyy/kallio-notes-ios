@@ -12,15 +12,19 @@ final class ImportController: NSObject, UIDocumentPickerDelegate {
     private var expectingNewPDF = false
 
     func presentNotebooks(from controller: UIViewController) {
-        let xopp = UTType("com.studyszn.xopp") ?? .data
-        let xoj = UTType(filenameExtension: "xoj") ?? .data
-        present(types: [xopp, xoj, .pdf], multiple: false, from: controller)
+        present(types: Self.notebookTypes, multiple: false, from: controller)
     }
 
     func presentXournalImport(from controller: UIViewController) {
+        present(types: Self.notebookTypes, multiple: true, from: controller)
+    }
+
+    /// A Kallio notebook first, then the Xournal++ formats it can still import, then a PDF for a new one.
+    private static var notebookTypes: [UTType] {
+        let kallio = UTType("com.studyszn.kallio") ?? .data
         let xopp = UTType("com.studyszn.xopp") ?? .data
         let xoj = UTType(filenameExtension: "xoj") ?? .data
-        present(types: [xopp, xoj, .pdf], multiple: true, from: controller)
+        return [kallio, xopp, xoj, .pdf]
     }
 
     func presentPDF(from controller: UIViewController) {

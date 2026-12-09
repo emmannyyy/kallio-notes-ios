@@ -302,9 +302,9 @@ final class LibraryStore {
         }
     }
 
-    /// Save a copy from the library card menu (`docs/SHARING.md`, Keeping work safe §3).
-    /// Downloads the latest cloud copy when available (or uses the cached copy on this device),
-    /// builds `<name> (YYYY-MM-DD).zip` or `.xopp`, and opens the system share sheet.
+    /// Save a copy from the library card menu (`docs/SHARING.md`, Keeping work safe §3): a
+    /// `<title>.kallio` file holding the whole notebook (spec §5.4), from the copy on this device
+    /// (compacted) or, for a notebook only in the cloud, from its downloaded `.xopp` and PDF.
     func saveCopy(_ id: String) {
         guard !savingCopy, let note = notebooks.first(where: { $0.id == id }) else { return }
         savingCopy = true
@@ -314,90 +314,71 @@ final class LibraryStore {
         let cloud = Self.cloudDirectory()
         let xoppPath = note.xoppPath
         let pdfPath = note.pdfPath
-        // Cloud downloads must not hold the shared local-save queue; read local files on it, download elsewhere.
+        // Cloud downloads must not hold the shared local-save queue; local reads go through its writer.
         DispatchQueue.global(qos: .userInitiated).async {
-            let (localMeta, localPdf) = directory.writer.sync { () -> (LocalNotebookMeta?, Data?) in
-                let localPdfURL = directory.fileURL(id: id, name: LocalNotebookName.background)
-                return (
-                    try? directory.readMeta(id: id),
-                    localPdfURL.flatMap { try? Data(contentsOf: $0) }
-                )
-            }
-
-            var xoppBytes: Data?
-            var pdfBytes: Data?
-            if let cloud, !xoppPath.isEmpty, localMeta?.unsent != true {
-                if let downloaded = try? cloud.download(path: xoppPath), !downloaded.isEmpty {
-                    xoppBytes = downloaded
-                    if let pdfPath, !pdfPath.isEmpty {
-                        pdfBytes = (try? cloud.download(path: pdfPath)) ?? localPdf
-                    } else {
-                        pdfBytes = localPdf
-                    }
-                }
-            }
-            if xoppBytes == nil,
-               let localXopp = directory.writer.sync(execute: { try? KallioLibrary.xoppBytes(id: id, in: directory) }),
-               !localXopp.isEmpty {
-                xoppBytes = localXopp
-                pdfBytes = localPdf
-                // A `.kallio` copy may not have extracted its PDF yet.
-                if pdfBytes == nil, let scratch = try? ShareStaging.folder(tmp: FileManager.default.temporaryDirectory) {
-                    pdfBytes = KallioLibrary.pdfFile(id: id, in: directory, orExtractInto: scratch)
-                        .flatMap { try? Data(contentsOf: $0) }
-                    try? FileManager.default.removeItem(at: scratch)
-                }
-            }
-
-            guard let xopp = xoppBytes, !xopp.isEmpty else {
-                Task { @MainActor in
-                    LibraryStore.shared.savingCopy = false
-                    LibraryStore.shared.status = "This notebook is not on this device. Connect to the internet and try again."
-                }
-                return
-            }
-
-            do {
-                let exported = try XournalExport.buildNotebookCopy(
-                    title: title,
-                    xopp: xopp,
-                    pdf: pdfBytes
-                )
-                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
-                let fileURL = folder.appendingPathComponent(exported.name)
-                try exported.data.write(to: fileURL, options: [.atomic])
-                Task { @MainActor in
-                    LibraryStore.shared.savingCopy = false
-                    guard let controller = AppModel.shared.topController() else {
-                        try? FileManager.default.removeItem(at: folder)
-                        LibraryStore.shared.status = "Could not save a copy. Please try again."
-                        return
-                    }
-                    ShareController.present(
-                        urls: [fileURL],
-                        from: controller,
-                        source: controller.view,
-                        folder: folder
-                    ) { completed in
-                        Task { @MainActor in
-                            if completed {
-                                LibraryStore.shared.status = "Saved a copy of “\(title)”."
-                            } else {
-                                LibraryStore.shared.status = nil
-                            }
-                        }
-                    }
-                }
-            } catch let exportError as XournalExportError {
-                let message = exportError.localizedDescription
-                Task { @MainActor in
-                    LibraryStore.shared.savingCopy = false
-                    LibraryStore.shared.status = message
-                }
-            } catch {
+            guard let folder = try? ShareStaging.folder(tmp: FileManager.default.temporaryDirectory) else {
                 Task { @MainActor in
                     LibraryStore.shared.savingCopy = false
                     LibraryStore.shared.status = "Could not save a copy. Please try again."
+                }
+                return
+            }
+            let onDevice = directory.writer.sync {
+                guard let url = directory.fileURL(id: id, name: LocalNotebookName.kallio) else { return false }
+                return FileManager.default.fileExists(atPath: url.path)
+            }
+            var xopp: Data?
+            var pdf: Data?
+            if !onDevice {
+                if let cloud, !xoppPath.isEmpty, let downloaded = try? cloud.download(path: xoppPath), !downloaded.isEmpty {
+                    xopp = downloaded
+                    if let pdfPath, !pdfPath.isEmpty {
+                        pdf = try? cloud.download(path: pdfPath)
+                    }
+                }
+                if xopp == nil {
+                    xopp = directory.writer.sync { try? directory.readDocument(id: id) }
+                }
+                if pdf == nil, let url = directory.fileURL(id: id, name: LocalNotebookName.background) {
+                    pdf = try? Data(contentsOf: url)
+                }
+            }
+
+            let fileURL: URL
+            do {
+                fileURL = try directory.writer.sync {
+                    try KallioShare.copy(id: id, title: title, in: directory, folder: folder, xopp: xopp, pdf: pdf)
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                Task { @MainActor in
+                    LibraryStore.shared.savingCopy = false
+                    LibraryStore.shared.status = onDevice || xopp != nil
+                        ? "Could not save a copy. Please try again."
+                        : "This notebook is not on this device. Connect to the internet and try again."
+                }
+                return
+            }
+            Task { @MainActor in
+                LibraryStore.shared.savingCopy = false
+                guard let controller = AppModel.shared.topController() else {
+                    try? FileManager.default.removeItem(at: folder)
+                    LibraryStore.shared.status = "Could not save a copy. Please try again."
+                    return
+                }
+                ShareController.present(
+                    urls: [fileURL],
+                    from: controller,
+                    source: controller.view,
+                    folder: folder
+                ) { completed in
+                    Task { @MainActor in
+                        if completed {
+                            LibraryStore.shared.status = "Saved a copy of “\(title)”."
+                        } else {
+                            LibraryStore.shared.status = nil
+                        }
+                    }
                 }
             }
         }

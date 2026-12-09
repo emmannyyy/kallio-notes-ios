@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 import XoppCore
 import XoppFind
+import XoppKallio
 import XoppSync
 
 /// Screenshot harness that needs no XCUITest (`scripts/p7-shots.sh`). DEBUG builds only.
@@ -84,6 +85,7 @@ enum ShotHarness {
         case pencilInk = "pencil-ink"
         case splineBar = "spline-bar"
         case shareError = "share-error"
+        case damagedPage = "damaged-page"
         case missingStrip = "missing-strip"
         case missingDialog = "missing-dialog"
         case sidebarSelect = "sidebar-select"
@@ -200,6 +202,10 @@ enum ShotHarness {
             case "outline":
                 guard let url = outlinedPDF() else { return false }
                 model.importExternal(url)
+            case "damaged":
+                // Three pages of handwriting, the second page's entry corrupted (spec §8).
+                guard let url = damagedKallio() else { return false }
+                model.importExternal(url)
             case "scan", "scan30", "scan100":
                 // `scan`: page 1 has real text, pages 2-4 are pictures. The others are all pictures.
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("find-\(kind).pdf")
@@ -236,6 +242,7 @@ enum ShotHarness {
         case .findScanProgress: return "scan30"
         case .findScanTiming: return "scan100"
         case .samePdf: return "pdf"
+        case .damagedPage: return "damaged"
         default: return "blank"
         }
     }
@@ -275,6 +282,10 @@ enum ShotHarness {
             canvas.setSplineBarVisible(true)
         case .shareError, .missingStrip, .missingDialog:
             canvas.debugShowNotice(surface.rawValue)
+        case .damagedPage:
+            // Page 2 holds the damaged page: show it, and let the tiles and its note land.
+            canvas.jumpToPage(1)
+            await pause(1.5)
         case .sidebarSelect:
             canvas.runPageCommand(.insertAfter)
             await pause(0.5)
@@ -882,6 +893,37 @@ enum ShotHarness {
         root.insertChild(second, at: 1)
         document.outlineRoot = root
         return document.write(to: url) ? url : nil
+    }
+
+    /// Three pages of handwriting as a `.kallio` file whose page 2 entry is corrupted: its CRC no
+    /// longer matches, so the page shows its paper and the damaged-page note (spec §8).
+    private static func damagedKallio() -> URL? {
+        guard let document = HandwritingFixture.document(pages: 3), document.pages.count == 3 else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("damaged-page.kallio")
+        do {
+            try? FileManager.default.removeItem(at: url)
+            _ = try KallioNotebook.create(
+                at: url,
+                from: document,
+                notebookId: nil,
+                input: KallioSaveInput(title: "Damaged page", generator: "shots")
+            )
+            var bytes = try Data(contentsOf: url)
+            let name = "pages/\(document.pages[1].id).kpage"
+            guard let range = bytes.range(of: Data(name.utf8)), range.lowerBound >= 30 else { return nil }
+            // The local header is 30 bytes before the name; the extra field follows the name.
+            let header = range.lowerBound - 30
+            guard bytes[header] == 0x50, bytes[header + 1] == 0x4B, bytes[header + 2] == 0x03,
+                  bytes[header + 3] == 0x04 else { return nil }
+            let extra = Int(bytes[header + 28]) | Int(bytes[header + 29]) << 8
+            let dataStart = range.upperBound + extra
+            guard dataStart + 2 < bytes.count else { return nil }
+            bytes[dataStart + 1] ^= 0xFF
+            try bytes.write(to: url)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     private static func expandContents(_ canvas: CanvasViewController) {
