@@ -8,6 +8,11 @@ import Foundation
 /// A call that is rejected by the bounding box alone must not change it. Tests reset and read it.
 var erasePointWalks = 0
 
+/// How many stroke points an erase call (either function below) looked at. A call that the
+/// bounding box alone rejects reads none, so a move over empty paper leaves this at 0 (T5a).
+/// Tests reset and read it; it is a counter only, nothing reads it in the app.
+var erasePointsVisited = 0
+
 /// Bounding box of a stroke's points (centre line only, not its width).
 public struct PointBounds: Equatable, Sendable {
     public var minX: Double
@@ -33,6 +38,7 @@ public func strokeHitsEraser(_ stroke: Stroke, _ x: Double, _ y: Double, _ half:
         // Every finite point is inside. The box is not asked: a NaN first point would spoil it.
         guard x.isFinite, y.isFinite else { return false }
         erasePointWalks += 1
+        erasePointsVisited += stroke.points.count
         return stroke.points.contains { $0.x.isFinite && $0.y.isFinite }
     }
     let margin = 2.5 * half + 0.2
@@ -45,6 +51,7 @@ public func strokeHitsEraser(_ stroke: Stroke, _ x: Double, _ y: Double, _ half:
     let square = EraserSquare(x: x, y: y, half: half)
     var previous: StrokePoint?
     for point in stroke.points {
+        erasePointsVisited += 1
         if square.contains(point) { return true }
         if let previous, segmentIsHit(previous, point, square) { return true }
         previous = point
@@ -80,6 +87,7 @@ public func splitStroke(_ stroke: Stroke, _ x: Double, _ y: Double, _ halfSize: 
 
     let points = stroke.points
     guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
+    erasePointsVisited += points.count
     let inner = EraserSquare(x: x, y: y, half: halfSize)
     let first = points[0]
     // One point, or all points in one place: there is no centre line to cut.
