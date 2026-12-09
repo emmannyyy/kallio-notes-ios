@@ -28,6 +28,9 @@ enum LaunchArgs {
     /// `-kallioOpenPopover pen`: opens that tool's options popover before the shot.
     static var shotPopover: String? { value(after: "-kallioOpenPopover") }
 
+    /// `-kallioShowPages`: shows the Pages sidebar for the shot (never saved).
+    static var shotShowPages: Bool { ProcessInfo.processInfo.arguments.contains("-kallioShowPages") }
+
     /// `-kallioShotSettings <out.png>`: open the Settings window, write a PNG of it, quit.
     static var shotSettings: String? { value(after: "-kallioShotSettings") }
 
@@ -95,6 +98,8 @@ enum LaunchArgs {
         let appearance = shotAppearance
         let popover = shotPopover
         NSApp.setActivationPolicy(.regular)
+        // A shot is one window: a stray untitled or restored document must not tab in with it.
+        NSWindow.allowsAutomaticWindowTabbing = false
         // A run that stalls must not hold the build queue: a shot always quits, one way or another.
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 25) {
             print("KALLIO_SHOT watchdog")
@@ -112,6 +117,8 @@ enum LaunchArgs {
             // A shot is about the editor bar, so it gets the window's full width: the Notes panel
             // is not part of this card.
             (window.windowController as? EditorWindowController)?.notesItem.isCollapsed = true
+            // AppKit may add an untitled document of its own; close it, or it shows up as a tab.
+            closeOtherDocuments(than: document)
             // A shot must not use (or write back) the user's saved window frame.
             window.setFrameAutosaveName("")
             // After showing, so the size is not restored over: the content is exactly W×H.
@@ -145,7 +152,12 @@ enum LaunchArgs {
                    let tool = EditorTool(rawValue: popover) {
                     editor.openToolPopover(tool)
                 }
+                if shotShowPages,
+                   let editor = (window.windowController as? EditorWindowController)?.editorViewController {
+                    editor.showPagesSidebarForShot()
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    closeOtherDocuments(than: document)
                     let written = capture(window: window, to: URL(fileURLWithPath: outputPath))
                     print("KALLIO_SHOT \(written ? "ok" : "fail") \(outputPath)")
                     fflush(stdout)
@@ -195,6 +207,15 @@ enum LaunchArgs {
                 document.close()
             }
             NSApp.terminate(nil)
+        }
+    }
+
+    /// A shot is one document. AppKit can open an untitled document of its own at launch; this
+    /// closes it (and any restored window) so it cannot join the shot window as a tab.
+    private static func closeOtherDocuments(than document: NSDocument) {
+        for other in NSDocumentController.shared.documents where other !== document {
+            other.updateChangeCount(.changeCleared)
+            other.close()
         }
     }
 

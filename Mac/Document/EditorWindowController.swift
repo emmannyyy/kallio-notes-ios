@@ -88,6 +88,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         #selector(KallioActions.selectLaserTool(_:)),
         #selector(KallioActions.selectRulerTool(_:)),
         #selector(KallioActions.insertLatex(_:)),
+        #selector(KallioActions.togglePagesSidebar(_:)),
+        #selector(KallioActions.insertPageAfter(_:)),
+        #selector(KallioActions.duplicatePage(_:)),
+        #selector(KallioActions.deletePage(_:)),
+        #selector(KallioActions.choosePaperStyle(_:)),
     ]
 
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
