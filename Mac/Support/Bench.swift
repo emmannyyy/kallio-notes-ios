@@ -412,7 +412,7 @@ private final class BenchRun {
         } catch {
             results.set("export", "\(error)")
         }
-        measureKallio()
+        after(0.5) { $0.measureErase() }
     }
 
     // MARK: Erase
@@ -476,7 +476,15 @@ private final class BenchRun {
         if changed.contains(0) { values["error"] = "a run erased nothing" }
         state.eraserMode = savedMode
         results.set("erase", values)
-        finish()
+        // The `.kallio` file timings come next and must see the notebook they measured before:
+        // the page added for the eraser, and its 5,000 strokes, are dropped again.
+        removeErasePage(page)
+        measureKallio()
+    }
+
+    private func removeErasePage(_ index: Int) {
+        guard let canvas, let model = notebook?.model, deletePages(model, [index]) != nil else { return }
+        canvas.reloadLayout()
     }
 
     private func eraseRun(page: Int, points: [CGPoint]) -> (times: [Double], changed: Int) {
@@ -579,8 +587,7 @@ private final class BenchRun {
             results.set("kallio", values)
             results.set("rss_mb_peak_with_files", Self.peakFootprintMB())
             kallio = nil
-            // Card 011: the eraser measures last, on its own page, with the file timings done.
-            after(0.5) { $0.measureErase() }
+            finish()
         }
     }
 
