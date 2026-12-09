@@ -53,6 +53,9 @@ final class EraserController: CanvasInputHandler, @unchecked Sendable {
               canvas.notebook?.isReadOnly == false,
               let hit = canvas.pagePoint(fromWindow: event.locationInWindow),
               document.pages.indices.contains(hit.page) else { return false }
+        let page = document.pages[hit.page]
+        page.load()
+        guard page.damage == nil else { return false }
         begin(page: hit.page, point: hit.point)
         showRing(at: event.locationInWindow)
         return true
@@ -104,6 +107,9 @@ final class EraserController: CanvasInputHandler, @unchecked Sendable {
         case .down:
             guard accepts(pointer: pointer), let notebook = canvas?.notebook, !notebook.isReadOnly,
                   notebook.model.pages.indices.contains(page), let first = points.first else { return false }
+            let targetPage = notebook.model.pages[page]
+            targetPage.load()
+            guard targetPage.damage == nil else { return false }
             // A lost mouse-up must not leave two drags open.
             if isErasing { end() }
             begin(page: page, point: first)
