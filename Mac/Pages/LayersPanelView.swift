@@ -23,12 +23,14 @@ private final class LayerRowView: NSView, NSTextFieldDelegate {
     private let downChip: NSButton
     private let deleteChip: NSButton
     private let editing: Bool
+    private let editable: Bool
     private var chips: [NSButton] {
         [toggleChip, renameChip, upChip, downChip, deleteChip]
     }
 
     init(index: Int, layer model: Layer, active: Bool, count: Int, editing: Bool, draft: String, editable: Bool) {
         self.editing = editing
+        self.editable = editable
         let number = index + 1
         let name = model.name ?? "Layer \(number)"
         toggleChip = Self.chip(model.visible ? "Hide" : "Show", label: model.visible ? "Hide layer \(number)" : "Show layer \(number)", enabled: editable)
@@ -127,6 +129,7 @@ private final class LayerRowView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard editable else { return }
         onSelect?()
     }
 
@@ -274,10 +277,8 @@ final class LayersPanelView: NSView {
     }
 
     private func select(_ index: Int) {
-        guard let page, page.layers.indices.contains(index) else { return }
-        page.activeLayer = index
+        guard editable, let page, page.layers.indices.contains(index) else { return }
         onSelect?(pageIndex, index)
-        reload()
     }
 
     private func beginRename(_ index: Int) {

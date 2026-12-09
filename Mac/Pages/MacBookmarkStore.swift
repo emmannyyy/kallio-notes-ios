@@ -73,6 +73,11 @@ final class MacBookmarkStore {
         isLoaded = false
     }
 
+    /// Once an untitled or imported notebook is saved as `.kallio`, the file owns its bookmarks.
+    func stopMirroringDefaults() {
+        mirrorsDefaults = false
+    }
+
     private func read(_ key: String, pages: [Page]) {
         guard let list = defaults.array(forKey: Self.prefix + key) as? [[Any]] else { return }
         for entry in list {

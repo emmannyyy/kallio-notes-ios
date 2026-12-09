@@ -18,7 +18,7 @@ private final class BookmarkPageRow: NSView, NSTextFieldDelegate {
     private let removeButton = NSButton()
     private let paper: NSSize
 
-    init(page: Int, name: String, paper: NSSize, current: Bool) {
+    init(page: Int, name: String, paper: NSSize, current: Bool, editable: Bool) {
         self.page = page
         self.paper = paper
         super.init(frame: .zero)
@@ -27,7 +27,9 @@ private final class BookmarkPageRow: NSView, NSTextFieldDelegate {
         layer?.actions = NoAnimation.actions
         layer?.cornerRadius = 6
         if current {
-            layer?.backgroundColor = Palette.accent.withAlphaComponent(0.12).cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.backgroundColor = Palette.accent.withAlphaComponent(0.12).cgColor
+            }
         }
         setAccessibilityIdentifier("bookmark-row-\(page + 1)")
         thumb.wantsLayer = true
@@ -48,6 +50,8 @@ private final class BookmarkPageRow: NSView, NSTextFieldDelegate {
         nameField.focusRingType = .none
         nameField.placeholderString = "Add a name"
         nameField.lineBreakMode = .byTruncatingTail
+        nameField.isEditable = editable
+        nameField.isEnabled = editable
         nameField.delegate = self
         nameField.setAccessibilityIdentifier("bookmark-label-\(page + 1)")
         nameField.setAccessibilityLabel("Name for page \(page + 1)")
@@ -55,6 +59,8 @@ private final class BookmarkPageRow: NSView, NSTextFieldDelegate {
         removeButton.isBordered = false
         removeButton.bezelStyle = .inline
         removeButton.contentTintColor = Palette.muted
+        removeButton.isEnabled = editable
+        removeButton.alphaValue = editable ? 1 : 0.35
         removeButton.target = self
         removeButton.action = #selector(removed)
         removeButton.toolTip = "Remove bookmark from page \(page + 1)"
@@ -191,7 +197,13 @@ final class BookmarksListView: NSView {
 
     private func makeRow(_ mark: Mark) -> BookmarkPageRow {
         let index = mark.page
-        let row = BookmarkPageRow(page: index, name: mark.name, paper: mark.paper, current: index == current)
+        let row = BookmarkPageRow(
+            page: index,
+            name: mark.name,
+            paper: mark.paper,
+            current: index == current,
+            editable: editable
+        )
         row.onJump = { [weak self] in self?.onJump?(index) }
         row.onRemove = { [weak self] in
             guard let self, self.editable else { return }

@@ -179,6 +179,13 @@ final class NotebookDocument: NSDocument {
         noteEdit()
     }
 
+    /// Mirrors bookmarks loaded from UserDefaults on an import so the first Save as `.kallio`
+    /// keeps them without marking the freshly opened document dirty.
+    func seedManifestBookmarks(_ initial: [String: String]) {
+        guard !isReadOnly, manifestBookmarks.isEmpty, !initial.isEmpty else { return }
+        manifestBookmarks = initial
+    }
+
     /// Every editor reports its edits here, and an edit puts off a waiting compaction.
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
         super.updateChangeCount(change)
@@ -488,6 +495,7 @@ final class NotebookDocument: NSDocument {
         compactionTimer?.invalidate()
         compactionTimer = nil
         kallioNotebook = made
+        canvases.forEach { $0.bookmarks.stopMirroringDefaults() }
         // The canvas already draws this PDF, so it is not told to open it again.
         prepareEmbeddedPDF(of: made, tellCanvas: false)
     }

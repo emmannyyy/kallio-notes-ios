@@ -86,7 +86,9 @@ private final class OutlineRowView: NSView {
         layer?.actions = NoAnimation.actions
         layer?.cornerRadius = 5
         if current {
-            layer?.backgroundColor = Palette.accent.withAlphaComponent(0.12).cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.backgroundColor = Palette.accent.withAlphaComponent(0.12).cgColor
+            }
         }
         titleField.stringValue = row.title
         titleField.font = .systemFont(ofSize: 12, weight: row.depth == 0 ? .semibold : .regular)

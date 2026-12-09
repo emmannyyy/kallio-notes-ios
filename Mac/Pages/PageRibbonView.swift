@@ -228,7 +228,13 @@ final class MacBookmarkToast: NSView {
             width: width,
             height: Self.height
         )
-        label.frame = bounds.insetBy(dx: 12, dy: 0)
+        let textHeight = min(Self.height, ceil(label.intrinsicContentSize.height))
+        label.frame = NSRect(
+            x: 12,
+            y: ((bounds.height - textHeight) / 2).rounded(),
+            width: max(0, bounds.width - 24),
+            height: textHeight
+        )
         isHidden = false
         alphaValue = 1
         needsDisplay = true

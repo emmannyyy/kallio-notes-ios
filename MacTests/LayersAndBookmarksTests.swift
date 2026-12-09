@@ -290,6 +290,34 @@ final class LayersAndBookmarksTests: XCTestCase {
         XCTAssertNil(defaults.array(forKey: MacBookmarkStore.prefix + "file:test:3"))
     }
 
+    func testStopMirroringDefaultsStopsUserDefaultsWrites() throws {
+        let document = try threePages()
+        let defaults = testDefaults()
+        var saved: [String: String] = [:]
+        let store = MacBookmarkStore(defaults: defaults)
+        store.load(
+            pages: document.pages,
+            labelsByPageId: [:],
+            defaultsKey: "file:test:3"
+        ) { saved = $0 }
+
+        store.stopMirroringDefaults()
+        store.toggle(document.pages[0], pages: document.pages)
+
+        XCTAssertEqual(saved, [document.pages[0].id: ""])
+        XCTAssertNil(defaults.array(forKey: MacBookmarkStore.prefix + "file:test:3"))
+    }
+
+    func testSeedManifestBookmarksPopulatesWithoutDirtyingDocument() {
+        let document = NotebookDocument(model: blankLinedDocument())
+        XCTAssertFalse(document.isDocumentEdited)
+
+        document.seedManifestBookmarks(["p1": "Intro"])
+
+        XCTAssertEqual(document.manifestBookmarks, ["p1": "Intro"])
+        XCTAssertFalse(document.isDocumentEdited)
+    }
+
     // MARK: Ribbon
 
     func testTheRibbonTargetIsHiddenOnNarrowPages() {

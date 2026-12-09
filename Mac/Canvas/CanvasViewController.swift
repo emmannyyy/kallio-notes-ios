@@ -1217,6 +1217,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         ) { [weak notebook] labels in
             notebook?.updateBookmarks(labels)
         }
+        notebook.seedManifestBookmarks(bookmarks.labelsByPageId(pages: notebook.model.pages))
         bookmarksDidChange()
     }
 
