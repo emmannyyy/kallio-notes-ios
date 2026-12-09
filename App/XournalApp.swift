@@ -26,6 +26,7 @@ struct XournalApp: App {
             }
         }
         ShotHarness.startIfRequested()
+        KallioBench.startIfRequested()
         #endif
     }
 
