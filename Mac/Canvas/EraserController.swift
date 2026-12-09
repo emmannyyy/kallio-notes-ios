@@ -9,7 +9,10 @@ import XoppCore
 /// The eraser comes first in `CanvasDocumentView.inputHandlers`, so a left press it takes never
 /// reaches the pen. It takes the press when the eraser tool is active, or when the tablet's
 /// eraser end is down whatever the tool is.
-final class EraserController: CanvasInputHandler {
+///
+/// `@unchecked Sendable`: every member runs on the main thread, and the only other user is the
+/// `@Sendable` tool-change callback, which hops back to the main queue before touching the class.
+final class EraserController: CanvasInputHandler, @unchecked Sendable {
     /// Page points: the half-size passed to `eraseSample`, and the ring's radius (the iPad's 8.5).
     var width: Double = 8.5
 
