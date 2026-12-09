@@ -82,7 +82,7 @@ extension CanvasViewController {
         pageSidebar.bookmarkPanel.onNeedImage = { [weak self] page in self?.requestThumbnail(page) }
         pageSidebar.bookmarkPanel.onToggle = { [weak self] index in self?.toggleBookmark(index) }
         pageSidebar.bookmarkPanel.onLabel = { [weak self] index, label in
-            guard let self, self.document.pages.indices.contains(index) else { return }
+            guard let self, self.notebookAcceptsEdit(), self.document.pages.indices.contains(index) else { return }
             let page = self.document.pages[index]
             guard self.bookmarks.has(page), self.bookmarks.label(page) != label else { return }
             self.bookmarks.set(page, label: label, pages: self.document.pages)
@@ -151,6 +151,9 @@ extension CanvasViewController {
 
     func runPageCommand(_ command: PageCommand, page explicit: Int? = nil) {
         if document.isWhiteboard, command != .layers { return }
+        if command != .sidebar && command != .layers {
+            guard notebookAcceptsEdit() else { return }
+        }
         let page = explicit ?? currentPageIndex
         switch command {
         case .insertBefore:
@@ -207,7 +210,7 @@ extension CanvasViewController {
 
     /// `announce`: show the short message at the bottom of the canvas.
     func toggleBookmark(_ index: Int, announce: Bool = false) {
-        guard document.pages.indices.contains(index) else { return }
+        guard notebookAcceptsEdit(), document.pages.indices.contains(index) else { return }
         bookmarks.toggle(document.pages[index], pages: document.pages)
         ribbons.update()
         if announce {
@@ -251,6 +254,7 @@ extension CanvasViewController {
     }
 
     func addLayerAbove(_ page: Int) {
+        guard pageIndexAcceptsEdit(page) else { return }
         guard let step = try? addLayer(document, pageIndex: page, placement: .above) else { return }
         commitStructure(step, focus: page)
     }
@@ -260,7 +264,7 @@ extension CanvasViewController {
         let page = document.pages[pageIndex]
         guard page.layers.indices.contains(index) else { return }
         page.activeLayer = index
-        if !page.layers[index].visible {
+        if !page.layers[index].visible, pageIndexAcceptsEdit(pageIndex) {
             setLayerVisible(page, index, true)
             session?.noteMetadataEdit()
             redraw(pageIndex)
@@ -270,12 +274,13 @@ extension CanvasViewController {
     }
 
     func applyRename(_ page: Int, _ index: Int, _ name: String) {
+        guard pageIndexAcceptsEdit(page) else { return }
         guard let step = try? renameLayer(document, pageIndex: page, index, name) else { return }
         commitStructure(step, focus: page)
     }
 
     func toggleLayer(_ pageIndex: Int, _ index: Int) {
-        guard document.pages.indices.contains(pageIndex) else { return }
+        guard pageIndexAcceptsEdit(pageIndex) else { return }
         let page = document.pages[pageIndex]
         guard page.layers.indices.contains(index) else { return }
         setLayerVisible(page, index, !page.layers[index].visible)
@@ -286,42 +291,47 @@ extension CanvasViewController {
     }
 
     func applyMoveLayer(_ page: Int, _ from: Int, _ to: Int) {
+        guard pageIndexAcceptsEdit(page) else { return }
         guard let step = try? moveLayer(document, pageIndex: page, from: from, to: to) else { return }
         commitStructure(step, focus: page)
     }
 
     func askDeleteLayer(_ page: Int, _ index: Int) {
-        guard document.pages.indices.contains(page), document.pages[page].layers.count > 1 else { return }
+        guard pageIndexAcceptsEdit(page), document.pages[page].layers.count > 1 else { return }
         confirm("Delete this layer?", confirmTitle: "Delete layer") { [weak self] in
             self?.applyDeleteLayer(page, index)
         }
     }
 
     func applyDeleteLayer(_ page: Int, _ index: Int) {
+        guard pageIndexAcceptsEdit(page) else { return }
         guard let step = try? deleteLayer(document, pageIndex: page, index) else { return }
         commitStructure(step, focus: page)
     }
 
     func insertPage(at index: Int, like: Int) {
+        guard notebookAcceptsEdit() else { return }
         guard let step = try? insertBlankPage(document, index, like: like) else { return }
         commitStructure(step, focus: index)
     }
 
     func duplicate(_ index: Int) {
+        guard notebookAcceptsEdit() else { return }
         guard let step = try? duplicatePage(document, index) else { return }
         commitStructure(step, focus: index + 1)
     }
 
     func askDeletePage(_ index: Int) {
-        guard document.pages.count > 1 else { return }
+        guard notebookAcceptsEdit(), document.pages.count > 1 else { return }
         confirm("Delete this page?", confirmTitle: "Delete page") { [weak self] in
-            guard let self, let step = deletePage(self.document, index) else { return }
+            guard let self, self.notebookAcceptsEdit(), let step = deletePage(self.document, index) else { return }
             let focus = min(index, self.document.pages.count - 1)
             self.commitStructure(step, focus: focus)
         }
     }
 
     func moveOnePage(from: Int, to: Int) {
+        guard notebookAcceptsEdit() else { return }
         guard let step = movePage(document, from: from, to: to) else { return }
         commitStructure(step, focus: to)
     }
@@ -333,6 +343,7 @@ extension CanvasViewController {
     /// One drop rule for a single page and a selection: moving down inserts after the
     /// target cell, moving up inserts before it.
     func reorderPages(_ indexes: [Int], to: Int) {
+        guard notebookAcceptsEdit() else { return }
         let sorted = indexes.sorted()
         guard let first = sorted.first else { return }
         let gap = to > first ? to + 1 : to
@@ -342,6 +353,7 @@ extension CanvasViewController {
     }
 
     func deleteSelectedPages() {
+        guard notebookAcceptsEdit() else { return }
         let indexes = Array(pageSidebar.selected)
         guard let step = deletePages(document, indexes) else { return }
         pageSidebar.selected.removeAll()
@@ -358,6 +370,7 @@ extension CanvasViewController {
     }
 
     func presentTemplatePicker(after index: Int) {
+        guard notebookAcceptsEdit() else { return }
         let picker = TemplatePicker()
         picker.modalPresentationStyle = .formSheet
         picker.preferredContentSize = CGSize(width: 420, height: 360)

@@ -7,49 +7,51 @@ extension KallioNotebook {
     /// order. This is what "Save a copy" and "Share" hand out. The notebook's own file is only
     /// read, never written or replaced (`planCompact` is the one that rewrites a file in place).
     public func writeCompactCopy(to destination: URL) throws {
-        try writeCompactCopy(to: destination, notebookId: nil)
+        try writeCompactCopy(to: destination, notebookId: nil, title: nil)
     }
 
-    /// As above. `notebookId`, when given, replaces the manifest's id, for a copy that must become
-    /// a separate notebook: an import whose file already belongs to a notebook in the library.
+    /// As above. `notebookId` and/or `title`, when given, replace the manifest's `id` and `title`,
+    /// for a copy that becomes a separate notebook ("Save a copy" or duplicate-id import).
     /// Every other manifest byte is kept, unknown keys included (spec §7).
     ///
-    /// An entry that cannot be read back (a damaged page, spec §8) is left out rather than failing
-    /// the whole copy: a backup of a notebook with one bad page still holds every other page.
-    public func writeCompactCopy(to destination: URL, notebookId: String?) throws {
+    /// Live entries copy raw compressed bytes without decompressing or re-deflating, so large PDFs
+    /// never buffer uncompressed in RAM and damaged `.kpage` entries keep their raw bytes intact
+    /// (spec §5.4, §8).
+    public func writeCompactCopy(to destination: URL, notebookId: String?, title: String? = nil) throws {
         guard destination.standardizedFileURL != url.standardizedFileURL else {
             throw KallioZipError.io("a compact copy cannot replace the notebook itself")
         }
-        var items: [KallioZipItem] = []
-        for name in kallioEntryOrder(manifest, names: archive.entries.map(\.name)) {
-            guard let entry = archive.entry(name) else { continue }
-            if name == "mimetype" {
-                items.append(KallioZipItem(name: name, data: try archive.read(name), method: .stored))
-                continue
-            }
-            guard let data = try? archive.read(name) else {
-                if name == "manifest.json" { throw KallioOpenError.damaged("manifest.json cannot be read") }
-                continue
-            }
-            var kept = data
-            if name == "manifest.json", let notebookId, !notebookId.isEmpty {
-                kept = try manifestJSONRenamed(data, to: notebookId)
-            }
-            items.append(KallioZipItem(name: name, data: kept, method: entry.method))
-        }
-        guard items.first?.name == "mimetype" else {
+        guard archive.entry("mimetype") != nil else {
             throw KallioOpenError.damaged("the notebook has no mimetype entry")
         }
-        _ = try KallioZipWriter.writeNew(items, to: destination)
+        guard let manifestEntry = archive.entry("manifest.json") else {
+            throw KallioOpenError.damaged("manifest.json cannot be read")
+        }
+        var replace: [String: KallioZipItem] = [:]
+        let newId = notebookId.flatMap { $0.isEmpty ? nil : $0 }
+        if newId != nil || title != nil {
+            guard let manifestData = try? archive.read("manifest.json") else {
+                throw KallioOpenError.damaged("manifest.json cannot be read")
+            }
+            let updated = try manifestJSONUpdated(manifestData, id: newId, title: title)
+            replace["manifest.json"] = KallioZipItem(
+                name: "manifest.json",
+                data: updated,
+                method: manifestEntry.method
+            )
+        }
+        let order = kallioEntryOrder(manifest, names: archive.entries.map(\.name))
+        try KallioZipWriter.compactCopy(to: destination, base: archive, replace: replace, order: order)
     }
 
-    /// `manifest.json` with only the top-level `id` replaced. A manifest that would not read back
-    /// as an object is refused here rather than written out as something else.
-    private func manifestJSONRenamed(_ data: Data, to id: String) throws -> Data {
+    /// `manifest.json` with only top-level `id` and/or `title` replaced. A manifest that would not
+    /// read back as an object is refused here rather than written out as something else.
+    private func manifestJSONUpdated(_ data: Data, id: String?, title: String?) throws -> Data {
         guard var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw KallioOpenError.damaged("manifest.json is not an object")
         }
-        root["id"] = id.lowercased()
+        if let id { root["id"] = id.lowercased() }
+        if let title { root["title"] = title }
         guard let out = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) else {
             throw KallioOpenError.damaged("manifest.json could not be written")
         }

@@ -1619,6 +1619,7 @@ extension CanvasViewController {
     /// In-app elements win until another app copies. An empty board with element XML
     /// pastes that, otherwise a system image or plain text. Paste lands in the select tool.
     func pasteFromClipboard() {
+        guard pageIndexAcceptsEdit(currentPageIndex) else { return }
         setEditorTool(.select)
         let service = ClipboardService.shared
         if !service.elements.isEmpty && !service.pasteboardChanged {
@@ -1636,7 +1637,7 @@ extension CanvasViewController {
 
     private func placeExternalText(_ text: String) {
         let page = min(max(0, scrollView.pageNearestCenter), max(0, document.pages.count - 1))
-        guard document.pages.indices.contains(page) else { return }
+        guard pageIndexAcceptsEdit(page) else { return }
         let pageModel = document.pages[page]
         let layer = editingLayer(pageModel).index
         let x: Double

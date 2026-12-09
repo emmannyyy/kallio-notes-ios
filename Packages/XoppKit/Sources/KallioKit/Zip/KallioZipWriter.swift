@@ -217,6 +217,55 @@ public enum KallioZipWriter {
         guard !drop.contains("mimetype") else {
             throw KallioZipError.io("mimetype cannot be dropped")
         }
+        try writeCompacted(
+            to: url,
+            base: base,
+            replace: [:],
+            drop: drop,
+            order: order,
+            level: 3,
+            skipUnreadableNonHead: false
+        )
+        return try KallioArchive.open(url)
+    }
+
+    /// Writes a compacted copy of `base` to `destination` without changing `base`.
+    /// Entries in `replace` are staged fresh; all other live entries copy raw compressed bytes
+    /// without decompressing or re-deflating, preserving unreadable/damaged page payloads.
+    public static func compactCopy(
+        to destination: URL,
+        base: KallioArchive,
+        replace: [String: KallioZipItem] = [:],
+        drop: Set<String> = [],
+        order: [String],
+        level: Int32 = 3
+    ) throws {
+        guard destination.standardizedFileURL != base.url.standardizedFileURL else {
+            throw KallioZipError.io("a compact copy cannot replace the notebook itself")
+        }
+        guard !drop.contains("mimetype") else {
+            throw KallioZipError.io("mimetype cannot be dropped")
+        }
+        try writeCompacted(
+            to: destination,
+            base: base,
+            replace: replace,
+            drop: drop,
+            order: order,
+            level: level,
+            skipUnreadableNonHead: true
+        )
+    }
+
+    private static func writeCompacted(
+        to destination: URL,
+        base: KallioArchive,
+        replace: [String: KallioZipItem],
+        drop: Set<String>,
+        order: [String],
+        level: Int32,
+        skipUnreadableNonHead: Bool
+    ) throws {
         var live: [String: KallioZipEntry] = [:]
         live.reserveCapacity(base.entries.count)
         for entry in base.entries where !drop.contains(entry.name) {
@@ -229,7 +278,7 @@ public enum KallioZipWriter {
             appended: []
         )
 
-        let temp = tempURL(nextTo: url)
+        let temp = tempURL(nextTo: destination)
         let fd = try createFile(temp)
         var closed = false
         do {
@@ -237,10 +286,36 @@ public enum KallioZipWriter {
             entries.reserveCapacity(ordered.count)
             var offset: UInt64 = 0
             for name in ordered {
+                if let replacement = replace[name] {
+                    let staged = try stage(replacement, level: level)
+                    let entry = KallioZipEntry(
+                        name: name,
+                        method: staged.method,
+                        crc32: staged.crc,
+                        compressedSize: staged.compressedSize,
+                        uncompressedSize: staged.uncompressedSize,
+                        localHeaderOffset: offset
+                    )
+                    let header = localHeader(entry)
+                    try writeAll(fd, header)
+                    try writeAll(fd, staged.payload)
+                    offset += UInt64(header.count) + staged.compressedSize
+                    entries.append(entry)
+                    continue
+                }
                 guard let source = live[name] else { continue }
-                let payload = try base.readCompressed(name)
-                guard UInt64(payload.count) == source.compressedSize else {
-                    throw KallioZipError.corruptEntry(name: name, reason: "compressed size changed on disk")
+                let payload: Data
+                do {
+                    let data = try base.readCompressed(name)
+                    guard UInt64(data.count) == source.compressedSize else {
+                        throw KallioZipError.corruptEntry(name: name, reason: "compressed size changed on disk")
+                    }
+                    payload = data
+                } catch {
+                    if skipUnreadableNonHead && name != "mimetype" && name != "manifest.json" {
+                        continue
+                    }
+                    throw error
                 }
                 let entry = KallioZipEntry(
                     name: name,
@@ -256,6 +331,9 @@ public enum KallioZipWriter {
                 offset += UInt64(header.count) + source.compressedSize
                 entries.append(entry)
             }
+            guard entries.first?.name == "mimetype" else {
+                throw KallioZipError.notKallio
+            }
             let cdOffset = offset
             var directory = Data()
             for entry in entries {
@@ -266,8 +344,7 @@ public enum KallioZipWriter {
             try fullSync(fd)
             close(fd)
             closed = true
-            try renameOver(temp, url)
-            return try KallioArchive.open(url)
+            try renameOver(temp, destination)
         } catch {
             if !closed { close(fd) }
             unlink(temp.path)

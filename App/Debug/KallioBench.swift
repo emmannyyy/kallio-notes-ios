@@ -545,7 +545,10 @@ private final class ScrollRun: NSObject {
             where !record.inMargin && record.region.intersects(local) {
                 let key = "\(pageView.index):\(record.index.column):\(record.index.row)"
                 seen.insert(key)
-                if record.image == nil || record.imageScale == nil {
+                let isBlankOrLowRes = record.image == nil
+                    || record.imageScale == nil
+                    || abs((record.imageScale ?? 0) - record.scale) >= 0.0001
+                if isBlankOrLowRes {
                     if blankSince[key] == nil { blankSince[key] = now }
                 } else if let start = blankSince.removeValue(forKey: key) {
                     blankMax = max(blankMax, (now - start) * 1000)
@@ -563,6 +566,11 @@ private final class ScrollRun: NSObject {
         guard link != nil else { return }
         link?.invalidate()
         link = nil
+        let endNow = CACurrentMediaTime()
+        for start in blankSince.values {
+            blankMax = max(blankMax, (endNow - start) * 1000)
+        }
+        blankSince.removeAll()
         let sorted = durations.sorted()
         func percentile(_ p: Double) -> Double {
             guard !sorted.isEmpty else { return 0 }

@@ -940,17 +940,20 @@ final class AppModel {
         let title = notebooks.first { $0.id == id }?.title ?? "Notebook"
         // The store's writer queue, so no save lands half way through the copy.
         store.writer.async { [weak self] in
+            var folder: URL?
             do {
-                let folder = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
-                let fileURL = try KallioShare.copy(id: id, title: title, in: store, folder: folder)
+                let staged = try ShareStaging.folder(tmp: FileManager.default.temporaryDirectory)
+                folder = staged
+                let fileURL = try KallioShare.copy(id: id, title: title, in: store, folder: staged)
                 DispatchQueue.main.async {
                     guard let self, let controller = self.topController() else {
-                        try? FileManager.default.removeItem(at: folder)
+                        try? FileManager.default.removeItem(at: staged)
                         return
                     }
-                    ShareController.present(urls: [fileURL], from: controller, source: controller.view, folder: folder)
+                    ShareController.present(urls: [fileURL], from: controller, source: controller.view, folder: staged)
                 }
             } catch {
+                if let folder { try? FileManager.default.removeItem(at: folder) }
                 DispatchQueue.main.async {
                     self?.fail(error, title: "Couldn’t share the notebook")
                 }
@@ -1563,41 +1566,49 @@ final class AppModel {
             do {
                 try LocalStore.prepareToRead(url)
                 let source = try Self.openKallioForImport(url)
-                var id = takenIds.contains(source.notebookId) ? LocalLayout.newNotebookId() : source.notebookId
-                let firstFolder = store.fileURL(id: id, name: LocalNotebookName.kallio)?.deletingLastPathComponent()
-                if firstFolder.map({ FileManager.default.fileExists(atPath: $0.path) }) ?? true {
-                    // A folder we did not list (or an id we cannot use): this is a copy after all.
-                    id = LocalLayout.newNotebookId()
-                }
-                let isCopy = id != source.notebookId
                 let name = Self.kallioTitle(source.title, url: url)
-                let title = isCopy ? duplicateTitle(name, taken: takenTitles) : name
-                guard let dest = store.fileURL(id: id, name: LocalNotebookName.kallio),
-                      let writing = store.fileURL(id: id, name: LocalNotebookName.kallioWriting) else {
-                    throw LocalStoreError.badId
-                }
                 let fm = FileManager.default
-                try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fm.removeItem(at: writing)
-                if isCopy {
-                    // Its own notebook: every entry kept, only the manifest id changes (spec §7).
-                    try source.writeCompactCopy(to: writing, notebookId: id)
+                let prepared = try store.writer.sync {
+                    () -> (id: String, isCopy: Bool, title: String, dest: URL, writing: URL) in
+                    var id = takenIds.contains(source.notebookId) ? LocalLayout.newNotebookId() : source.notebookId
+                    let firstFolder = store.fileURL(id: id, name: LocalNotebookName.kallio)?.deletingLastPathComponent()
+                    if firstFolder.map({ fm.fileExists(atPath: $0.path) }) ?? true {
+                        // A folder we did not list (or an id we cannot use): this is a copy after all.
+                        id = LocalLayout.newNotebookId()
+                    }
+                    let isCopy = id != source.notebookId
+                    let title = isCopy ? duplicateTitle(name, taken: takenTitles) : name
+                    guard let dest = store.fileURL(id: id, name: LocalNotebookName.kallio),
+                          let writing = store.fileURL(id: id, name: LocalNotebookName.kallioWriting) else {
+                        throw LocalStoreError.badId
+                    }
+                    try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? fm.removeItem(at: writing)
+                    return (id, isCopy, title, dest, writing)
+                }
+                let id = prepared.id
+                let title = prepared.title
+                created = id
+                if prepared.isCopy {
+                    // Its own notebook: every entry kept, new manifest id and title (spec §3.1, §7).
+                    try source.writeCompactCopy(to: prepared.writing, notebookId: id, title: title)
                 } else {
                     // The whole file as it came, unknown entries included.
-                    try fm.copyItem(at: url, to: writing)
+                    try fm.copyItem(at: url, to: prepared.writing)
                 }
-                try fm.moveItem(at: writing, to: dest)
-                created = id
                 let now = LocalLayout.timestamp()
-                try store.writeMeta(LocalNotebookMeta(
-                    id: id,
-                    title: title,
-                    pageCount: source.document.pages.count,
-                    createdAt: now,
-                    updatedAt: now,
-                    hasBackground: false,
-                    missingPdf: nil
-                ))
+                try store.writer.sync {
+                    try fm.moveItem(at: prepared.writing, to: prepared.dest)
+                    try store.writeMeta(LocalNotebookMeta(
+                        id: id,
+                        title: title,
+                        pageCount: source.document.pages.count,
+                        createdAt: now,
+                        updatedAt: now,
+                        hasBackground: false,
+                        missingPdf: nil
+                    ))
+                }
                 // Extracts the PDF working copy, writes its hash and names the notices (card 105 rule 3).
                 let opened = try KallioLibrary.open(id: id, in: store)
                 LocalStore.deleteImportedCopy(url)
@@ -1628,7 +1639,9 @@ final class AppModel {
                     }
                 }
             } catch {
-                if let created { store.removeNotebook(created) }
+                if let created {
+                    store.writer.sync { store.removeNotebook(created) }
+                }
                 DispatchQueue.main.async {
                     guard let self, self.openToken == token else { return }
                     self.openingText = nil
@@ -1638,10 +1651,12 @@ final class AppModel {
         }
     }
 
-    /// `KallioNotebook.open`, with the sentences of card 105 rule 3 for a file that will not open.
+    /// `KallioNotebook.open`, with the sentences of card 105 rule 3 and spec §8 for a file that will not open.
     private static func openKallioForImport(_ url: URL) throws -> KallioNotebook {
         do {
             return try KallioNotebook.open(url)
+        } catch KallioOpenError.notKallio {
+            throw LocalStoreError.refused(KallioLibrary.notKallioMessage)
         } catch KallioOpenError.tooNew {
             throw LocalStoreError.refused(KallioLibrary.tooNewMessage)
         } catch {
@@ -2222,6 +2237,7 @@ enum KallioShare {
     /// Writes the copy and returns the file to share. Run it on `store.writer` (a session may be
     /// saving) or off the main thread for a notebook no session holds. `xopp`/`pdf`, when given,
     /// are the bytes of a notebook that is only in the cloud; the copy is then built from them.
+    /// Set `newId` for "Save a copy" (spec §3.1); leave false when sharing/moving the same notebook.
     @discardableResult
     static func copy(
         id: String,
@@ -2229,7 +2245,8 @@ enum KallioShare {
         in store: LocalDirectory,
         folder: URL,
         xopp: Data? = nil,
-        pdf: Data? = nil
+        pdf: Data? = nil,
+        newId: Bool = false
     ) throws -> URL {
         let destination = folder.appendingPathComponent(fileName(title))
         let fm = FileManager.default
@@ -2240,7 +2257,8 @@ enum KallioShare {
            let url = store.fileURL(id: id, name: LocalNotebookName.kallio),
            fm.fileExists(atPath: url.path) {
             // Compacted: no dead bytes, so no deleted ink travels with it (spec §5.4).
-            try KallioNotebook.open(url).writeCompactCopy(to: destination)
+            let notebookId = newId ? LocalLayout.newNotebookId() : nil
+            try KallioNotebook.open(url).writeCompactCopy(to: destination, notebookId: notebookId)
             return destination
         }
         // A `.xopp` notebook, or one only in the cloud: build the `.kallio` from its bytes.
@@ -2255,10 +2273,11 @@ enum KallioShare {
                   fm.fileExists(atPath: background.path) {
             pdfURL = background
         }
+        let targetId = newId ? nil : (UUID(uuidString: id) == nil ? nil : id.lowercased())
         _ = try KallioNotebook.create(
             at: destination,
             from: document,
-            notebookId: nil,
+            notebookId: targetId,
             input: KallioSaveInput(title: title, pdf: pdfURL, generator: KallioLibrary.generator)
         )
         if pdf != nil {
