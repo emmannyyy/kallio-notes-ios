@@ -38,6 +38,9 @@ targets:
       # Kallio Notes' own sample notebook (made by FixtureGenerator), imported by UI tests.
       - path: App/Resources/Sample/doc.xopp
         buildPhase: resources
+      # The spec's example `.kallio` notebook (card 106), imported by UI tests.
+      - path: App/Resources/Sample/example.kallio
+        buildPhase: resources
       - path: Packages/XoppKit/Tests/XoppFindTests/Fixtures/handwriting.xopp
         buildPhase: resources
     dependencies:
@@ -80,7 +83,8 @@ targets:
         Release:
           # doc.xopp is the sample notebook that only UI tests load: not shipped.
           # handwriting.xopp is the synthetic handwriting that tests and screenshots search.
-          EXCLUDED_SOURCE_FILE_NAMES: doc.xopp handwriting.xopp
+          # example.kallio is the spec's example notebook, for the import UI test.
+          EXCLUDED_SOURCE_FILE_NAMES: doc.xopp handwriting.xopp example.kallio
     entitlements:
       path: App/Xournal.entitlements
       properties:
@@ -119,6 +123,16 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.studyszn.kallio
+            UTTypeDescription: Kallio notebook
+            UTTypeConformsTo:
+              - public.data
+              - public.composite-content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - kallio
+              public.mime-type:
+                - application/vnd.kallio.notebook+zip
           - UTTypeIdentifier: com.studyszn.xopp
             UTTypeDescription: Xournal++ notebook
             UTTypeConformsTo:
@@ -127,6 +141,11 @@ targets:
               public.filename-extension:
                 - xopp
         CFBundleDocumentTypes:
+          - CFBundleTypeName: Kallio notebook
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.studyszn.kallio
           - CFBundleTypeName: Xournal++ notebook
             CFBundleTypeRole: Editor
             LSHandlerRank: Owner
