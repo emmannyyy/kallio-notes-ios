@@ -14,6 +14,15 @@
 set -euo pipefail
 export KALLIO_BENCH_CWD="${KALLIO_BENCH_CWD:-$PWD}"
 cd "$(dirname "$0")/.."
+TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+run_timeout() {
+  local secs="$1"; shift
+  if [[ -n "$TIMEOUT_BIN" ]]; then
+    "$TIMEOUT_BIN" "$secs" "$@"
+  else
+    perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
+  fi
+}
 source scripts/build-lock.sh
 
 OUT="${1:-}"
@@ -58,7 +67,7 @@ UDID="$(udid_of "$NAME")"
 
 echo "[kallio-bench] booting $NAME ($UDID)"
 xcrun simctl boot "$UDID"
-xcrun simctl bootstatus "$UDID" -b >/dev/null
+run_timeout 90 xcrun simctl bootstatus "$UDID" -b >/dev/null
 xcrun simctl install "$UDID" "$APP"
 
 CONTAINER="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)"
