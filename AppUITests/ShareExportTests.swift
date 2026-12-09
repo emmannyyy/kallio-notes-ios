@@ -25,7 +25,7 @@ final class ShareExportTests: XCTestCase {
         XCTAssertEqual(printItem.label, "Print")
         XCTAssertEqual(printItem.value as? String, "Send your pages to a printer")
         XCTAssertEqual(copyItem.label, "Save a copy")
-        XCTAssertEqual(copyItem.value as? String, "Keep a backup of this notebook on your device")
+        XCTAssertEqual(copyItem.value as? String, "A Kallio notebook file you can open on any device")
         XCTAssertEqual(xournalItem.label, "Export for Xournal++")
         XCTAssertEqual(xournalItem.value as? String, "The .xopp file")
 
@@ -44,15 +44,14 @@ final class ShareExportTests: XCTestCase {
 
         dismissShareSheet(app)
 
-        // Save a copy on blank paper produces dated .xopp.
+        // Save a copy on blank paper produces a `.kallio` file (card 106).
         XCTAssertTrue(share.waitForExistence(timeout: 10))
         share.tap()
         XCTAssertTrue(copyItem.waitForExistence(timeout: 5))
         copyItem.tap()
         XCTAssertTrue(waitForShareSheet(app))
-        let expectedDated = "Untitled (\(todayStamp())).xopp"
-        XCTAssertTrue(waitUntil(debug, timeout: 15) { report in
-            report["shareName"] as? String == expectedDated
+        XCTAssertTrue(waitUntil(debug, timeout: 20) { report in
+            report["shareName"] as? String == "Untitled.kallio"
                 && (report["shareEntries"] as? String ?? "").isEmpty
         }, debug.label)
     }

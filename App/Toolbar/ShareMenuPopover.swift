@@ -17,7 +17,7 @@ struct ShareMenuItem: Equatable {
         [
             ShareMenuItem(id: .pdf, label: "Share as PDF", hint: "Your pages with your writing on them"),
             ShareMenuItem(id: .print, label: "Print", hint: "Send your pages to a printer"),
-            ShareMenuItem(id: .copy, label: "Save a copy", hint: "Keep a backup of this notebook on your device"),
+            ShareMenuItem(id: .copy, label: "Save a copy", hint: "A Kallio notebook file you can open on any device"),
             ShareMenuItem(
                 id: .xournal,
                 label: "Export for Xournal++",

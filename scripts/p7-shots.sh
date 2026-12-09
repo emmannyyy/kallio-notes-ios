@@ -31,6 +31,15 @@ set -euo pipefail
 export P7_CWD="${P7_CWD:-$PWD}"
 cd "$(dirname "$0")/.."
 usage() { sed -n '2,/^set -euo/p' "scripts/p7-shots.sh" | sed '$d' | sed 's/^# \{0,1\}//'; }
+TIMEOUT_BIN="$(command -v timeout || command -v gtimeout || true)"
+run_timeout() {
+  local secs="$1"; shift
+  if [[ -n "$TIMEOUT_BIN" ]]; then
+    "$TIMEOUT_BIN" "$secs" "$@"
+  else
+    perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
+  fi
+}
 # Help must not wait for the build lock.
 case " $* " in *" -h "*|*" --help "*) usage; exit 0 ;; esac
 source scripts/build-lock.sh
@@ -128,7 +137,7 @@ full_screen_apps() {
   echo "[p7-shots] switching to Full Screen Apps (put back afterwards)"
   xcrun simctl shutdown "$BOOTED"
   xcrun simctl boot "$BOOTED"
-  xcrun simctl bootstatus "$BOOTED" >/dev/null
+  run_timeout 90 xcrun simctl bootstatus "$BOOTED" >/dev/null
 }
 
 restore_multitasking() {
@@ -171,7 +180,7 @@ boot_device() {
   echo "[p7-shots] booting $name"
   BOOTED="$udid"
   xcrun simctl boot "$udid"
-  xcrun simctl bootstatus "$udid" >/dev/null
+  run_timeout 90 xcrun simctl bootstatus "$udid" >/dev/null
   full_screen_apps
   xcrun simctl install "$udid" "$SHOT_APP"
   xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 >/dev/null 2>&1 || true
@@ -247,7 +256,14 @@ shoot() { # surface size appearance textsize
     status=problem
     problems="$problems; window is $(field window)"
   fi
-  xcrun simctl io "$BOOTED" screenshot --type=png "$OUT/$file" >/dev/null 2>&1
+  if ! run_timeout 60 xcrun simctl io "$BOOTED" screenshot --type=png "$OUT/$file" >/dev/null 2>&1; then
+    rm -f "$OUT/$file"
+    printf '%s\tscreenshot-timeout\t%s\t%s\t%s\t%s\t%s\n' "$file" "$(field window)" "$(field orientation)" \
+      "$(field style)" "$(field contentSize)" "simctl io screenshot timed out after 60s or failed" >> "$REPORT"
+    echo "[p7-shots] SCREENSHOT TIMEOUT/FAIL $file"
+    failed=$((failed + 1))
+    return 1
+  fi
   upright "$OUT/$file" "$(field orientation)"
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$file" "$status" "$(field window)" "$(field orientation)" \
     "$(field style)" "$(field contentSize)" "$problems" >> "$REPORT"
@@ -288,7 +304,10 @@ for device in 11 13; do
     for size in "${sizes[@]}"; do
       for appearance in ${APPEARANCES//,/ }; do
         for text in ${TEXT_SIZES//,/ }; do
-          shoot "$surface" "$size" "$appearance" "$text"
+          if ! shoot "$surface" "$size" "$appearance" "$text"; then
+            echo "[p7-shots] aborting remaining shots on device $device after screenshot failure" >&2
+            break 4
+          fi
         done
       done
     done

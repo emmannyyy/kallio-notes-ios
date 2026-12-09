@@ -1097,7 +1097,10 @@ extension CanvasViewController {
             x: (screen.x + scrollView.contentOffset.x) / zoom,
             y: (screen.y + scrollView.contentOffset.y) / zoom
         )
-        return scrollView.pageViews.first { $0.frame.contains(content) }
+        guard let hit = scrollView.pageViews.first(where: { $0.frame.contains(content) }) else { return nil }
+        // Damaged page (spec §8) or read-only notebook (spec §7): every tool that picks a page to
+        // edit comes through here, or through `pageView(atScreen:)` below.
+        return pageAcceptsInput(hit) ? hit : nil
     }
 
     func makeAnchor(_ pageView: PageView) -> StrokeAnchor {
