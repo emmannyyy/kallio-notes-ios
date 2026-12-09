@@ -39,6 +39,8 @@ final class InkWorkQueue {
     private(set) var index: InkIndex
     /// Position of the page on screen.
     var visible = 0
+    /// The tracked pages are only part of the notebook: drop nothing.
+    var keepUnused = false
 
     private let store: InkIndexStore?
     private let scheduler: InkScheduler
@@ -199,7 +201,7 @@ final class InkWorkQueue {
     private func save() {
         guard let store else { return }
         // Before there is a page list, nothing is known to be unused.
-        if saving == .pruneUnused, !tracked.isEmpty {
+        if saving == .pruneUnused, !keepUnused, !tracked.isEmpty {
             index.prune(keeping: Set(tracked.values.map(\.key)))
         }
         let copy = index

@@ -190,7 +190,13 @@ extension CanvasViewController {
     }
 
     func loadBookmarks() {
-        bookmarks.load(key: bookmarkKey, pages: document.pages)
+        if let session, session.notebook != nil {
+            bookmarks.load(labelsByPageId: session.bookmarkLabels, pages: document.pages) { [weak session] in
+                session?.setBookmarks($0)
+            }
+        } else {
+            bookmarks.load(key: bookmarkKey, pages: document.pages)
+        }
     }
 
     /// Pages moved, added or deleted: write the new indexes (and the key, which has the page
@@ -256,6 +262,7 @@ extension CanvasViewController {
         page.activeLayer = index
         if !page.layers[index].visible {
             setLayerVisible(page, index, true)
+            session?.noteMetadataEdit()
             redraw(pageIndex)
         }
         refreshStructureChrome()
@@ -272,6 +279,7 @@ extension CanvasViewController {
         let page = document.pages[pageIndex]
         guard page.layers.indices.contains(index) else { return }
         setLayerVisible(page, index, !page.layers[index].visible)
+        session?.noteMetadataEdit()
         redraw(pageIndex)
         refreshStructureChrome()
         publishDebug()
@@ -494,7 +502,8 @@ extension CanvasViewController {
 
     func pageMarks() -> String {
         document.pages.map { page in
-            for layer in page.layers {
+            // Debug state never loads a page.
+            for layer in page.isLoaded ? page.layers : [] {
                 for element in layer.elements {
                     if case .text(let box) = element { return box.text }
                 }
@@ -504,7 +513,7 @@ extension CanvasViewController {
     }
 
     func writtenMarks() -> String {
-        guard document.pages.count <= 6 else { return "" }
+        guard document.pages.count <= 6, document.pages.allSatisfy(\.isLoaded) else { return "" }
         let xml = String(decoding: document.saver.xml(document), as: UTF8.self)
         var marks: [String] = []
         var rest = xml[...]
@@ -519,7 +528,7 @@ extension CanvasViewController {
 
     func visibleStrokeCounts() -> [Int] {
         document.pages.map { page in
-            page.layers.reduce(0) { count, layer in
+            (page.isLoaded ? page.layers : []).reduce(0) { count, layer in
                 guard layer.visible else { return count }
                 return count + layer.elements.reduce(0) { $0 + ($1.stroke == nil ? 0 : 1) }
             }

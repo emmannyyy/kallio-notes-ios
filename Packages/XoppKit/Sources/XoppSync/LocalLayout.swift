@@ -1,4 +1,5 @@
 import Foundation
+import KallioKit
 
 public enum LocalNotebookName {
     public static let document = "doc.xopp"
@@ -10,6 +11,22 @@ public enum LocalNotebookName {
     public static let writing = "doc.xopp.writing"
     /// Queued cloud save. Lives in the notebook folder so deleting the folder deletes the queue entry.
     public static let pending = "pending.json"
+    /// The library format. Wins over `doc.xopp` when a folder has both (`LocalDirectory.documentKind`).
+    public static let kallio = "doc.kallio"
+    /// A migration being written and checked. Never read as a notebook.
+    public static let kallioWriting = "doc.kallio.writing"
+    /// The `doc.xopp` a migration replaced, kept for 14 days.
+    public static let legacyBackup = "doc.xopp.migrated"
+    /// A `doc.kallio` set aside because a newer cloud `.xopp` was written beside it.
+    public static let kallioStale = "doc.kallio.stale"
+    /// A `background.pdf` that differed from the notebook's own PDF and was replaced by it.
+    public static let replacedBackground = "background.pdf.replaced"
+}
+
+/// Which file holds a notebook's pages.
+public enum LocalDocumentKind: Equatable, Sendable {
+    case kallio
+    case xopp
 }
 
 /// Unsigned notebooks live here. A signed-in account uses its user id as the folder name.
@@ -466,8 +483,7 @@ public final class LocalDirectory: @unchecked Sendable {
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { continue }
             let id = url.lastPathComponent
             guard LocalLayout.isSafeId(id) else { continue }
-            let document = url.appendingPathComponent(LocalNotebookName.document)
-            guard fm.fileExists(atPath: document.path) else { continue }
+            guard let document = Self.document(in: url) else { continue }
             if let meta = try? readMeta(id: id), meta.id == id {
                 metas.append(meta)
                 continue
@@ -481,6 +497,26 @@ public final class LocalDirectory: @unchecked Sendable {
             return lhs.id < rhs.id
         }
         return metas
+    }
+
+    /// The file that holds the pages in a notebook folder: `doc.kallio` when there is one, else
+    /// `doc.xopp`, else nil (not a notebook).
+    static func document(in folder: URL) -> URL? {
+        for name in [LocalNotebookName.kallio, LocalNotebookName.document] {
+            let url = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        return nil
+    }
+
+    public func documentKind(id: String) -> LocalDocumentKind? {
+        guard let folder = notebookDirectory(id), let url = Self.document(in: folder) else { return nil }
+        return url.lastPathComponent == LocalNotebookName.kallio ? .kallio : .xopp
+    }
+
+    /// The file `documentKind` names.
+    public func documentFile(id: String) -> URL? {
+        notebookDirectory(id).flatMap(Self.document(in:))
     }
 
     public func makeNotebook(_ meta: LocalNotebookMeta, xopp: Data) throws {
@@ -674,8 +710,7 @@ public final class LocalDirectory: @unchecked Sendable {
             guard LocalLayout.isSafeId(id), id != spaceId else { continue }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { continue }
-            let doc = url.appendingPathComponent(LocalNotebookName.document)
-            guard fm.fileExists(atPath: doc.path) else { continue }
+            guard Self.document(in: url) != nil else { continue }
             guard let dest = notebookDirectory(id) else { continue }
             if fm.fileExists(atPath: dest.path) { continue }
             if let parent = notebookDirectory(id)?.deletingLastPathComponent() {
@@ -728,7 +763,7 @@ public final class LocalDirectory: @unchecked Sendable {
         guard fm.fileExists(atPath: doc.path) else { return nil }
         guard let directory = notebookDirectory(id) else { throw LocalLayoutError.badId }
         let destDoc = directory.appendingPathComponent(LocalNotebookName.document)
-        if fm.fileExists(atPath: destDoc.path) { throw LocalLayoutError.exists }
+        if Self.document(in: directory) != nil { throw LocalLayoutError.exists }
         let legacyPDF = legacy.appendingPathComponent(LocalNotebookName.background)
         let destPDF = directory.appendingPathComponent(LocalNotebookName.background)
         let hasPDF = fm.fileExists(atPath: legacyPDF.path) || fm.fileExists(atPath: destPDF.path)
@@ -759,13 +794,18 @@ public final class LocalDirectory: @unchecked Sendable {
     private func rebuiltMeta(id: String, document: URL) -> LocalNotebookMeta {
         let modified = (try? document.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         let stamp = LocalLayout.timestamp(modified ?? Date())
+        let manifest = document.lastPathComponent == LocalNotebookName.kallio
+            ? KallioManifestReader.manifest(at: document)
+            : nil
+        let title = manifest.map(\.title) ?? ""
+        let embeddedPdf = manifest?.assets.values.contains { $0.type == "application/pdf" } ?? false
         return LocalNotebookMeta(
             id: id,
-            title: "Notebook",
-            pageCount: 0,
+            title: title.isEmpty ? "Notebook" : title,
+            pageCount: manifest?.pages.count ?? 0,
             createdAt: stamp,
             updatedAt: stamp,
-            hasBackground: hasBackground(id: id),
+            hasBackground: embeddedPdf || hasBackground(id: id),
             missingPdf: nil
         )
     }
@@ -775,7 +815,7 @@ public final class LocalDirectory: @unchecked Sendable {
         return root.appendingPathComponent(spaceId, isDirectory: true)
     }
 
-    private func notebookDirectory(_ id: String) -> URL? {
+    func notebookDirectory(_ id: String) -> URL? {
         guard let space = spaceDirectory() else { return nil }
         return LocalLayout.notebookDirectory(root: space, id: id)
     }

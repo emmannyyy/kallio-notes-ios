@@ -1,11 +1,14 @@
 import Foundation
 import UIKit
 import XoppCore
+import XoppKallio
 import XoppRender
 import XoppSync
 
 /// One open notebook: the model, its history, and whether the file on disk matches it.
-/// Serialising runs on the main thread. Gzip and the file write run on the store's writer queue.
+/// A `.kallio` notebook appends what changed; planning runs on the main thread and the write on the
+/// store's writer queue. A notebook that could not be converted is still written as a whole `.xopp`:
+/// serialising on the main thread, gzip and the file write on the writer queue.
 final class DocumentSession {
     let notebookId: String
     var document: XoppDocument
@@ -24,8 +27,22 @@ final class DocumentSession {
     var onChange: (() -> Void)?
     var onCloudChange: (() -> Void)?
     var onTabChange: (() -> Void)?
-    /// Fired on the main thread after the atomic replace, with the bytes that were written.
+    /// Fired on the main thread after a save, with the notebook as `.xopp` bytes (for the cloud).
+    /// A `.kallio` session builds those bytes only while this is set.
     var onLanded: ((Data, Int) -> Void)?
+
+    /// The open `doc.kallio`. Nil for a notebook still stored as `.xopp`.
+    private(set) var notebook: KallioNotebook?
+    /// Page id → label, saved inside a `.kallio` notebook.
+    private(set) var bookmarkLabels: [String: String]
+    /// A newer app made this file: it is shown, never written.
+    var isReadOnly: Bool { notebook?.readOnly == true }
+    /// Changes the file holds that do not move `document.generation`: bookmarks, hidden layers,
+    /// the title, the PDF.
+    private var metadataEdits = 0
+    private var savedMetadataEdits = 0
+    private var compactWork: DispatchWorkItem?
+    private static let compactIdleSeconds = 30.0
 
     private let sequencer = SaveSequencer()
     private var scheduler: AutosaveScheduler?
@@ -52,8 +69,11 @@ final class DocumentSession {
         title: String,
         missingPdf: String? = nil,
         saved: Bool,
-        store: LocalDirectory? = nil
+        store: LocalDirectory? = nil,
+        notebook: KallioNotebook? = nil
     ) {
+        self.notebook = notebook
+        self.bookmarkLabels = notebook?.bookmarks ?? [:]
         self.notebookId = notebookId
         self.document = document
         self.history = history
@@ -62,10 +82,17 @@ final class DocumentSession {
         self.store = store ?? LocalStore.directory.pinned()
         self.savedGeneration = saved ? document.generation : document.generation - 1
         self.dirty = !saved
+        if notebook?.readOnly == true { markUnreadable() }
+    }
+
+    private var needsWrite: Bool {
+        document.generation != savedGeneration || metadataEdits != savedMetadataEdits
     }
 
     func replace(document: XoppDocument, title: String? = nil, missingPdf: String? = nil) {
         self.document = document
+        // The open file belongs to the old document: the next save writes a `.xopp` that supersedes it.
+        notebook = nil
         history.clear()
         if let title { self.title = title }
         if let missingPdf { self.missingPdf = missingPdf }
@@ -81,6 +108,7 @@ final class DocumentSession {
         loadFailed = true
         scheduler?.cancel()
         retryWork?.cancel()
+        compactWork?.cancel()
     }
 
     /// Drop unsaved edits. A retry must not write them after the user discards.
@@ -90,6 +118,7 @@ final class DocumentSession {
         writingStopped = true
         scheduler?.cancel()
         retryWork?.cancel()
+        compactWork?.cancel()
     }
 
     /// #79: undo `stopWriting` when what it was for (a cloud reload) did not replace this session,
@@ -116,9 +145,25 @@ final class DocumentSession {
     func noteEdit() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !loadFailed else { return }
-        dirty = document.generation != savedGeneration
+        compactWork?.cancel()
+        dirty = needsWrite
         if dirty { scheduler?.poke() }
         notifyChange()
+    }
+
+    /// A change that only a `.kallio` file records. A `.xopp` session ignores it.
+    func noteMetadataEdit() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard notebook != nil, !loadFailed else { return }
+        metadataEdits += 1
+        noteEdit()
+    }
+
+    func setBookmarks(_ labels: [String: String]) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard notebook != nil, labels != bookmarkLabels else { return }
+        bookmarkLabels = labels
+        noteMetadataEdit()
     }
 
     private func notifyChange() {
@@ -129,13 +174,64 @@ final class DocumentSession {
 
     func saveForBackground(end: @escaping () -> Void) {
         scheduler?.flush()
-        guard document.generation != savedGeneration || running || pending else {
-            end()
+        guard needsWrite || running || pending else {
+            compactIfIdle(completion: end)
             return
         }
         save {
-            end()
+            self.compactIfIdle(completion: end)
         }
+    }
+
+    /// Drops the bytes earlier saves left behind, when there are enough of them. Does nothing while a
+    /// save runs or edits wait.
+    func compactIfIdle(completion: (() -> Void)? = nil) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        compactWork?.cancel()
+        guard let notebook, !loadFailed, !running, !needsWrite,
+              let plan = notebook.planCompact(force: false) else {
+            completion?()
+            return
+        }
+        // Saves asked for now wait, as for a running save.
+        running = true
+        let id = notebookId
+        let base = notebook.archive
+        let url = notebook.url
+        store.writer.async { [weak self] in
+            // Compaction rewrites the file from what this session last saw: skip it if that is old.
+            let result = KallioManifestReader.hasMovedOn(url, from: base) ? nil : Result { try plan.run() }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let archive):
+                    notebook.didCompact(archive)
+                case .failure(let error):
+                    NSLog("kallio-compact-failed %@ %@", id, String(describing: error))
+                case nil:
+                    NSLog("kallio-compact-skipped %@", id)
+                }
+                if let self {
+                    self.running = false
+                    self.kickNext()
+                }
+                completion?()
+            }
+        }
+    }
+
+    @MainActor
+    func compact() async {
+        await withCheckedContinuation { continuation in
+            compactIfIdle { continuation.resume() }
+        }
+    }
+
+    private func scheduleIdleCompaction() {
+        compactWork?.cancel()
+        guard notebook != nil else { return }
+        let work = DispatchWorkItem { [weak self] in self?.compactIfIdle() }
+        compactWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.compactIdleSeconds, execute: work)
     }
 
     /// Waits until the newest snapshot is on disk, the save fails, or 30 s passes.
@@ -152,7 +248,7 @@ final class DocumentSession {
                 continuation.resume(returning: ok)
             }
             save {
-                finish(self.loadFailed || self.document.generation == self.savedGeneration)
+                finish(self.loadFailed || !self.needsWrite)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
                 finish(false)
@@ -226,11 +322,22 @@ final class DocumentSession {
         }
     }
 
-    /// The PDF was attached or replaced: the next cover must repaint even if the ink did not change.
+    /// The PDF was attached or replaced: the next cover must repaint even if the ink did not change,
+    /// and a `.kallio` notebook must take the new file in.
     func pdfChanged() {
         dispatchPrecondition(condition: .onQueue(.main))
         coveredRevision = nil
         scheduleCover(force: true)
+        guard let notebook, let url = backgroundPdfURL else { return }
+        // Hashed here so that `planSave` does not read a large PDF on the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            _ = try? notebook.warmPdfKey(url)
+            DispatchQueue.main.async { self?.noteMetadataEdit() }
+        }
+    }
+
+    private var backgroundPdfURL: URL? {
+        store.hasBackground(id: notebookId) ? store.fileURL(id: notebookId, name: LocalNotebookName.background) : nil
     }
 
     private static func coverPdfURL(page: Page, store: LocalDirectory, id: String) -> URL? {
@@ -277,10 +384,111 @@ final class DocumentSession {
             pending = true
             return
         }
-        guard document.generation != savedGeneration else {
+        guard needsWrite else {
             flushWaiters()
             return
         }
+        compactWork?.cancel()
+        if let notebook {
+            saveKallio(notebook)
+        } else {
+            saveXopp()
+        }
+    }
+
+    private func saveKallio(_ notebook: KallioNotebook) {
+        let generation = document.generation
+        let metadata = metadataEdits
+        let ticket = sequencer.capture(bytes: Data(), generation: generation)
+        newestReserved = max(newestReserved, ticket.sequence)
+        // A whiteboard's page node carries its content size, as a `.xopp` save would leave it.
+        document.saver.prepareWhiteboard(document)
+        let xml = onLanded == nil ? nil : cloudXML()
+        let plan: KallioSavePlan?
+        do {
+            plan = try notebook.planSave(KallioLibrary.saveInput(
+                title: title,
+                bookmarks: bookmarkLabels,
+                pdf: backgroundPdfURL
+            ))
+        } catch {
+            fail(error)
+            return
+        }
+        let pageCount = document.pages.count
+        let title = self.title
+        let missing = missingPdf
+        let id = notebookId
+        running = true
+        isSaving = true
+        let writing = store
+        let base = notebook.archive
+        let url = notebook.url
+        // After a failed attempt the file may hold part of our own save, which is ours to overwrite.
+        let checkFile = failureCount == 0
+        writing.writer.async { [weak self] in
+            do {
+                #if DEBUG || XW_TEST_HOOKS
+                if LaunchArgs.current.contains("-xwFailSaves") {
+                    throw POSIXError(.ENOSPC)
+                }
+                #endif
+                if plan != nil, checkFile, KallioManifestReader.hasMovedOn(url, from: base) {
+                    throw SaveFailure(message: "This notebook was changed somewhere else. Close it and open it again.")
+                }
+                let result = try plan?.write()
+                try? writing.updateListing(
+                    id: id,
+                    title: title,
+                    pageCount: pageCount,
+                    updatedAt: LocalLayout.timestamp(),
+                    hasBackground: writing.hasBackground(id: id),
+                    missingPdf: missing
+                )
+                let bytes = xml.flatMap { try? encodeXopp($0) }
+                DispatchQueue.main.async {
+                    if let result, let plan { notebook.didSave(result, plan: plan) }
+                    self?.didWriteKallio(bytes: bytes, ticket: ticket, generation: generation, metadata: metadata)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.fail(error)
+                }
+            }
+        }
+    }
+
+    /// The `.xopp` the cloud keeps receiving. It loads every page. Nil when a page cannot be read:
+    /// uploading it would replace the cloud's copy of that page with an empty one.
+    private func cloudXML() -> Data? {
+        let xml = document.saver.xml(document)
+        if document.pages.contains(where: { $0.damage != nil }) {
+            NSLog("kallio-cloud-skipped-damaged-page %@", notebookId)
+            return nil
+        }
+        return xml
+    }
+
+    private func didWriteKallio(bytes: Data?, ticket: SaveTicket, generation: Int, metadata: Int) {
+        if sequencer.land(ticket) {
+            savedMetadataEdits = metadata
+            if SaveCommit.clearsDirty(writtenGeneration: generation, currentGeneration: document.generation) {
+                savedGeneration = generation
+            }
+        }
+        dirty = needsWrite
+        lastError = nil
+        failureCount = 0
+        retryWork?.cancel()
+        running = false
+        if let bytes { onLanded?(bytes, generation) }
+        notifyChange()
+        scheduleCover(force: false)
+        kickNext()
+        if !running { scheduleIdleCompaction() }
+    }
+
+    private func saveXopp() {
         let xml = document.saver.xml(document)
         let generation = document.generation
         let ticket = sequencer.capture(bytes: Data(), generation: generation)
@@ -318,15 +526,34 @@ final class DocumentSession {
     /// UI tests (SHP-13..16): the notebook as saved on disk, read back with `XoppCore`.
     func readSaved(completion: @escaping (XoppDocument?) -> Void) {
         let id = notebookId
+        let kallio = notebook?.url
         store.writer.async { [store] in
-            let opened = (try? store.readDocument(id: id)).flatMap { try? read(data: $0) }
+            let opened: XoppDocument?
+            if let kallio {
+                opened = (try? KallioNotebook.open(kallio))?.document
+            } else {
+                opened = (try? store.readDocument(id: id)).flatMap { try? read(data: $0) }
+            }
             DispatchQueue.main.async { completion(opened) }
         }
     }
     #endif
 
-    /// Reads the file back with `XoppCore` and records whether it matches the open model.
+    /// Reads the file back and records whether it matches the open model. A `.kallio` file rounds
+    /// coordinates, so its pages are compared by number and id.
     func verifyRoundTrip(completion: @escaping (Bool) -> Void) {
+        if let url = notebook?.url {
+            let ids = document.pages.map(\.id)
+            store.writer.async {
+                let match = (try? KallioNotebook.open(url))?.document.pages.map(\.id) == ids
+                DispatchQueue.main.async { [weak self] in
+                    self?.fileMatchesModel = match
+                    self?.notifyChange()
+                    completion(match)
+                }
+            }
+            return
+        }
         // A whiteboard's file holds its content size, not the size the view grew it to.
         let live = modelSignature(document.isWhiteboard
             ? XoppDocument(
@@ -385,7 +612,8 @@ final class DocumentSession {
                     throw POSIXError(.ENOSPC)
                 }
                 #endif
-                try writing.writeDocument(id: id, data: data)
+                // A `doc.kallio` beside it would hide this save.
+                try writing.writeSupersedingDocument(id: id, data: data)
                 try? writing.updateListing(
                     id: id,
                     title: title,
@@ -412,7 +640,7 @@ final class DocumentSession {
             savedGeneration = generation
             dirty = false
         } else {
-            dirty = document.generation != savedGeneration
+            dirty = needsWrite
         }
         lastError = nil
         failureCount = 0
@@ -426,7 +654,7 @@ final class DocumentSession {
 
     private func fail(_ error: Error) {
         running = false
-        dirty = document.generation != savedGeneration
+        dirty = needsWrite
         lastError = Self.message(for: error)
         notifyChange()
         pending = false
@@ -445,7 +673,7 @@ final class DocumentSession {
     }
 
     private func kickNext() {
-        if !loadFailed, (pending || document.generation != savedGeneration), lastError == nil {
+        if !loadFailed, (pending || needsWrite), lastError == nil {
             pending = false
             save()
             return

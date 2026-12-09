@@ -457,6 +457,8 @@ extension CanvasViewController {
         findState.rows = FindMerge.rows(matches)
         findState.builtGeneration = document.generation
         findState.builtStructure = document.structureGeneration
+        // Searching typed text loaded the pages: their handwriting can be read now.
+        if session?.notebook != nil { findInk?.documentChanged() }
         if matches.isEmpty {
             findState.current = -1
         } else if let key = findState.currentKey,

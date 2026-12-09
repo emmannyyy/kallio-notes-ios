@@ -35,7 +35,8 @@ extension CanvasViewController {
     /// The finger tap only listens while some page has tape, so it never competes with the
     /// text, LaTeX or image taps on a notebook without any.
     func syncTapeTap() {
-        let any = document.pages.contains { !Tape.strokes($0).isEmpty }
+        // Only loaded pages: asking an unloaded one would read it. `noteLoadedPages` asks again.
+        let any = document.pages.contains { $0.isLoaded && !Tape.strokes($0).isEmpty }
         if tapeTap.isEnabled != any { tapeTap.isEnabled = any }
     }
 
@@ -64,7 +65,7 @@ extension CanvasViewController {
     func hidePeekedTape() {
         guard !tapeRevealed.isEmpty else { return }
         let pages = document.pages.indices.filter { index in
-            Tape.strokes(document.pages[index]).contains { tapeRevealed.contains(ObjectIdentifier($0)) }
+            document.pages[index].isLoaded && Tape.strokes(document.pages[index]).contains { tapeRevealed.contains(ObjectIdentifier($0)) }
         }
         tapeRevealed = []
         repaintTape(pages: pages)
@@ -79,8 +80,8 @@ extension CanvasViewController {
     }
 
     var tapeDebugFacts: [String: Any] {
-        let counts = document.pages.map { Tape.strokes($0).count }
-        let revealed = document.pages.flatMap(Tape.strokes).filter { tapeRevealed.contains(ObjectIdentifier($0)) }.count
+        let counts = document.pages.map { $0.isLoaded ? Tape.strokes($0).count : 0 }
+        let revealed = document.pages.filter(\.isLoaded).flatMap(Tape.strokes).filter { tapeRevealed.contains(ObjectIdentifier($0)) }.count
         return [
             "tapeCounts": counts,
             "tapeRevealed": revealed,
