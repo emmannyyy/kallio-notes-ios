@@ -152,9 +152,9 @@ final class InkCommitTests: XCTestCase {
         XCTAssertFalse(feed(-30, 80, .down, at: 0))
         XCTAssertFalse(canvas.penDown)
 
-        // The eraser end is taken, so nothing else draws with it, and arms nothing.
+        // The eraser end is turned away, so nothing else draws with it, and arms nothing.
         NSEvent.isMouseCoalescingEnabled = true
-        XCTAssertTrue(feed(60, 80, .down, at: 0, pointer: .eraser))
+        XCTAssertFalse(feed(60, 80, .down, at: 0, pointer: .eraser))
         XCTAssertTrue(NSEvent.isMouseCoalescingEnabled)
         XCTAssertFalse(canvas.penDown)
         feed(90, 90, .move, at: 1, pointer: .eraser)

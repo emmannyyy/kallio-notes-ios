@@ -18,7 +18,12 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     /// Ink input, which also owns undo and redo.
     var ink: InkController?
     var onToolKey: ((EditorTool) -> Void)?
+    /// Pointer moves over the canvas, with nil when the pointer leaves it: the eraser ring.
+    var onPointerMoved: ((NSPoint?) -> Void)?
+    /// The eraser tool is active, so the canvas shows a crosshair instead of the arrow.
+    var eraserToolActive = false
     private var activeHandler: CanvasInputHandler?
+    private var pointerTracking: NSTrackingArea?
 
     /// The window moved to a display with another pixel scale.
     var onBackingChange: (() -> Void)?
@@ -47,12 +52,37 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
         onBackingChange?()
     }
 
+    // MARK: Pointer
+
+    /// The whole document, so a pointer that scrolls out of the viewport and back keeps reporting.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerTracking { removeTrackingArea(pointerTracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        pointerTracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        onPointerMoved?(event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onPointerMoved?(nil)
+    }
+
+    // MARK: Input
+
     // MARK: Space to pan
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == Self.escapeKeyCode, let handler = activeHandler {
-            handler.cancel()
-            activeHandler = nil
+        if event.keyCode == Self.escapeKeyCode, activeHandler != nil {
+            cancelActiveInput()
             return
         }
         if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -101,8 +131,14 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     @objc private func windowDidResignKey(_ notification: Notification) {
         // The key-up goes to another window, so forget the key now.
         setSpaceHeld(false)
-        activeHandler?.cancel()
+        cancelActiveInput()
+    }
+
+    /// Escape, a scroll or zoom, a tool key, the window losing key: end the drag in progress.
+    func cancelActiveInput() {
+        guard let handler = activeHandler else { return }
         activeHandler = nil
+        handler.cancel()
     }
 
     private func setSpaceHeld(_ held: Bool) {
@@ -114,14 +150,17 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
         if held {
             (panPoint == nil ? NSCursor.openHand : NSCursor.closedHand).set()
         } else {
-            NSCursor.arrow.set()
+            canvasCursor.set()
         }
     }
 
+    /// The canvas's cursor while no pan is on: a crosshair for the eraser tool, the arrow otherwise.
+    private var canvasCursor: NSCursor {
+        eraserToolActive ? .crosshair : .arrow
+    }
+
     override func resetCursorRects() {
-        if spaceHeld {
-            addCursorRect(visibleRect, cursor: .openHand)
-        }
+        addCursorRect(visibleRect, cursor: spaceHeld ? .openHand : canvasCursor)
     }
 
     // MARK: Pan drags
@@ -227,6 +266,6 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
 
     private func endPan() {
         panPoint = nil
-        (spaceHeld ? NSCursor.openHand : NSCursor.arrow).set()
+        (spaceHeld ? NSCursor.openHand : canvasCursor).set()
     }
 }

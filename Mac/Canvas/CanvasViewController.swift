@@ -33,7 +33,11 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     var onTileInstalled: ((Int, TileIndex) -> Void)?
     /// Pen and highlighter input, undo and redo. Set by `attachInput`.
     private(set) var ink: InkController?
+    /// Eraser input: it is asked for a press before the pen is.
+    private(set) var eraser: EraserController?
     private(set) var wetView: MacWetInkView?
+    /// The ring under the pointer while the eraser tool is active.
+    private(set) var eraserRing: EraserRingView?
     /// While a stroke is down no tile is planned or evicted; releasing it refreshes once.
     var penDown = false {
         didSet {
@@ -115,6 +119,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         scrollView.onWheelZoom = { [weak self] in
             guard let self else { return }
             self.wheelZoomUntil = CACurrentMediaTime() + Self.settleDelay
+            self.documentView.cancelActiveInput()
             self.ink?.viewportChanged()
             self.setNeedsRefresh()
         }
@@ -148,7 +153,9 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        documentView.cancelActiveInput()
         ink?.cancel()
+        eraserRing?.hide()
         ticker.invalidate()
     }
 
@@ -167,6 +174,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             return
         }
         // A resize keeps the magnification; only the limits and the mounted range follow.
+        documentView.cancelActiveInput()
         ink?.viewportChanged()
         laidOutSize = size
         updateZoomLimits()
@@ -176,18 +184,27 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     // MARK: Input
 
-    /// Gives the canvas the window's tools: the wet-ink overlay, ink input and tool keys.
+    /// Gives the canvas the window's tools: the wet-ink overlay, the eraser's ring, ink and
+    /// eraser input and tool keys.
     func attachInput(state: EditorState) {
         loadViewIfNeeded()
         let wet = MacWetInkView(frame: scrollView.contentView.frame)
-        scrollView.installOverlays([wet.heldView, wet])
+        let ring = EraserRingView(frame: scrollView.contentView.frame)
+        // One call: `installOverlays` replaces the list, so a second would drop the wet view.
+        scrollView.installOverlays([wet.heldView, wet, ring])
         let controller = InkController(canvas: self, state: state, wet: wet)
+        let eraser = EraserController(canvas: self, state: state, ink: controller, ring: ring)
         wetView = wet
         ink = controller
+        self.eraser = eraser
+        eraserRing = ring
         documentView.ink = controller
-        documentView.inputHandlers = [controller]
-        documentView.onToolKey = { [weak controller, weak state] tool in
-            guard let state, state.tool != tool else { return }
+        // The eraser is asked first: the pen never takes a press meant for it.
+        documentView.inputHandlers = [eraser, controller]
+        documentView.onPointerMoved = { [weak eraser] point in eraser?.mouseMoved(at: point) }
+        documentView.onToolKey = { [weak self, weak controller, weak state] tool in
+            guard let self, let state, state.tool != tool else { return }
+            self.documentView.cancelActiveInput()
             controller?.cancel()
             state.tool = tool
         }
@@ -207,12 +224,15 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         pendingInitialFit = true
         applyInitialViewport()
         openPDF(for: notebook)
+        documentView.cancelActiveInput()
         ink?.documentChanged()
         lastLoadSeconds = CACurrentMediaTime() - started
     }
 
     /// Drops every layer and cache of the current notebook.
     func unload() {
+        documentView.cancelActiveInput()
+        eraserRing?.hide()
         ink?.documentChanged()
         clearDeferredPreviews()
         rasterizer.cancelAll()
@@ -237,6 +257,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// After a page insert, delete, move or resize. Keeps the magnification and the centre point.
     func reloadLayout() {
         guard let notebook else { return }
+        documentView.cancelActiveInput()
         ink?.viewportChanged()
         clearDeferredPreviews()
         let visible = visibleRect
@@ -609,6 +630,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         let bounds = scrollView.contentView.bounds
         if bounds != lastClipBounds {
             lastClipBounds = bounds
+            documentView.cancelActiveInput()
             ink?.viewportChanged()
         }
         revealedPage = nil
@@ -618,6 +640,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
 
     @objc private func magnifyWillStart(_ notification: Notification) {
         // The layers scale with the view; tiles are planned again when the pinch ends.
+        documentView.cancelActiveInput()
         ink?.viewportChanged()
         liveMagnifying = true
     }

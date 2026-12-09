@@ -4,8 +4,8 @@ import XoppCore
 
 /// The `-kallioBench <out.json>` launch argument: show a synthetic 500-page notebook in a
 /// 1440×900 window, time opening it, scrolling 100 pages down and back, a jump to the last
-/// page, a 240 Hz pen stroke on a dense page, a PDF export and the `.kallio` file operations
-/// (`KallioBench`), write the numbers and quit. Later cards add erase.
+/// page, a 240 Hz pen stroke on a dense page, a PDF export, the `.kallio` file operations
+/// (`KallioBench`) and 600 eraser moves on a page of 5,000 strokes, write the numbers and quit.
 enum Bench {
     private static var run: BenchRun?
 
@@ -412,7 +412,148 @@ private final class BenchRun {
         } catch {
             results.set("export", "\(error)")
         }
+        after(0.5) { $0.measureErase() }
+    }
+
+    // MARK: Erase
+
+    private static let eraseStrokes = 5000
+    private static let erasePoints = 100
+    private static let eraseMoves = 600
+    private static let eraseCornerMoves = 100
+
+    /// The tool state of the window on screen: the eraser's mode lives there.
+    private var state: EditorState? { windowController?.editorViewController.state }
+
+    /// T5: 600 eraser moves over a page of 5,000 strokes, for each mode, and 100 over bare paper.
+    /// Only the `eraseSample` and the bookkeeping it brings are timed: the repaint is coalesced
+    /// to the next turn of the run loop, which the tight loop never reaches.
+    private func measureErase() {
+        guard let canvas, canvas.eraser != nil, let model = notebook?.model, let state else {
+            results.set("erase", ["error": "no eraser"])
+            return finish()
+        }
+        guard let page = prepareErasePage() else {
+            results.set("erase", ["error": "no erase page"])
+            return finish()
+        }
+        canvas.reloadLayout()
+        let savedMode = state.eraserMode
+        let scrub = (0..<Self.eraseMoves).map { erasePoint($0, page: model.pages[page]) }
+        let corner = (0..<Self.eraseCornerMoves).map { cornerPoint($0, page: model.pages[page]) }
+        var values: [String: Any] = [
+            "moves": Self.eraseMoves,
+            "strokes": Self.eraseStrokes,
+            "points_per_stroke": Self.erasePoints,
+        ]
+        var all: [Double] = []
+        var changed: [Int] = []
+
+        state.eraserMode = .stroke
+        let whole = eraseRun(page: page, points: scrub)
+        values["stroke_p95_ms"] = Self.round2(Self.percentile(whole.times, 0.95))
+        values["stroke_changed"] = whole.changed
+        changed.append(whole.changed)
+        all.append(contentsOf: whole.times)
+        // Both modes scrub the same ink.
+        canvas.ink?.undo()
+
+        state.eraserMode = .standard
+        let split = eraseRun(page: page, points: scrub)
+        values["standard_p95_ms"] = Self.round2(Self.percentile(split.times, 0.95))
+        values["standard_changed"] = split.changed
+        changed.append(split.changed)
+        all.append(contentsOf: split.times)
+        canvas.ink?.undo()
+
+        let quiet = eraseRun(page: page, points: corner)
+        values["corner_p95_ms"] = Self.round2(Self.percentile(quiet.times, 0.95))
+        values["corner_changed"] = quiet.changed
+        all.append(contentsOf: quiet.times)
+
+        values["max_ms"] = Self.round2(all.max() ?? 0)
+        values["strokes_after"] = pageStrokeCount(page)
+        if changed.contains(0) { values["error"] = "a run erased nothing" }
+        state.eraserMode = savedMode
+        results.set("erase", values)
+        // The `.kallio` file timings come next and must see the notebook they measured before:
+        // the page added for the eraser, and its 5,000 strokes, are dropped again.
+        removeErasePage(page)
         measureKallio()
+    }
+
+    private func removeErasePage(_ index: Int) {
+        guard let canvas, let model = notebook?.model, deletePages(model, [index]) != nil else { return }
+        canvas.reloadLayout()
+    }
+
+    private func eraseRun(page: Int, points: [CGPoint]) -> (times: [Double], changed: Int) {
+        guard let eraser = canvas?.eraser, let first = points.first else { return ([], 0) }
+        let before = pageStrokeCount(page)
+        var times: [Double] = []
+        times.reserveCapacity(points.count)
+        eraser.feed(page: page, points: [first], phase: .down, pointer: .eraser)
+        for point in points.dropFirst() {
+            let started = CACurrentMediaTime()
+            eraser.feed(page: page, points: [point], phase: .move, pointer: .eraser)
+            times.append((CACurrentMediaTime() - started) * 1000)
+        }
+        eraser.feed(page: page, points: [], phase: .up, pointer: .eraser)
+        return (times, abs(pageStrokeCount(page) - before))
+    }
+
+    /// A fresh page carrying the ink the eraser scrubs over, after the pages that were exported.
+    private func prepareErasePage() -> Int? {
+        guard let model = notebook?.model, let blank = blankLinedDocument().pages.first,
+              let index = model.pages.indices.last.map({ $0 + 1 }),
+              appendPages(model, [blank]) != nil else { return nil }
+        let page = model.pages[index]
+        // The grid stops short of the bottom-right corner, which the quiet run uses.
+        let columns = 20
+        let rows = Self.eraseStrokes / columns
+        let dx = (page.width - 130) / Double(columns)
+        let dy = (page.height - 130) / Double(rows)
+        do {
+            for item in 0..<Self.eraseStrokes {
+                let x = 40 + Double(item % columns) * dx
+                let y = 30 + Double(item / columns) * dy
+                let points = (0..<Self.erasePoints).map { step in
+                    StrokePoint(x: x + Double(step) * 0.3, y: y + 2 * sin(Double(step) * 0.45), z: noPressure)
+                }
+                _ = try insertStroke(
+                    model,
+                    pageIndex: index,
+                    stroke: Stroke(tool: "pen", color: Rgba(r: 40, g: 40, b: 120), width: 0.85, points: points)
+                )
+            }
+        } catch {
+            return nil
+        }
+        return index
+    }
+
+    /// The scrub path: samples 2 pt apart, sweeping the page and coming back.
+    private func erasePoint(_ index: Int, page: Page) -> CGPoint {
+        let perPass = Self.eraseMoves / 2
+        let step = Double(index % perPass) / Double(perPass - 1)
+        let forward = (index / perPass) % 2 == 0
+        let left = 40.0
+        let right = page.width - 40
+        let x = forward ? left + step * (right - left) : right - step * (right - left)
+        return CGPoint(x: x, y: 120 + Double(index))
+    }
+
+    /// Bare paper in the bottom-right corner: 100 moves 2 pt apart.
+    private func cornerPoint(_ index: Int, page: Page) -> CGPoint {
+        let row = index / 10
+        let column = index % 10
+        let across = row % 2 == 0 ? Double(column) : Double(9 - column)
+        return CGPoint(x: page.width - 50 + across * 2, y: page.height - 42 + Double(row) * 2)
+    }
+
+    private func pageStrokeCount(_ index: Int) -> Int {
+        guard let model = notebook?.model, model.pages.indices.contains(index) else { return 0 }
+        return editingLayer(model.pages[index]).layer.elements.count
     }
 
     // MARK: Jump
