@@ -22,6 +22,8 @@ needs it).
 | 010 | Mac .kallio documents | Sonnet 5.5 (hard: I/O + concurrency) | |
 | 011 | Mac eraser | DeepSeek V4.1 Flash | |
 | 007 | Mac Pages sidebar + page actions | DeepSeek V4.1 Flash | |
+| 012 | Mac selection and clipboard | DeepSeek V4.1 Flash | |
+| 013 | Mac text boxes and popover | DeepSeek V4.1 Flash | |
 
 Cards `1xx-kallio-*` belong to Phase 9 Lead F (the `.kallio` format, modules `KallioKit` and `XoppKallio`). Spec:
 `kallio-qa/specs/kallio-format.md`. Rules pasted into every card: [1xx-RULES.md](1xx-RULES.md).
