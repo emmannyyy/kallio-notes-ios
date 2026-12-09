@@ -31,6 +31,12 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     var onTilesLanded: (() -> Void)?
     /// The same, saying which tile: held wet ink is released when its tiles are in.
     var onTileInstalled: ((Int, TileIndex) -> Void)?
+    /// A page preview landed (card 007 I1): the Pages sidebar shows it under that page.
+    var onPreviewStored: ((Int, CGImage) -> Void)?
+    /// The page list changed, a notebook was loaded or the PDF arrived: reload the sidebar.
+    var onPagesChanged: (() -> Void)?
+    /// The canvas moved to another page (card 007 I5).
+    var onCurrentPageChange: ((Int) -> Void)?
     /// Pen and highlighter input, undo and redo. Set by `attachInput`.
     private(set) var ink: InkController?
     /// Eraser input: it is asked for a press before the pen is.
@@ -59,6 +65,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     private(set) var mount = PageMount(placements: [])
     /// Layers of the mounted pages only, by page index.
     private(set) var mountedPages: [Int: MacPageLayers] = [:]
+    /// Pages whose thumbnails the sidebar shows. Their preview jobs survive a refresh's cancel.
+    private(set) var thumbnailPages: Set<Int> = []
     private var contentWidth: Double = 1
     private var isWhiteboard = false
     private var structure = 0
@@ -227,6 +235,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         documentView.cancelActiveInput()
         ink?.documentChanged()
         lastLoadSeconds = CACurrentMediaTime() - started
+        onPagesChanged?()
     }
 
     /// Drops every layer and cache of the current notebook.
@@ -252,6 +261,9 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         viewport.isWhiteboard = false
         documentView.frame = .zero
         resetMotion()
+        thumbnailPages.removeAll()
+        onCurrentPageChange?(0)
+        onPagesChanged?()
     }
 
     /// After a page insert, delete, move or resize. Keeps the magnification and the centre point.
@@ -286,6 +298,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// After a structure step: a new layout when pages were added, removed, moved or resized,
     /// else only the listed pages are drawn again.
     func structureDidChange(pages: [Int]) {
+        onPagesChanged?()
         guard layoutMatchesModel else {
             reloadLayout()
             return
@@ -332,6 +345,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             self.previews.removeAll()
             self.lastFrameKey = nil
             self.refresh()
+            self.onPagesChanged?()
         }
     }
 
@@ -746,7 +760,10 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         if allowTiles { placedScale = tilePixelScale }
         let scale = placedScale
         let center = mount.pageNearestCenter(visible)
-        if viewport.currentPage != center { viewport.currentPage = center }
+        if viewport.currentPage != center {
+            viewport.currentPage = center
+            onCurrentPageChange?(center)
+        }
         var range = mount.mounted(visible: visible)
         if range.isEmpty { range = center..<(center + 1) }
         range = range.clamped(to: 0..<model.pages.count)
@@ -781,6 +798,15 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         prefetchPages(notebook, mounted: range)
 
         var keep: Set<String> = []
+        // Thumbnails the sidebar shows are kept even when their page is not mounted.
+        for index in thumbnailPages where model.pages.indices.contains(index) {
+            keep.insert(rasterizer.previewID(
+                page: index,
+                revision: model.pages[index].revision,
+                backdrop: rasterizer.backdrops.epoch,
+                structure: model.structureGeneration
+            ))
+        }
         if !isWhiteboard {
             prefetchPreviews(model: model, mounted: range, keep: &keep)
             let onScreen = mount.pages(intersecting: visible)
@@ -916,7 +942,53 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             guard index < model.pages.count, model.pages[index].revision == revision else { return }
             self.previews.store(page: index, revision: revision, structure: structure, image: image)
             self.mountedPages[index]?.setPreview(image, revision: revision, epoch: epoch)
+            self.onPreviewStored?(index, image)
         }
+    }
+
+    /// The Pages sidebar's copy of the preview path (card 007 I1): the cached image when it is
+    /// current, else a queued render at sidebar priority and nil for now. Uses the same job ids as
+    /// the canvas' previews, so a mounted page's render serves both.
+    func requestThumbnail(page index: Int) -> CGImage? {
+        guard let notebook, notebook.model.pages.indices.contains(index) else { return nil }
+        let model = notebook.model
+        let page = model.pages[index]
+        let revision = page.revision
+        let epoch = rasterizer.backdrops.epoch
+        let structure = model.structureGeneration
+        if let image = previews.image(page: index, revision: revision, structure: structure) {
+            return image
+        }
+        let id = rasterizer.previewID(page: index, revision: revision, backdrop: epoch, structure: structure)
+        if rasterizer.hasCurrentJob(id: id) { return nil }
+        let snapshot = PageSnapshot(page: page)
+        let pixelWidth = PagePreviewStore.pixelWidth
+        let pixelHeight = max(1, Int((Double(pixelWidth) * snapshot.height / max(snapshot.width, 1)).rounded()))
+        rasterizer.renderPreview(
+            page: index,
+            snapshot: snapshot,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            priority: RasterPriority.sidebarThumbnail,
+            handle: rasterizer.pdfDocument,
+            epoch: epoch,
+            structure: structure,
+            counters: counters
+        ) { [weak self, weak model] page, revision, image in
+            guard let self, let model, self.notebook?.model === model else { return }
+            guard model.structureGeneration == structure, self.rasterizer.backdrops.epoch == epoch else { return }
+            guard page < model.pages.count, model.pages[page].revision == revision else { return }
+            self.previews.store(page: page, revision: revision, structure: structure, image: image)
+            self.onPreviewStored?(page, image)
+        }
+        return nil
+    }
+
+    /// The sidebar's visible pages: their render jobs are not cancelled by a refresh.
+    func setVisibleThumbnails(_ pages: Set<Int>) {
+        guard pages != thumbnailPages else { return }
+        thumbnailPages = pages
+        setNeedsRefresh()
     }
 
     // MARK: Tiles

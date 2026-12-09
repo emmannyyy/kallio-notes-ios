@@ -1,15 +1,19 @@
 import AppKit
 import SwiftUI
+import XoppCore
 
 /// The window's content: the 44 pt bar slot on top (card 005 fills it) and the canvas below.
 final class EditorViewController: NSViewController, NSMenuItemValidation {
     static let barHeight: CGFloat = 44
+    /// Pages sidebar shown/hidden preference (card 007 I5). Default hidden.
+    static let pagesVisibleKey = "kallio.mac.pagesVisible"
 
     /// One per window, shared by the bar, the menus and (later) the canvas input.
     let state = EditorState()
     let barContainer = ColorFillView(fillColor: Palette.bar)
     let canvasContainer = ColorFillView(fillColor: Palette.canvasDesk)
     let canvasViewController = CanvasViewController()
+    let pagesSidebar = PagesSidebarViewController()
     /// Set by the window controller; the view may load before the document is attached.
     var notebook: NotebookDocument? {
         didSet {
@@ -18,9 +22,15 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     }
 
     private let hairline = ColorFillView(fillColor: Palette.line)
+    private let pagesDivider = ColorFillView(fillColor: Palette.line)
     private(set) var barHostingView: NSHostingView<EditorBar>?
     private var barHeightConstraint: NSLayoutConstraint!
     private var hairlineHeightConstraint: NSLayoutConstraint!
+    private var pagesWidthConstraint: NSLayoutConstraint!
+    private var pagesDividerWidthConstraint: NSLayoutConstraint!
+    /// `-kallioShowPages` shows the sidebar for one screenshot run, never saving the preference.
+    private var shotShowsPages = false
+    private var paperPicker: NSHostingController<PaperPickerView>?
     /// A change of Hide toolbar in the Settings window reaches the bar through `EditorState`.
     private var settingsObserver: NSObjectProtocol?
     /// What the bar shows now, so a settings change that touches no bar setting does nothing.
@@ -42,9 +52,38 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         barContainer.clipsToBounds = true
 
         addChild(canvasViewController)
+        addChild(pagesSidebar)
+        pagesSidebar.canvas = canvasViewController
         let canvas = canvasViewController.view
         canvas.translatesAutoresizingMaskIntoConstraints = false
+        let sidebar = pagesSidebar.view
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        pagesDivider.translatesAutoresizingMaskIntoConstraints = false
+        canvasContainer.addSubview(sidebar)
+        canvasContainer.addSubview(pagesDivider)
         canvasContainer.addSubview(canvas)
+
+        canvasViewController.onPreviewStored = { [weak self] page, image in
+            self?.pagesSidebar.previewStored(page: page, image: image)
+        }
+        canvasViewController.onPagesChanged = { [weak self] in
+            self?.pagesSidebar.reload()
+        }
+        canvasViewController.onCurrentPageChange = { [weak self] page in
+            self?.pagesSidebar.setCurrentPage(page)
+        }
+        pagesSidebar.onCommand = { [weak self] command, index in
+            self?.runPageCommand(command, at: index)
+        }
+        pagesSidebar.onDelete = { [weak self] indexes in
+            self?.confirmDelete(indexes)
+        }
+        pagesSidebar.onMove = { [weak self] indexes, destination in
+            self?.movePages(indexes, to: destination)
+        }
+        pagesSidebar.onPaper = { [weak self] index in
+            self?.showPaperPicker(for: index)
+        }
 
         root.addSubview(barContainer)
         root.addSubview(hairline)
@@ -52,6 +91,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
         barHeightConstraint = barContainer.heightAnchor.constraint(equalToConstant: Self.barHeight)
         hairlineHeightConstraint = hairline.heightAnchor.constraint(equalToConstant: 1)
+        pagesWidthConstraint = sidebar.widthAnchor.constraint(equalToConstant: 0)
+        pagesDividerWidthConstraint = pagesDivider.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             barContainer.topAnchor.constraint(equalTo: root.topAnchor),
             barContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -68,8 +109,18 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             canvasContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             canvasContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
+            sidebar.topAnchor.constraint(equalTo: canvasContainer.topAnchor),
+            sidebar.bottomAnchor.constraint(equalTo: canvasContainer.bottomAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: canvasContainer.leadingAnchor),
+            pagesWidthConstraint,
+
+            pagesDivider.topAnchor.constraint(equalTo: canvasContainer.topAnchor),
+            pagesDivider.bottomAnchor.constraint(equalTo: canvasContainer.bottomAnchor),
+            pagesDivider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            pagesDividerWidthConstraint,
+
             canvas.topAnchor.constraint(equalTo: canvasContainer.topAnchor),
-            canvas.leadingAnchor.constraint(equalTo: canvasContainer.leadingAnchor),
+            canvas.leadingAnchor.constraint(equalTo: pagesDivider.trailingAnchor),
             canvas.trailingAnchor.constraint(equalTo: canvasContainer.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: canvasContainer.bottomAnchor),
         ])
@@ -77,6 +128,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         installBar()
         canvasViewController.attachInput(state: state)
         applyBarHidden()
+        applyPagesVisibility()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: MacSettings.didChange,
             object: nil,
@@ -181,11 +233,194 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         focusCanvas()
     }
 
+    // MARK: - Pages
+
+    /// View → Show/Hide Pages and the bar's Pages button (card 007 rule 4).
+    @objc func togglePagesSidebar(_ sender: Any?) {
+        guard let notebook, !notebook.model.isWhiteboard else { return }
+        UserDefaults.standard.set(!pagesPreference, forKey: Self.pagesVisibleKey)
+        applyPagesVisibility()
+    }
+
+    /// `-kallioShowPages`: show the sidebar for this run only, never writing the preference.
+    func showPagesSidebarForShot() {
+        shotShowsPages = true
+        applyPagesVisibility()
+        pagesSidebar.reloadVisibleThumbnails()
+    }
+
+    @objc func insertPageAfter(_ sender: Any?) {
+        runPageCommand(.insertAfter, at: currentPageIndex)
+    }
+
+    @objc func duplicatePage(_ sender: Any?) {
+        runPageCommand(.duplicate, at: currentPageIndex)
+    }
+
+    @objc func deletePage(_ sender: Any?) {
+        confirmDelete([currentPageIndex])
+    }
+
+    @objc func choosePaperStyle(_ sender: Any?) {
+        showPaperPicker(for: currentPageIndex)
+    }
+
+    private var pagesPreference: Bool {
+        UserDefaults.standard.object(forKey: Self.pagesVisibleKey) as? Bool ?? false
+    }
+
+    /// Stored preference, minus the cases the sidebar must stay hidden in (UI_SPEC §5).
+    private var showsPages: Bool {
+        guard notebook != nil, notebook?.model.isWhiteboard != true else { return false }
+        return pagesPreference || shotShowsPages
+    }
+
+    private func applyPagesVisibility() {
+        let visible = showsPages
+        pagesWidthConstraint.constant = visible ? PagesSidebarViewController.width : 0
+        pagesDividerWidthConstraint.constant = visible ? 1 : 0
+        pagesSidebar.view.isHidden = !visible
+        pagesDivider.isHidden = !visible
+        pagesSidebar.setActive(visible)
+        view.needsLayout = true
+    }
+
+    private var canEditPages: Bool {
+        guard let notebook else { return false }
+        return !notebook.model.isWhiteboard && !notebook.isReadOnly
+    }
+
+    private var currentPageIndex: Int {
+        let count = notebook?.model.pages.count ?? 0
+        guard count > 0 else { return 0 }
+        return min(max(canvasViewController.viewport.currentPage, 0), count - 1)
+    }
+
+    private var pageActions: PageActions? {
+        guard let notebook, let ink = canvasViewController.ink else { return nil }
+        return PageActions(model: notebook.model) { step, pages in
+            ink.pushStructure(step, pages: pages)
+        }
+    }
+
+    private func runPageCommand(_ command: PageCommand, at index: Int) {
+        guard canEditPages, let actions = pageActions else { return }
+        switch command {
+        case .delete:
+            confirmDelete([index])
+            return
+        default:
+            break
+        }
+        do {
+            if let shown = try actions.run(command, at: index) {
+                canvasViewController.reveal(page: shown)
+            }
+        } catch {
+            presentError(error)
+        }
+    }
+
+    private func movePages(_ indexes: [Int], to destination: Int) {
+        guard canEditPages, let actions = pageActions else { return }
+        if let shown = actions.move(indexes, to: destination) {
+            canvasViewController.reveal(page: shown)
+        }
+    }
+
+    private func deletePages(_ indexes: [Int]) {
+        guard canEditPages, let actions = pageActions else { return }
+        if let shown = actions.delete(indexes) {
+            canvasViewController.reveal(page: shown)
+        }
+    }
+
+    /// One alert for one page or several (card 007 I3).
+    private func confirmDelete(_ indexes: [Int]) {
+        guard canEditPages, let notebook else { return }
+        let valid = indexes.filter { notebook.model.pages.indices.contains($0) }.sorted()
+        guard !valid.isEmpty, notebook.model.pages.count > valid.count else { return }
+        let alert = NSAlert()
+        alert.messageText = valid.count == 1 ? "Delete page \(valid[0] + 1)?" : "Delete \(valid.count) pages?"
+        alert.informativeText = "You can undo this."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard let window = view.window else {
+            if alert.runModal() == .alertFirstButtonReturn { deletePages(valid) }
+            return
+        }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.deletePages(valid)
+        }
+    }
+
+    /// The "Page paper" sheet for one page (card 007 rule 7, I7).
+    private func showPaperPicker(for index: Int) {
+        guard canEditPages, paperPicker == nil, view.window != nil,
+              let notebook, notebook.model.pages.indices.contains(index) else { return }
+        let page = notebook.model.pages[index]
+        guard case .solid(let rgba, let style, _) = page.background else { return }
+        let colorId = templateColors.first { $0.color == rgba }?.id ?? "white"
+        let sizeId = paperSizes.first {
+            abs($0.width - page.width) <= 0.5 && abs($0.height - page.height) <= 0.5
+        }?.id
+        let picker = PaperPickerView(
+            initialStyle: style,
+            initialColor: colorId,
+            initialSize: sizeId,
+            onCancel: { [weak self] in self?.dismissPaperPicker() },
+            onApply: { [weak self] style, color, size in
+                self?.applyPaper(at: index, style: style, color: color, size: size)
+                self?.dismissPaperPicker()
+            }
+        )
+        let hosting = NSHostingController(rootView: picker)
+        hosting.preferredContentSize = NSSize(width: 360, height: 236)
+        paperPicker = hosting
+        presentAsSheet(hosting)
+    }
+
+    private func dismissPaperPicker() {
+        guard let picker = paperPicker else { return }
+        paperPicker = nil
+        dismiss(picker)
+    }
+
+    private func applyPaper(
+        at index: Int,
+        style: String,
+        color: String,
+        size: (width: Double, height: Double)?
+    ) {
+        guard canEditPages, let actions = pageActions else { return }
+        do {
+            if try actions.setPaper(at: index, style: style, color: color, size: size) {
+                canvasViewController.reveal(page: index)
+            }
+        } catch {
+            presentError(error)
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let action = menuItem.action else { return false }
         switch action {
         case #selector(toggleEditorBar(_:)):
             menuItem.title = state.barHidden ? "Show Toolbar" : "Hide Toolbar"
+            return true
+        case #selector(togglePagesSidebar(_:)):
+            menuItem.title = showsPages ? "Hide Pages" : "Show Pages"
+            return notebook != nil && notebook?.model.isWhiteboard != true
+        case #selector(insertPageAfter(_:)), #selector(duplicatePage(_:)):
+            return canEditPages
+        case #selector(deletePage(_:)):
+            return canEditPages && (notebook?.model.pages.count ?? 0) > 1
+        case #selector(choosePaperStyle(_:)):
+            guard canEditPages, let notebook,
+                  notebook.model.pages.indices.contains(currentPageIndex),
+                  case .solid = notebook.model.pages[currentPageIndex].background else { return false }
             return true
         case #selector(selectPenTool(_:)): return mark(menuItem, state.tool == .pen)
         case #selector(selectHighlighterTool(_:)): return mark(menuItem, state.tool == .highlighter)
@@ -220,9 +455,12 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     func reloadNotebook() {
         if let notebook {
             canvasViewController.load(notebook)
+            pagesSidebar.notebook = notebook
         } else {
             canvasViewController.unload()
+            pagesSidebar.notebook = nil
         }
+        applyPagesVisibility()
     }
 
     // MARK: - Drag and drop
@@ -328,6 +566,7 @@ enum Palette {
     static let canvasDesk = color(light: 0xD5D8E0, dark: 0x141821)
     static let ink = color(light: 0x1B1F2A, dark: 0xF4F6FB)
     static let muted = color(light: 0x4F566A, dark: 0xC5CADA)
+    static let accent = color(light: 0x2F62E6, dark: 0x3B6BF0)
 
     static func color(light: UInt32, dark: UInt32) -> NSColor {
         NSColor(name: nil) { appearance in
