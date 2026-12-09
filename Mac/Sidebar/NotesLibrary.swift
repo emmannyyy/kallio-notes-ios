@@ -1,5 +1,6 @@
 import Foundation
 import XoppCore
+import XoppKallio
 
 /// The Mac library: one folder on disk, shown as a tree of folders and notebooks.
 ///
@@ -106,9 +107,17 @@ final class NotesLibrary {
     @discardableResult
     func createNotebook(in folder: URL, whiteboard: Bool) throws -> URL {
         let document = whiteboard ? whiteboardDocument() : blankLinedDocument()
-        let data = try XoppCore.write(document)
-        let url = uniqueURL(in: folder, base: whiteboard ? "Whiteboard" : "Untitled", ext: "xopp")
-        try data.write(to: url, options: .atomic)
+        let url = uniqueURL(in: folder, base: whiteboard ? "Whiteboard" : "Untitled", ext: "kallio")
+        // Writes a temporary file and renames it into place (amendment G1).
+        _ = try KallioNotebook.create(
+            at: url,
+            from: document,
+            notebookId: nil,
+            input: KallioSaveInput(
+                title: url.deletingPathExtension().lastPathComponent,
+                generator: KallioSaver.generator
+            )
+        )
         return url
     }
 

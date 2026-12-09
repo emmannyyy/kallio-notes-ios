@@ -8,15 +8,16 @@ final class NotebookDocumentTests: XCTestCase {
         try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: ext))
     }
 
-    func testReadThenWriteKeepsPagesLayersAndElements() throws {
-        let data = try Data(contentsOf: resource("doc", "xopp"))
-        let document = NotebookDocument()
-        try document.read(from: data, ofType: NotebookDocument.xoppType)
+    func testImportingAXoppThenSavingKeepsPagesLayersAndElements() throws {
+        let document = try NotebookDocument(importingXopp: resource("doc", "xopp"))
         XCTAssertGreaterThan(document.model.pages.count, 0)
 
-        let written = try document.data(ofType: NotebookDocument.xoppType)
-        let fresh = NotebookDocument()
-        try fresh.read(from: written, ofType: NotebookDocument.xoppType)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("doc.kallio")
+        try document.writeSafely(to: target, ofType: NotebookDocument.kallioType, for: .saveAsOperation)
+        let fresh = try NotebookDocument(contentsOf: target, ofType: NotebookDocument.kallioType)
 
         XCTAssertEqual(fresh.model.pages.count, document.model.pages.count)
         for (original, roundTripped) in zip(document.model.pages, fresh.model.pages) {
@@ -38,41 +39,20 @@ final class NotebookDocumentTests: XCTestCase {
         XCTAssertEqual(document.displayName, "three-pages")
     }
 
-    func testWriteSafelyCopiesThePDFBesideTheNotebookOnce() throws {
-        let pdf = try resource("three-pages", "pdf")
-        let document = try NotebookDocument(importingPDF: pdf)
-
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let notebook = folder.appendingPathComponent("Notebook.xopp")
-        let copiedPDF = folder.appendingPathComponent("three-pages.pdf")
-
-        try document.writeSafely(to: notebook, ofType: NotebookDocument.xoppType, for: .saveAsOperation)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: notebook.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: copiedPDF.path))
-
-        let date = Date(timeIntervalSince1970: 1_000_000)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: copiedPDF.path)
-
-        // A second save must not overwrite the PDF that is already beside the notebook.
-        try document.writeSafely(to: notebook, ofType: NotebookDocument.xoppType, for: .saveAsOperation)
-        let attributes = try FileManager.default.attributesOfItem(atPath: copiedPDF.path)
-        XCTAssertEqual(attributes[.modificationDate] as? Date, date)
-    }
-
     func testEveryInitialiserSetsTheNotebookFileType() throws {
-        XCTAssertEqual(NotebookDocument().fileType, NotebookDocument.xoppType)
-        XCTAssertEqual(NotebookDocument(whiteboard: ()).fileType, NotebookDocument.xoppType)
+        XCTAssertEqual(NotebookDocument().fileType, NotebookDocument.kallioType)
+        XCTAssertEqual(NotebookDocument(whiteboard: ()).fileType, NotebookDocument.kallioType)
         let pdf = try resource("three-pages", "pdf")
-        XCTAssertEqual(try NotebookDocument(importingPDF: pdf).fileType, NotebookDocument.xoppType)
+        XCTAssertEqual(try NotebookDocument(importingPDF: pdf).fileType, NotebookDocument.kallioType)
+        let xopp = try resource("doc", "xopp")
+        XCTAssertEqual(try NotebookDocument(importingXopp: xopp).fileType, NotebookDocument.kallioType)
     }
 
-    func testReadingGarbageThrowsACorruptFileError() {
-        let document = NotebookDocument()
-        XCTAssertThrowsError(
-            try document.read(from: Data("this is not a notebook".utf8), ofType: NotebookDocument.xoppType)
-        ) { error in
+    func testImportingGarbageThrowsACorruptFileError() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).xopp")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        try Data("this is not a notebook".utf8).write(to: url)
+        XCTAssertThrowsError(try NotebookDocument(importingXopp: url)) { error in
             XCTAssertEqual((error as? CocoaError)?.code, .fileReadCorruptFile)
         }
     }

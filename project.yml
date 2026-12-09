@@ -169,6 +169,10 @@ targets:
         product: XoppLatex
       - package: XoppKit
         product: KallioEditor
+      - package: XoppKit
+        product: KallioKit
+      - package: XoppKit
+        product: XoppKallio
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.studyszn.xournal
@@ -206,6 +210,16 @@ targets:
             CFBundleURLSchemes:
               - xournal
         UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.studyszn.kallio
+            UTTypeDescription: Kallio notebook
+            UTTypeConformsTo:
+              - public.data
+              - public.composite-content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - kallio
+              public.mime-type:
+                - application/vnd.kallio.notebook+zip
           - UTTypeIdentifier: com.studyszn.xopp
             UTTypeDescription: Xournal++ notebook
             UTTypeConformsTo:
@@ -214,9 +228,15 @@ targets:
               public.filename-extension:
                 - xopp
         CFBundleDocumentTypes:
-          - CFBundleTypeName: Xournal++ notebook
+          - CFBundleTypeName: Kallio notebook
             CFBundleTypeRole: Editor
             LSHandlerRank: Owner
+            LSItemContentTypes:
+              - com.studyszn.kallio
+            NSDocumentClass: KallioMac.NotebookDocument
+          - CFBundleTypeName: Xournal++ notebook
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
             LSItemContentTypes:
               - com.studyszn.xopp
             NSDocumentClass: KallioMac.NotebookDocument
@@ -231,12 +251,18 @@ targets:
     platform: macOS
     deploymentTarget: "14.0"
     sources:
-      - MacTests
+      - path: MacTests
+        excludes:
+          - Fixtures
+      - path: MacTests/Fixtures/example.kallio
+        buildPhase: resources
       - path: App/Resources/Sample/doc.xopp
         buildPhase: resources
       - path: App/Resources/three-pages.pdf
         buildPhase: resources
     dependencies:
+      # No package products here: the tests link against the app's own copies. A second copy
+      # of XoppCore in the test process has its own element-id counter and type metadata.
       - target: KallioMac
     settings:
       base:

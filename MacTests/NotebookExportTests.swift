@@ -26,8 +26,7 @@ final class NotebookExportTests: XCTestCase {
     // MARK: - PDF
 
     func testExportOfANotebookIsAPDFWithTheSamePages() throws {
-        let document = NotebookDocument()
-        try document.read(from: try Data(contentsOf: resource("doc", "xopp")), ofType: NotebookDocument.xoppType)
+        let document = try NotebookDocument(importingXopp: resource("doc", "xopp"))
 
         let snapshot = try NotebookExport.snapshot(document.model)
         let data = try NotebookExport.makePDF(snapshot: snapshot, pdfURL: document.backgroundPDFURL)
@@ -112,6 +111,7 @@ final class NotebookExportTests: XCTestCase {
     func testPDFFileNameDropsANotebookExtension() {
         XCTAssertEqual(NotebookExport.pdfFileName(title: "Lecture 3"), "Lecture 3.pdf")
         XCTAssertEqual(NotebookExport.pdfFileName(title: "Lecture 3.xopp"), "Lecture 3.pdf")
+        XCTAssertEqual(NotebookExport.pdfFileName(title: "Lecture 3.kallio"), "Lecture 3.pdf")
     }
 
     // MARK: - Print

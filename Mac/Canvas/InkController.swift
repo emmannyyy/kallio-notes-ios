@@ -175,9 +175,15 @@ final class InkController: CanvasInputHandler {
             return true
         }
         guard state.tool == .pen || state.tool == .highlighter else { return false }
-        guard let canvas, let notebook = canvas.notebook,
+        // A read-only notebook takes no ink (spec §7).
+        guard let canvas, let notebook = canvas.notebook, !notebook.isReadOnly,
               let hit = canvas.pagePoint(fromWindow: locationInWindow),
               notebook.model.pages.indices.contains(hit.page) else { return false }
+        // Nor does a damaged page, whose ink would never be saved (spec §8). Damage is only
+        // known once the page is loaded.
+        let page = notebook.model.pages[hit.page]
+        page.load()
+        guard page.damage == nil else { return false }
         // The last stroke still waits for its tiles: keep it on screen beside the new one.
         if let hold = wetHold {
             releaseHeld()
@@ -186,7 +192,6 @@ final class InkController: CanvasInputHandler {
             pipeline.handOffHeldInk()
             armHoldTimeout()
         }
-        let page = notebook.model.pages[hit.page]
         let magnification = canvas.scrollView.magnification
         let visible = canvas.visibleRect
         let anchor = StrokeAnchor(
