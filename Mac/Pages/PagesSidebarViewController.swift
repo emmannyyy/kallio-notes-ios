@@ -1,11 +1,18 @@
 import AppKit
 import XoppCore
 
-/// The vertical page thumbnail list left of the canvas (card 007 rule 4, I1, I6).
-/// Thumbnails come from the canvas' preview cache: the sidebar only asks for the pages it shows
-/// and reports that set back so the canvas keeps their render jobs.
+/// The left sidebar: page thumbnails, the PDF's contents and the page bookmarks (card 007 rule 4,
+/// card 015, PDF-09/PDF-10). Thumbnails come from the canvas' preview cache: the sidebar only asks
+/// for the pages it shows and reports that set back so the canvas keeps their render jobs.
 final class PagesSidebarViewController: NSViewController {
-    static let width: CGFloat = 168
+    enum Tab: Int {
+        case pages
+        case contents
+        case bookmarks
+    }
+
+    /// Wide enough for the three-tab control, the bookmark rows and their name field (card 015 M8).
+    static let width: CGFloat = 220
     /// Private drag type for reordering pages within the list.
     static let pageIndexType = NSPasteboard.PasteboardType("com.studyszn.kallio.page-index")
 
@@ -20,20 +27,52 @@ final class PagesSidebarViewController: NSViewController {
     var onDelete: (([Int]) -> Void)?
     var onMove: (([Int], Int) -> Void)?
     var onPaper: ((Int) -> Void)?
+    /// The thumbnail menu and the Bookmarks tab ask for a page's bookmark to be toggled.
+    var onBookmark: ((Int) -> Void)?
+    /// A bookmark was given a name ("" clears it).
+    var onBookmarkLabel: ((Int, String) -> Void)?
+    /// The bookmark state of a page, for the thumbnail badge and the context menu.
+    var isBookmarked: ((Int) -> Bool)?
 
     private(set) var currentPage = 0
+    private(set) var tab: Tab = .pages
     private var visiblePages: Set<Int> = []
     private var isActive = false
 
+    private let tabControl = NSSegmentedControl()
+    private let content = NSView()
     private let scrollView = NSScrollView()
     private let collectionView = PagesCollectionView()
     private let flow = NSCollectionViewFlowLayout()
+    let contentsView = ContentsOutlineView()
+    let bookmarksView = BookmarksListView()
 
     // MARK: View
 
     override func loadView() {
         let root = NSView()
         root.wantsLayer = true
+
+        tabControl.translatesAutoresizingMaskIntoConstraints = false
+        tabControl.segmentStyle = .rounded
+        tabControl.trackingMode = .selectOne
+        tabControl.controlSize = .small
+        tabControl.font = .systemFont(ofSize: 11)
+        tabControl.segmentCount = 3
+        tabControl.setLabel("Pages", forSegment: 0)
+        tabControl.setLabel("Contents", forSegment: 1)
+        tabControl.setLabel("Bookmarks", forSegment: 2)
+        tabControl.setWidth((Self.width - 20) / 3, forSegment: 0)
+        tabControl.setWidth((Self.width - 20) / 3, forSegment: 1)
+        tabControl.setWidth((Self.width - 20) / 3, forSegment: 2)
+        tabControl.selectedSegment = 0
+        tabControl.target = self
+        tabControl.action = #selector(tabChanged)
+        tabControl.setAccessibilityIdentifier("sidebar-tabs")
+        root.addSubview(tabControl)
+
+        content.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(content)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.drawsBackground = false
@@ -70,14 +109,44 @@ final class PagesSidebarViewController: NSViewController {
         collectionView.onContextMenu = { [weak self] _, index in self?.menu(for: index) }
 
         scrollView.documentView = collectionView
-        root.addSubview(scrollView)
-        NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-        ])
+        content.addSubview(scrollView)
+
+        contentsView.translatesAutoresizingMaskIntoConstraints = false
+        contentsView.onJump = { [weak self] page in self?.canvas?.reveal(page: page) }
+        contentsView.onBookmarks = { [weak self] in self?.select(.bookmarks) }
+        contentsView.modelPage = { [weak self] pdfPage in
+            guard let pages = self?.notebook?.model.pages else { return nil }
+            return PdfOutline.modelPage(pages, pdfPage: pdfPage)
+        }
+        content.addSubview(contentsView)
+
+        bookmarksView.translatesAutoresizingMaskIntoConstraints = false
+        bookmarksView.imageForPage = { [weak self] page in self?.canvas?.requestThumbnail(page: page) }
+        bookmarksView.onNeedImage = { [weak self] page in _ = self?.canvas?.requestThumbnail(page: page) }
+        bookmarksView.onJump = { [weak self] page in self?.canvas?.reveal(page: page) }
+        bookmarksView.onToggle = { [weak self] page in self?.onBookmark?(page) }
+        bookmarksView.onLabel = { [weak self] page, label in self?.onBookmarkLabel?(page, label) }
+        content.addSubview(bookmarksView)
+
+        let views: [NSView] = [scrollView, contentsView, bookmarksView]
+        var constraints: [NSLayoutConstraint] = [
+            tabControl.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            tabControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            tabControl.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            content.topAnchor.constraint(equalTo: tabControl.bottomAnchor, constant: 8),
+            content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ]
+        for view in views {
+            constraints.append(view.topAnchor.constraint(equalTo: content.topAnchor))
+            constraints.append(view.leadingAnchor.constraint(equalTo: content.leadingAnchor))
+            constraints.append(view.trailingAnchor.constraint(equalTo: content.trailingAnchor))
+            constraints.append(view.bottomAnchor.constraint(equalTo: content.bottomAnchor))
+        }
+        NSLayoutConstraint.activate(constraints)
         view = root
+        updateTabVisibility()
     }
 
     override func viewDidLayout() {
@@ -87,6 +156,7 @@ final class PagesSidebarViewController: NSViewController {
 
     /// The flow layout needs a real width before it can report its content height.
     private func layoutList() {
+        guard tab == .pages else { return }
         let width = scrollView.contentSize.width
         guard width > 1 else { return }
         if collectionView.frame.width != width {
@@ -97,6 +167,32 @@ final class PagesSidebarViewController: NSViewController {
         if abs(collectionView.frame.height - height) > 0.5 {
             collectionView.frame.size.height = height
         }
+    }
+
+    // MARK: Tabs
+
+    @objc private func tabChanged() {
+        let picked = Tab(rawValue: tabControl.selectedSegment) ?? .pages
+        select(picked)
+    }
+
+    /// Navigation → Contents and the empty states' "Go to Bookmarks" switch tabs.
+    func select(_ tab: Tab) {
+        if tab != self.tab {
+            self.tab = tab
+            updateTabVisibility()
+            reload()
+        } else {
+            reload()
+        }
+    }
+
+    private func updateTabVisibility() {
+        guard isViewLoaded else { return }
+        tabControl.selectedSegment = tab.rawValue
+        scrollView.isHidden = tab != .pages
+        contentsView.isHidden = tab != .contents
+        bookmarksView.isHidden = tab != .bookmarks
     }
 
     // MARK: State
@@ -117,29 +213,78 @@ final class PagesSidebarViewController: NSViewController {
         }
     }
 
-    /// Reloads the page list, e.g. after an insert, delete, move or a document reload.
+    /// Reloads the current tab, e.g. after an insert, delete, move or a document reload.
     func reload() {
         loadViewIfNeeded()
         let count = notebook?.model.pages.count ?? 0
         if currentPage >= count { currentPage = max(0, count - 1) }
+        tabControl.selectedSegment = tab.rawValue
+        switch tab {
+        case .pages:
+            reloadPages()
+        case .contents:
+            visiblePages.removeAll()
+            contentsView.load(pdfURL: pdfURL, current: currentPage)
+            canvas?.setVisibleThumbnails([])
+        case .bookmarks:
+            visiblePages.removeAll()
+            reloadBookmarks()
+        }
+    }
+
+    private func reloadPages() {
         visiblePages.removeAll()
         collectionView.deselectAll(nil)
         collectionView.reloadData()
         flow.invalidateLayout()
         view.layoutSubtreeIfNeeded()
         layoutList()
-        canvas?.setVisibleThumbnails(visiblePages)
+        canvas?.setVisibleThumbnails(isActive ? visiblePages : [])
         reloadVisibleThumbnails()
+    }
+
+    /// The Bookmarks tab's rows, in page order, and the thumbnails they need.
+    private func reloadBookmarks() {
+        guard let notebook else {
+            bookmarksView.reload(current: 0, currentMarked: false, marks: [], editable: false)
+            canvas?.setVisibleThumbnails([])
+            return
+        }
+        let pages = notebook.model.pages
+        let store = canvas?.bookmarks
+        let marked = store?.indexes(in: pages) ?? []
+        let marks = marked.map { index in
+            BookmarksListView.Mark(
+                page: index,
+                name: store?.label(pages[index]) ?? "",
+                paper: NSSize(width: pages[index].width, height: pages[index].height)
+            )
+        }
+        let current = pages.indices.contains(currentPage) ? currentPage : 0
+        let currentMarked = pages.indices.contains(current) && (store?.has(pages[current]) ?? false)
+        let editable = !notebook.isReadOnly && !notebook.model.isWhiteboard
+        bookmarksView.reload(current: current, currentMarked: currentMarked, marks: marks, editable: editable)
+        canvas?.setVisibleThumbnails(isActive ? Set(marked) : [])
+    }
+
+    /// The PDF the contents come from: the one the canvas draws, else the notebook's file.
+    private var pdfURL: URL? {
+        canvas?.rasterizer.pdfDocument?.url ?? notebook?.backgroundPDFURL
     }
 
     /// Asks for the thumbnails of the items on screen. Called after a PDF arrives or a page
     /// edit, when the canvas may have dropped the old previews.
     func reloadVisibleThumbnails() {
         guard isViewLoaded, isActive else { return }
+        guard tab == .pages else {
+            if tab == .bookmarks { reloadBookmarks() }
+            return
+        }
         for indexPath in collectionView.indexPathsForVisibleItems() {
             let index = indexPath.item
             guard let item = collectionView.item(at: indexPath) as? PageThumbnailItem else { continue }
             item.setCurrent(index == currentPage)
+            item.setBookmarked(isBookmarked?(index) ?? false)
             if let image = canvas?.requestThumbnail(page: index) {
                 item.setThumbnail(image, for: index)
             }
@@ -157,15 +302,31 @@ final class PagesSidebarViewController: NSViewController {
             }
             item.setCurrent(page == index)
         }
+        switch tab {
+        case .contents:
+            contentsView.load(pdfURL: pdfURL, current: index)
+        case .bookmarks:
+            reloadBookmarks()
+        case .pages:
+            break
+        }
     }
 
     /// A preview job for one page landed on the canvas.
     func previewStored(page: Int, image: CGImage) {
-        guard isViewLoaded, isActive, visiblePages.contains(page) else { return }
-        guard let item = collectionView.item(at: IndexPath(item: page, section: 0)) as? PageThumbnailItem else {
-            return
+        guard isViewLoaded, isActive else { return }
+        switch tab {
+        case .pages:
+            guard visiblePages.contains(page) else { return }
+            guard let item = collectionView.item(at: IndexPath(item: page, section: 0)) as? PageThumbnailItem else {
+                return
+            }
+            item.setThumbnail(image, for: page)
+        case .bookmarks:
+            bookmarksView.noteImage(page: page, image: image)
+        case .contents:
+            break
         }
-        item.setThumbnail(image, for: page)
     }
 
     // MARK: Commands
@@ -214,6 +375,13 @@ final class PagesSidebarViewController: NSViewController {
         add(menu, "Move page down", #selector(contextMoveDown(_:)), index, editable && index < count - 1)
         menu.addItem(.separator())
         add(menu, "Page paper…", #selector(pagePaper(_:)), index, editable && solid)
+        add(
+            menu,
+            isBookmarked?(index) == true ? "Remove bookmark" : "Bookmark",
+            #selector(toggleBookmark(_:)),
+            index,
+            !notebook.isReadOnly
+        )
         return menu
     }
 
@@ -263,6 +431,11 @@ final class PagesSidebarViewController: NSViewController {
         guard let index = index(of: sender) else { return }
         onPaper?(index)
     }
+
+    @objc private func toggleBookmark(_ sender: Any?) {
+        guard let index = index(of: sender) else { return }
+        onBookmark?(index)
+    }
 }
 
 // MARK: - Collection view
@@ -284,6 +457,7 @@ extension PagesSidebarViewController: NSCollectionViewDataSource {
         thumbnail.configure(
             page: index,
             current: index == currentPage,
+            bookmarked: isBookmarked?(index) ?? false,
             thumbnail: canvas?.requestThumbnail(page: index)
         )
         return thumbnail
@@ -315,11 +489,12 @@ extension PagesSidebarViewController: NSCollectionViewDelegate {
     ) {
         guard let thumbnail = item as? PageThumbnailItem else { return }
         let index = indexPath.item
+        thumbnail.setBookmarked(isBookmarked?(index) ?? false)
         if let image = canvas?.requestThumbnail(page: index) {
             thumbnail.setThumbnail(image, for: index)
         }
         visiblePages.insert(index)
-        canvas?.setVisibleThumbnails(visiblePages)
+        canvas?.setVisibleThumbnails(isActive ? visiblePages : [])
     }
 
     func collectionView(
@@ -329,7 +504,7 @@ extension PagesSidebarViewController: NSCollectionViewDelegate {
     ) {
         (item as? PageThumbnailItem)?.clearThumbnail()
         visiblePages.remove(indexPath.item)
-        canvas?.setVisibleThumbnails(visiblePages)
+        canvas?.setVisibleThumbnails(isActive ? visiblePages : [])
     }
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {

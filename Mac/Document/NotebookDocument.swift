@@ -31,6 +31,9 @@ final class NotebookDocument: NSDocument {
     private(set) var kallioNotebook: KallioNotebook?
     /// The file needs a newer app (spec §7 rule 3): nothing may change or write it.
     private(set) var isReadOnly = false
+    /// Page id → label, as the file holds them plus this session's edits (card 015 M6). A save
+    /// writes this, so a bookmark made after opening is not lost to the copy last read.
+    private(set) var manifestBookmarks: [String: String] = [:]
     /// The embedded PDF, once it has been copied out of the file.
     private(set) var extractedPDFURL: URL?
     /// What to tell the user once the window is up.
@@ -169,6 +172,13 @@ final class NotebookDocument: NSDocument {
         updateChangeCount(.changeDone)
     }
 
+    /// The bookmarks the user has now. The next save writes them into `manifest.json`.
+    func updateBookmarks(_ next: [String: String]) {
+        guard !isReadOnly, next != manifestBookmarks else { return }
+        manifestBookmarks = next
+        noteEdit()
+    }
+
     /// Every editor reports its edits here, and an edit puts off a waiting compaction.
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
         super.updateChangeCount(change)
@@ -204,6 +214,7 @@ final class NotebookDocument: NSDocument {
         }
         kallioNotebook = notebook
         model = notebook.document
+        manifestBookmarks = notebook.bookmarks
         pdfSourceURL = nil
         extractedPDFURL = nil
         isReadOnly = notebook.readOnly
@@ -408,7 +419,7 @@ final class NotebookDocument: NSDocument {
     private func appendInput(for notebook: KallioNotebook) -> KallioSaveInput {
         KallioSaveInput(
             title: notebook.title,
-            bookmarks: notebook.bookmarks,
+            bookmarks: manifestBookmarks,
             pdf: backgroundPDFURL,
             generator: KallioSaver.generator,
             now: Date()
@@ -457,7 +468,7 @@ final class NotebookDocument: NSDocument {
 
         let input = KallioSaveInput(
             title: DocumentTitle.notebookName(title),
-            bookmarks: current?.bookmarks ?? [:],
+            bookmarks: manifestBookmarks,
             pdf: pdf,
             generator: KallioSaver.generator,
             now: Date()

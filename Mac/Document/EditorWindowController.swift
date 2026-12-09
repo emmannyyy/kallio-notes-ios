@@ -94,6 +94,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         #selector(KallioActions.duplicatePage(_:)),
         #selector(KallioActions.deletePage(_:)),
         #selector(KallioActions.choosePaperStyle(_:)),
+        #selector(KallioActions.showLayers(_:)),
+        #selector(KallioActions.toggleBookmark(_:)),
+        #selector(KallioActions.showContents(_:)),
     ]
 
     /// Cut, copy, paste, delete and select all operate on the canvas selection (card 012).

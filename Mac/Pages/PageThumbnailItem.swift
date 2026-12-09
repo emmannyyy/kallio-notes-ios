@@ -79,8 +79,11 @@ final class PageThumbnailItem: NSCollectionViewItem {
 
     private let box = PageThumbnailBox()
     private let previewView = PageThumbnailImageView()
+    /// The filled red ribbon on a bookmarked page (PDF-10 §3).
+    private let badge = BookmarkBadgeView()
     private let numberLabel = NSTextField(labelWithString: "")
     private(set) var pageIndex = -1
+    private(set) var isBookmarked = false
 
     override func loadView() {
         let root = NSView(frame: NSRect(
@@ -90,6 +93,8 @@ final class PageThumbnailItem: NSCollectionViewItem {
             height: Self.width * 1.414 + Self.numberHeight
         ))
         box.addSubview(previewView)
+        box.addSubview(badge)
+        badge.isHidden = true
         root.addSubview(box)
         numberLabel.font = .systemFont(ofSize: 11)
         numberLabel.textColor = Palette.muted
@@ -108,19 +113,38 @@ final class PageThumbnailItem: NSCollectionViewItem {
         let thumbnailHeight = max(0, view.bounds.height - Self.numberHeight)
         box.frame = NSRect(x: 0, y: Self.numberHeight, width: view.bounds.width, height: thumbnailHeight)
         previewView.frame = box.bounds
+        // The box is not flipped: its top edge is maxY, so the ribbon hangs from the top-right.
+        let side = BookmarkBadgeView.side
+        badge.frame = NSRect(
+            x: box.bounds.width - side - 4,
+            y: box.bounds.maxY - side - 4,
+            width: side,
+            height: side
+        )
         numberLabel.frame = NSRect(x: 0, y: 0, width: view.bounds.width, height: Self.numberHeight)
     }
 
     /// Page numbers are 1-based for the reader.
-    func configure(page: Int, current: Bool, thumbnail: CGImage?) {
+    func configure(page: Int, current: Bool, bookmarked: Bool = false, thumbnail: CGImage?) {
         loadViewIfNeeded()
         pageIndex = page
         numberLabel.stringValue = "\(page + 1)"
         setCurrent(current)
+        setBookmarked(bookmarked)
         setThumbnail(thumbnail, for: page)
         updateSelection()
         view.needsLayout = true
         layoutParts()
+    }
+
+    /// A filled ribbon in the thumbnail's top-right corner marks a bookmarked page.
+    func setBookmarked(_ bookmarked: Bool) {
+        guard bookmarked != isBookmarked else { return }
+        isBookmarked = bookmarked
+        badge.isHidden = !bookmarked
+        badge.setAccessibilityElement(bookmarked)
+        badge.setAccessibilityLabel("Bookmarked")
+        badge.setAccessibilityIdentifier("page-bookmark-\(pageIndex + 1)")
     }
 
     func setCurrent(_ current: Bool) {
@@ -143,6 +167,8 @@ final class PageThumbnailItem: NSCollectionViewItem {
         pageIndex = -1
         previewView.image = nil
         numberLabel.stringValue = ""
+        isBookmarked = false
+        badge.isHidden = true
     }
 
     /// Selection (for delete/move/drag) tints the page number; the page the canvas is on keeps

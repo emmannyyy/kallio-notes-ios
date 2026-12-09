@@ -39,6 +39,9 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private var settingsObserver: NSObjectProtocol?
     /// What the bar shows now, so a settings change that touches no bar setting does nothing.
     private var shownBarHidden = false
+    /// The Layers panel while it is open (card 015): a popover, or a sheet with the toolbar hidden.
+    private var layersController: LayersPanelController?
+    private var layersPopover: NSPopover?
 
     override func loadView() {
         let root = DropView()
@@ -71,10 +74,18 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             self?.pagesSidebar.previewStored(page: page, image: image)
         }
         canvasViewController.onPagesChanged = { [weak self] in
-            self?.pagesSidebar.reload()
+            guard let self else { return }
+            self.saveBookmarkIndexes()
+            self.pagesSidebar.reload()
+            self.reloadLayersPanel()
         }
         canvasViewController.onCurrentPageChange = { [weak self] page in
-            self?.pagesSidebar.setCurrentPage(page)
+            guard let self else { return }
+            self.pagesSidebar.setCurrentPage(page)
+            self.reloadLayersPanel()
+        }
+        canvasViewController.onBookmarksChanged = { [weak self] in
+            self?.bookmarksDidChange()
         }
         canvasViewController.onDamagedPageSeen = { [weak self] in
             self?.announceDamagedPage()
@@ -90,6 +101,15 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         }
         pagesSidebar.onPaper = { [weak self] index in
             self?.showPaperPicker(for: index)
+        }
+        pagesSidebar.isBookmarked = { [weak self] index in
+            self?.isPageBookmarked(index) ?? false
+        }
+        pagesSidebar.onBookmark = { [weak self] index in
+            self?.toggleBookmarkOnPage(index, announce: true)
+        }
+        pagesSidebar.onBookmarkLabel = { [weak self] index, label in
+            self?.setBookmarkLabel(label, for: index)
         }
 
         root.addSubview(barContainer)
@@ -434,6 +454,15 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
                   notebook.model.pages.indices.contains(currentPageIndex),
                   case .solid = notebook.model.pages[currentPageIndex].background else { return false }
             return true
+        case #selector(showLayers(_:)):
+            return notebook != nil
+        case #selector(toggleBookmark(_:)):
+            menuItem.title = isPageBookmarked(currentPageIndex) ? "Remove Bookmark" : "Bookmark This Page"
+            guard let notebook, !notebook.isReadOnly, !notebook.model.isWhiteboard else { return false }
+            return notebook.model.pages.indices.contains(currentPageIndex)
+        case #selector(showContents(_:)):
+            guard let notebook else { return false }
+            return !notebook.model.isWhiteboard
         case #selector(selectPenTool(_:)): return mark(menuItem, state.tool == .pen)
         case #selector(selectHighlighterTool(_:)): return mark(menuItem, state.tool == .highlighter)
         case #selector(selectEraserTool(_:)): return mark(menuItem, state.tool == .eraser)
@@ -468,14 +497,278 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         state.toolPopoverOpen = true
     }
 
+    // MARK: - Layers & Bookmarks
+
+    // MARK: Layers (PAG-11–PAG-16)
+
+    /// Journal → Layers… and the File menu: the Layers panel for the page on screen.
+    @objc func showLayers(_ sender: Any?) {
+        guard notebook != nil, layersController == nil else { return }
+        let controller = LayersPanelController()
+        wire(controller.panel)
+        layersController = controller
+        reloadLayersPanel()
+        if !state.barHidden, let window = barContainer.window, window.isVisible, barContainer.bounds.height > 1 {
+            let popover = NSPopover()
+            popover.behavior = .semitransient
+            popover.contentViewController = controller
+            popover.contentSize = controller.preferredContentSize
+            popover.delegate = self
+            popover.show(
+                relativeTo: NSRect(x: 78, y: 0, width: 32, height: barContainer.bounds.height),
+                of: barContainer,
+                preferredEdge: .maxY
+            )
+            layersPopover = popover
+        } else {
+            presentAsSheet(controller)
+        }
+    }
+
+    private func closeLayersPanel() {
+        layersPopover?.close()
+        layersPopover = nil
+        if let controller = layersController, controller.presentingViewController != nil {
+            dismiss(controller)
+        }
+        layersController = nil
+    }
+
+    /// The panel's buttons land here. Each mutation goes through `LayerActions`, one undo step.
+    private func wire(_ panel: LayersPanelView) {
+        panel.onAdd = { [weak self] page in self?.addLayerOnPage(page) }
+        panel.onSelect = { [weak self] page, index in self?.selectLayerOnPage(page, index) }
+        panel.onRename = { [weak self] page, index, name in self?.renameLayerOnPage(page, index, name) }
+        panel.onToggle = { [weak self] page, index in self?.toggleLayerOnPage(page, index) }
+        panel.onMove = { [weak self] page, index, to in self?.moveLayerOnPage(page, index, to: to) }
+        panel.onAskDelete = { [weak self] page, index in self?.askDeleteLayerOnPage(page, index) }
+    }
+
+    private var layerActions: LayerActions? {
+        guard let notebook, let ink = canvasViewController.ink else { return nil }
+        return LayerActions(
+            model: notebook.model,
+            push: { step, pages in ink.pushStructure(step, pages: pages) },
+            visibilityChanged: { [weak self] index in
+                notebook.noteEdit()
+                self?.canvasViewController.pageDidChange(index)
+                self?.canvasViewController.schedulePreviewRefresh(page: index)
+            },
+            isEditable: { [weak notebook] page in
+                guard let notebook, !notebook.isReadOnly else { return false }
+                // A lazy page has to be read before it can say whether it is damaged.
+                page.load()
+                return page.damage == nil
+            }
+        )
+    }
+
+    /// An open text box and the selection would fight a new layout (card 015 M1).
+    private func setLayersAside() {
+        canvasViewController.textTool?.commit()
+        canvasViewController.selection?.clear()
+    }
+
+    /// Shows the page the canvas is on in the open panel; the panel follows a page change.
+    private func reloadLayersPanel() {
+        guard let controller = layersController, let notebook else { return }
+        let index = currentPageIndex
+        guard notebook.model.pages.indices.contains(index) else { return }
+        let page = notebook.model.pages[index]
+        page.load()
+        controller.reload(page: page, index: index, editable: layerEditAllowed(page))
+    }
+
+    private func layerEditAllowed(_ page: Page) -> Bool {
+        guard let notebook else { return false }
+        return !notebook.isReadOnly && page.damage == nil
+    }
+
+    private func addLayerOnPage(_ page: Int) {
+        setLayersAside()
+        guard let actions = layerActions else { return }
+        _ = actions.add(page)
+    }
+
+    private func selectLayerOnPage(_ page: Int, _ index: Int) {
+        setLayersAside()
+        guard let actions = layerActions else { return }
+        _ = actions.select(page, index)
+        reloadLayersPanel()
+    }
+
+    private func renameLayerOnPage(_ page: Int, _ index: Int, _ name: String) {
+        setLayersAside()
+        guard let actions = layerActions else { return }
+        _ = actions.rename(page, index, name)
+    }
+
+    private func toggleLayerOnPage(_ page: Int, _ index: Int) {
+        setLayersAside()
+        guard let actions = layerActions else { return }
+        _ = actions.toggle(page, index)
+        reloadLayersPanel()
+    }
+
+    private func moveLayerOnPage(_ page: Int, _ index: Int, to destination: Int) {
+        setLayersAside()
+        guard let actions = layerActions else { return }
+        _ = actions.move(page, index, to: destination)
+    }
+
+    /// Deleting a layer with something on it asks first; an empty one goes at once. The panel is
+    /// closed around the alert and opened again after it, so the two cannot race (card 015 M2).
+    private func askDeleteLayerOnPage(_ page: Int, _ index: Int) {
+        guard let notebook, notebook.model.pages.indices.contains(page) else { return }
+        let modelPage = notebook.model.pages[page]
+        modelPage.load()
+        guard modelPage.layers.indices.contains(index), layerEditAllowed(modelPage) else { return }
+        let layer = modelPage.layers[index]
+        guard !layer.elements.isEmpty else {
+            applyDeleteLayerOnPage(page, index)
+            return
+        }
+        let name = layer.name ?? "Layer \(index + 1)"
+        let window = view.window
+        closeLayersPanel()
+        let alert = NSAlert()
+        alert.messageText = "Delete layer \"\(name)\"?"
+        alert.informativeText = "You can undo this."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            if response == .alertFirstButtonReturn {
+                self.applyDeleteLayerOnPage(page, index)
+            }
+            self.showLayers(nil)
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+
+    private func applyDeleteLayerOnPage(_ page: Int, _ index: Int) {
+        setLayersAside()
+        guard let actions = layerActions else { return }
+        _ = actions.delete(page, index)
+    }
+
+    // MARK: Bookmarks (PDF-10)
+
+    /// The storage key of a notebook that is not a `.kallio` file: its name and page count.
+    private var bookmarkKey: String {
+        guard let notebook else { return "" }
+        let name = notebook.fileURL?.lastPathComponent ?? notebook.displayName ?? "Untitled"
+        return MacBookmarkStore.key(notebookId: nil, filename: name, count: notebook.model.pages.count)
+    }
+
+    private func loadBookmarks() {
+        guard let notebook else { return }
+        // A `.kallio` keeps them in the file; an import keeps them in UserDefaults as well.
+        let defaultsKey = notebook.kallioNotebook == nil ? bookmarkKey : nil
+        canvasViewController.loadBookmarks(defaultsKey: defaultsKey)
+    }
+
+    /// Pages moved, added or deleted: write the indexes again, at the key the page count makes.
+    private func saveBookmarkIndexes() {
+        guard let notebook else { return }
+        canvasViewController.bookmarks.save(pages: notebook.model.pages, key: bookmarkKey)
+    }
+
+    private func bookmarksDidChange() {
+        pagesSidebar.reload()
+    }
+
+    private func isPageBookmarked(_ index: Int) -> Bool {
+        guard let pages = notebook?.model.pages, pages.indices.contains(index) else { return false }
+        return canvasViewController.bookmarks.has(pages[index])
+    }
+
+    private func toggleBookmarkOnPage(_ index: Int, announce: Bool = false) {
+        canvasViewController.toggleBookmark(index, announce: announce)
+    }
+
+    /// Navigation → Bookmark This Page / Remove Bookmark (⌘D).
+    @objc func toggleBookmark(_ sender: Any?) {
+        toggleBookmarkOnPage(currentPageIndex, announce: true)
+    }
+
+    private func setBookmarkLabel(_ label: String, for index: Int) {
+        guard let notebook, !notebook.isReadOnly else { return }
+        let pages = notebook.model.pages
+        guard pages.indices.contains(index) else { return }
+        let page = pages[index]
+        guard canvasViewController.bookmarks.has(page),
+              canvasViewController.bookmarks.label(page) != label else { return }
+        canvasViewController.bookmarks.set(page, label: label, pages: pages)
+        canvasViewController.bookmarksDidChange()
+    }
+
+    /// Navigation → Contents: reveals the sidebar and shows the PDF's table of contents.
+    @objc func showContents(_ sender: Any?) {
+        guard let notebook, !notebook.model.isWhiteboard else { return }
+        if !showsPages {
+            UserDefaults.standard.set(true, forKey: Self.pagesVisibleKey)
+            applyPagesVisibility()
+        }
+        pagesSidebar.select(.contents)
+        focusCanvas()
+    }
+
+    // MARK: Screenshots
+
+    /// `-kallioShowLayers`: the panel open, on a page with a few layers to look at.
+    func showLayersForShot() {
+        seedLayersForShot()
+        showLayers(nil)
+    }
+
+    /// `-kallioSidebarTab bookmarks`: the sidebar on that tab for the shot.
+    func showSidebarTabForShot(_ tab: PagesSidebarViewController.Tab) {
+        pagesSidebar.select(tab)
+    }
+
+    /// `-kallioBookmarkPages 1,2`: bookmarks pages in memory, so the shot shows the ribbon and the
+    /// list without writing a UserDefaults key.
+    func seedBookmarksForShot(_ indexes: [Int]) {
+        guard let notebook else { return }
+        let pages = notebook.model.pages
+        for index in indexes where pages.indices.contains(index) {
+            canvasViewController.bookmarks.mark(pages[index])
+        }
+        canvasViewController.bookmarksDidChange()
+    }
+
+    /// A screenshot page reads better with more than one layer than with the empty original.
+    private func seedLayersForShot() {
+        guard let notebook, notebook.model.pages.indices.contains(currentPageIndex) else { return }
+        let index = currentPageIndex
+        for name in ["Highlights", "Notes"] {
+            _ = try? addLayer(notebook.model, pageIndex: index, placement: .above)
+            let layers = notebook.model.pages[index].layers
+            if let last = layers.indices.last {
+                _ = try? renameLayer(notebook.model, pageIndex: index, last, name)
+            }
+        }
+        canvasViewController.pageDidChange(index)
+        reloadLayersPanel()
+    }
+
     // MARK: - Document
 
     /// Shows the notebook's current model from the top: on attach, and after a revert.
     func reloadNotebook() {
         announcedDamagedPage = false
+        // The old notebook's bookmarks must not be written into the new one.
+        canvasViewController.bookmarks.unload()
         if let notebook {
             canvasViewController.load(notebook)
             pagesSidebar.notebook = notebook
+            loadBookmarks()
         } else {
             canvasViewController.unload()
             pagesSidebar.notebook = nil
@@ -524,6 +817,15 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private static func isNotebookOrPDF(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         return ["kallio", "xopp", "xoj", "pdf"].contains(ext)
+    }
+}
+
+extension EditorViewController: NSPopoverDelegate {
+    /// The user clicked away from the Layers popover: it is gone for good.
+    func popoverDidClose(_ notification: Notification) {
+        guard (notification.object as? NSPopover) === layersPopover else { return }
+        layersPopover = nil
+        layersController = nil
     }
 }
 
