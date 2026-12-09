@@ -194,6 +194,7 @@ final class KallioDocumentTests: XCTestCase {
             XCTAssertNil(error)
             done.fulfill()
         }
+        XCTAssertGreaterThan(document.saver.lastPlanSeconds, 0, "planned before the call returned")
         let second = try addStroke(to: document, y: 300)
         wait(for: [done], timeout: 30)
 
@@ -495,6 +496,43 @@ final class KallioDocumentTests: XCTestCase {
         let found = try ids(onPage: 0, of: url)
         XCTAssertTrue(strokes.allSatisfy(found.contains))
         XCTAssertFalse(document.isDocumentEdited)
+    }
+
+    /// Revert and Save As wait for file access, so they cannot run into a compaction.
+    func testACompactionHoldsTheDocumentsFileAccess() throws {
+        let url = try copy("example", "kallio")
+        let document = try open(url)
+        try addStroke(to: document)
+        XCTAssertNil(save(document, to: url))
+
+        var compacted: Bool?
+        document.compact(force: true) { compacted = $0 }
+        let granted = expectation(description: "file access")
+        document.performAsynchronousFileAccess { release in
+            XCTAssertEqual(compacted, true)
+            release()
+            granted.fulfill()
+        }
+        wait(for: [granted], timeout: 30)
+    }
+
+    /// A duplicate reads from the original's file and must never rewrite it.
+    func testADocumentOnlyCompactsItsOwnFile() throws {
+        let url = try copy("example", "kallio")
+        let document = try open(url)
+        try addStroke(to: document)
+        XCTAssertNil(save(document, to: url))
+        let before = try bytes(url)
+        document.fileURL = nil
+
+        let done = expectation(description: "compact")
+        document.compact(force: true) { compacted in
+            XCTAssertFalse(compacted)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 30)
+
+        XCTAssertEqual(try bytes(url), before)
     }
 
     // MARK: - Notes panel

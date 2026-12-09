@@ -26,8 +26,9 @@ final class KallioSaver {
 
     let queue = DispatchQueue(label: "kallio.mac.writer", qos: .userInitiated)
 
-    /// Main-thread seconds the last save spent planning and recording (T6a).
-    private(set) var lastSaveMainSeconds = 0.0
+    /// Main-thread seconds the last save spent planning, and then recording the result (T6a).
+    private(set) var lastPlanSeconds = 0.0
+    private(set) var lastRecordSeconds = 0.0
     /// Seconds the last compaction held the writer queue (T11).
     private(set) var lastCompactSeconds = 0.0
 
@@ -76,9 +77,9 @@ final class KallioSaver {
             completion(.failure(error))
             return
         }
-        let planning = CACurrentMediaTime() - started
+        lastPlanSeconds = CACurrentMediaTime() - started
         guard let plan else {
-            lastSaveMainSeconds = planning
+            lastRecordSeconds = 0
             completion(.success(false))
             return
         }
@@ -96,7 +97,7 @@ final class KallioSaver {
                 case .failure(let error):
                     completion(.failure(error))
                 }
-                lastSaveMainSeconds = planning + (CACurrentMediaTime() - started)
+                lastRecordSeconds = CACurrentMediaTime() - started
             }
         }
     }

@@ -4,8 +4,8 @@ import XoppCore
 
 /// The `-kallioBench <out.json>` launch argument: show a synthetic 500-page notebook in a
 /// 1440×900 window, time opening it, scrolling 100 pages down and back, a jump to the last
-/// page, a 240 Hz pen stroke on a dense page and a PDF export, write the numbers and quit.
-/// Later cards add erase.
+/// page, a 240 Hz pen stroke on a dense page, a PDF export and the `.kallio` file operations
+/// (`KallioBench`), write the numbers and quit. Later cards add erase.
 enum Bench {
     private static var run: BenchRun?
 
@@ -56,11 +56,13 @@ private final class BenchRun {
     private static let scrollPages = 100
     /// Zoom-1 points per second.
     private static let scrollSpeed = 8000.0
-    private static let watchdogSeconds = 180.0
+    private static let watchdogSeconds = 300.0
 
     private let results: BenchResults
+    private let output: URL
     private var windowController: EditorWindowController?
     private var notebook: NotebookDocument?
+    private var kallio: KallioBench?
     private var activity: NSObjectProtocol?
 
     private var work: [Double] = []
@@ -77,6 +79,7 @@ private final class BenchRun {
     private var canvas: CanvasViewController? { windowController?.editorViewController.canvasViewController }
 
     init(output: URL) {
+        self.output = output
         results = BenchResults(output: output)
     }
 
@@ -409,7 +412,7 @@ private final class BenchRun {
         } catch {
             results.set("export", "\(error)")
         }
-        finish()
+        measureKallio()
     }
 
     // MARK: Jump
@@ -430,8 +433,24 @@ private final class BenchRun {
         }
     }
 
+    // MARK: Files
+
+    private func measureKallio() {
+        guard let canvas else { return finish() }
+        // The pen's edits must not set off an autosave in the middle of the file timings.
+        notebook?.updateChangeCount(.changeCleared)
+        let folder = output.deletingLastPathComponent().appendingPathComponent("mac-bench", isDirectory: true)
+        let bench = KallioBench(canvas: canvas, folder: folder)
+        kallio = bench
+        bench.run { [self] values in
+            results.set("kallio", values)
+            results.set("rss_mb_peak_with_files", Self.peakFootprintMB())
+            kallio = nil
+            finish()
+        }
+    }
+
     private func finish() {
-        results.set("rss_mb_peak", Self.peakFootprintMB())
         if let canvas { results.set("tile_renders", canvas.counters.snapshot.tileRenders) }
         results.write()
         for document in NSDocumentController.shared.documents {

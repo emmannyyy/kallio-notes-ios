@@ -261,11 +261,9 @@ targets:
       - path: App/Resources/three-pages.pdf
         buildPhase: resources
     dependencies:
+      # No package products here: the tests link against the app's own copies. A second copy
+      # of XoppCore in the test process has its own element-id counter and type metadata.
       - target: KallioMac
-      - package: XoppKit
-        product: KallioKit
-      - package: XoppKit
-        product: XoppKallio
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.studyszn.xournal.mactests

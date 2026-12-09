@@ -30,6 +30,7 @@ final class NotebookDocument: NSDocument {
     /// The open file; nil until an untitled notebook is first saved.
     private(set) var kallioNotebook: KallioNotebook?
     /// The file needs a newer app (spec §7 rule 3): nothing may change or write it.
+    /// TODO(card 004): the ink controller must not start a stroke while this is true.
     private(set) var isReadOnly = false
     /// The embedded PDF, once it has been copied out of the file.
     private(set) var extractedPDFURL: URL?
@@ -322,39 +323,53 @@ final class NotebookDocument: NSDocument {
         for saveOperation: NSDocument.SaveOperationType,
         completionHandler: @escaping (Error?) -> Void
     ) {
+        withFileAccessAndWriter { [self] done in
+            let finish = { (error: Error?) in
+                completionHandler(error)
+                done()
+            }
+            guard let notebook = kallioNotebook else {
+                finish(CocoaError(.fileWriteUnknown))
+                return
+            }
+            if !isSessionFile(url, notebook) {
+                do {
+                    // The same bytes at a new place: point the session at them.
+                    notebook.didCompact(try KallioArchive.open(url))
+                } catch {
+                    finish(KallioMessage.saveError(error))
+                    return
+                }
+            }
+            // Edits made while the file is being written stay unsaved (G3).
+            let token = changeCountToken(for: saveOperation)
+            saver.append(to: notebook, input: appendInput(for: notebook), presenter: self) { [self] result in
+                switch result {
+                case .success(let wrote):
+                    if wrote { refreshModificationDate(url) }
+                    updateChangeCount(withToken: token, for: saveOperation)
+                    if wrote { scheduleCompaction() }
+                    finish(nil)
+                case .failure(let error):
+                    finish(KallioMessage.saveError(error))
+                }
+            }
+        }
+    }
+
+    /// Takes the document's file access, then the writer's gate, in that order everywhere, and
+    /// runs `job` on the main thread. `job` calls `done` there when the file is finished with.
+    ///
+    /// Holding file access is what keeps Revert and Save As out while a save or a compaction
+    /// coordinates the file on the writer queue: they would otherwise coordinate the same file
+    /// and then wait for that queue.
+    private func withFileAccessAndWriter(_ job: @escaping KallioSaver.Job) {
         performAsynchronousFileAccess { [self] fileAccessDone in
             let start = { [self] in
-                saver.enqueue { [self] gateOpen in
-                    let finish = { (error: Error?) in
-                        completionHandler(error)
+                saver.enqueue { gateOpen in
+                    job {
                         gateOpen()
                         fileAccessDone()
-                    }
-                    guard let notebook = kallioNotebook else {
-                        finish(CocoaError(.fileWriteUnknown))
-                        return
-                    }
-                    if !isSessionFile(url, notebook) {
-                        do {
-                            // The same bytes at a new place: point the session at them.
-                            notebook.didCompact(try KallioArchive.open(url))
-                        } catch {
-                            finish(KallioMessage.saveError(error))
-                            return
-                        }
-                    }
-                    // Edits made while the file is being written stay unsaved (G3).
-                    let token = changeCountToken(for: saveOperation)
-                    saver.append(to: notebook, input: appendInput(for: notebook), presenter: self) { [self] result in
-                        switch result {
-                        case .success(let wrote):
-                            if wrote { refreshModificationDate(url) }
-                            updateChangeCount(withToken: token, for: saveOperation)
-                            if wrote { scheduleCompaction() }
-                            finish(nil)
-                        case .failure(let error):
-                            finish(KallioMessage.saveError(error))
-                        }
                     }
                 }
             }
@@ -477,18 +492,22 @@ final class NotebookDocument: NSDocument {
     /// Queued behind any save; a save asked for meanwhile waits behind it. The job holds the
     /// document, so a compaction started at close keeps the session until it ends (G7).
     func compact(force: Bool, completion: ((Bool) -> Void)? = nil) {
-        guard let notebook = kallioNotebook, !isReadOnly else {
+        guard kallioNotebook != nil, !isReadOnly else {
             completion?(false)
             return
         }
-        saver.enqueue { [self] done in
+        withFileAccessAndWriter { [self] done in
             let finish = { (compacted: Bool) in
                 completion?(compacted)
                 done()
             }
-            guard kallioNotebook === notebook else { return finish(false) }
+            // Only this document's own file. A duplicate reads from the original's file, and a
+            // moved notebook's old place is no longer its own.
+            guard let notebook = kallioNotebook, let fileURL, isSessionFile(fileURL, notebook) else {
+                return finish(false)
+            }
             saver.compact(notebook, force: force, presenter: self) { [self] compacted in
-                if compacted, kallioNotebook === notebook { refreshModificationDate(notebook.archive.url) }
+                if compacted { refreshModificationDate(notebook.archive.url) }
                 finish(compacted)
             }
         }
