@@ -7,6 +7,12 @@ import QuartzCore
 final class CanvasDocumentView: NSView, NSMenuItemValidation {
     private static let spaceKeyCode: UInt16 = 49
     private static let escapeKeyCode: UInt16 = 53
+    private static let deleteKeyCode: UInt16 = 51
+    private static let forwardDeleteKeyCode: UInt16 = 117
+    /// Arrow keys nudge a selection by a page point (ten with Shift).
+    private static let nudgeKeys: [UInt16: (x: Double, y: Double)] = [
+        123: (-1, 0), 124: (1, 0), 125: (0, 1), 126: (0, -1),
+    ]
     /// The iPad's single-key tool shortcuts.
     private static let toolKeys: [String: EditorTool] = [
         "p": .pen, "h": .highlighter, "e": .eraser, "s": .select, "v": .select,
@@ -19,6 +25,9 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     var ink: InkController?
     /// Text input (card 013): an open box commits on Escape or on a toolbar Undo.
     weak var textTool: TextToolController?
+    /// Select-tool input and the window's clipboard: menu actions and context menus forward here.
+    var selection: SelectionController?
+    var clipboard: MacClipboard = .shared
     var onToolKey: ((EditorTool) -> Void)?
     /// Pointer moves over the canvas, with nil when the pointer leaves it: the eraser ring.
     var onPointerMoved: ((NSPoint?) -> Void)?
@@ -90,6 +99,24 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
         // Escape while a text box is open (and this view has the keyboard) commits it (TXT-01).
         if event.keyCode == Self.escapeKeyCode, activeHandler == nil, textTool?.isEditing == true {
             textTool?.commit()
+            return
+        }
+        if event.keyCode == Self.escapeKeyCode, selection?.selection != nil {
+            selection?.clear()
+            return
+        }
+        // Arrows and Delete always carry .function and .numericPad on macOS; only the menu
+        // modifiers mean "not the canvas".
+        let menuModifiers = event.modifierFlags.intersection([.command, .control, .option])
+        if menuModifiers.isEmpty, event.keyCode == Self.deleteKeyCode || event.keyCode == Self.forwardDeleteKeyCode {
+            if selection?.selection != nil {
+                selection?.delete()
+                return
+            }
+        }
+        if menuModifiers.isEmpty, let nudge = Self.nudgeKeys[event.keyCode], selection?.selection != nil {
+            let step = event.modifierFlags.contains(.shift) ? 10.0 : 1.0
+            selection?.nudge(dx: nudge.x * step, dy: nudge.y * step)
             return
         }
         if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -218,7 +245,10 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
             textTool?.commit()
             return
         }
+        // UND-03: a lifted sprite's model has not been edited yet, so history must wait.
+        guard selection?.hasLiveSprite != true else { return }
         ink?.undo()
+        selection?.syncAfterHistoryChange()
     }
 
     @objc func redo(_ sender: Any?) {
@@ -226,13 +256,78 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
             textTool?.commit()
             return
         }
+        guard selection?.hasLiveSprite != true else { return }
         ink?.redo()
+        selection?.syncAfterHistoryChange()
+    }
+
+    // MARK: Selection and clipboard
+
+    @objc func cut(_ sender: Any?) {
+        selection?.cut()
+    }
+
+    @objc func copy(_ sender: Any?) {
+        selection?.copy()
+    }
+
+    @objc func paste(_ sender: Any?) {
+        selection?.paste()
+    }
+
+    @objc func delete(_ sender: Any?) {
+        selection?.delete()
+    }
+
+    override func selectAll(_ sender: Any?) {
+        selection?.selectAll()
+    }
+
+    @objc func duplicate(_ sender: Any?) {
+        selection?.duplicate()
+    }
+
+    /// The right-click menu: only the commands that apply right now, or no menu at all.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let hasSelection = selection?.selection != nil
+        let pasteable = (!clipboard.pasteboardChanged && !clipboard.elements.isEmpty)
+            || clipboard.hasExternalPasteContent
+        guard hasSelection || pasteable else { return nil }
+        let menu = NSMenu(title: "")
+        if hasSelection {
+            menu.addItem(menuItem("Cut", #selector(cut(_:))))
+            menu.addItem(menuItem("Copy", #selector(copy(_:))))
+            menu.addItem(menuItem("Duplicate", #selector(duplicate(_:))))
+        }
+        if pasteable {
+            menu.addItem(menuItem("Paste", #selector(paste(_:))))
+        }
+        if hasSelection {
+            menu.addItem(.separator())
+            menu.addItem(menuItem("Delete", #selector(delete(_:))))
+        }
+        return menu
+    }
+
+    private func menuItem(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        // The target is explicit, so the command works while the focus is in a sidebar.
+        item.target = self
+        return item
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let hasSelection = selection?.selection != nil
         switch menuItem.action {
         case #selector(undo(_:)): return ink?.canUndo ?? false
         case #selector(redo(_:)): return ink?.canRedo ?? false
+        case #selector(cut(_:)), #selector(copy(_:)), #selector(delete(_:)), #selector(duplicate(_:)):
+            return hasSelection
+        case #selector(paste(_:)):
+            return (!clipboard.pasteboardChanged && !clipboard.elements.isEmpty)
+                || clipboard.hasExternalPasteContent
+        case #selector(selectAll(_:)):
+            return selection?.canSelectAll ?? false
         default: return true
         }
     }
