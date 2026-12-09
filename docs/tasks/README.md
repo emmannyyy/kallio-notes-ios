@@ -20,6 +20,8 @@ needs it).
 | 004 | Mac pen + highlighter ink, wet ink, undo | Sonnet 5.5 (hard: latency) | |
 | 009 | Mac Settings window | DeepSeek V4.1 Flash | |
 | 010 | Mac .kallio documents | Sonnet 5.5 (hard: I/O + concurrency) | |
+| 011 | Mac eraser | DeepSeek V4.1 Flash | |
+| 007 | Mac Pages sidebar + page actions | DeepSeek V4.1 Flash | |
 
 Cards `1xx-kallio-*` belong to Phase 9 Lead F (the `.kallio` format, modules `KallioKit` and `XoppKallio`). Spec:
 `kallio-qa/specs/kallio-format.md`. Rules pasted into every card: [1xx-RULES.md](1xx-RULES.md).
