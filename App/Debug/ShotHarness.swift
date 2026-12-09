@@ -283,9 +283,25 @@ enum ShotHarness {
         case .shareError, .missingStrip, .missingDialog:
             canvas.debugShowNotice(surface.rawValue)
         case .damagedPage:
-            // Page 2 holds the damaged page: show it, and let the tiles and its note land.
+            // Page 2 holds the damaged page: show it centred, and let the tiles and its note land.
             canvas.jumpToPage(1)
-            await pause(1.5)
+            await pause(0.5)
+            if canvas.scrollView.placements.indices.contains(1) {
+                let place = canvas.scrollView.placements[1]
+                let zoom = canvas.scrollView.zoomScale
+                let centerY = CGFloat(place.y + place.height / 2) * zoom - canvas.scrollView.bounds.height / 2
+                let minY = -canvas.scrollView.contentInset.top
+                let maxY = max(minY, canvas.scrollView.contentSize.height - canvas.scrollView.bounds.height + canvas.scrollView.contentInset.bottom)
+                canvas.scrollView.setContentOffset(
+                    CGPoint(x: canvas.scrollView.contentOffset.x, y: min(max(centerY, minY), maxY)),
+                    animated: false
+                )
+                canvas.sync(.settled)
+            }
+            await pause(1.0)
+            if canvas.damagedOverlays[1] == nil {
+                problems.append("no damaged-page overlay on page 2")
+            }
         case .sidebarSelect:
             canvas.runPageCommand(.insertAfter)
             await pause(0.5)

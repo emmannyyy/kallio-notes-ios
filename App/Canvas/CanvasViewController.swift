@@ -633,7 +633,6 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         }
         textTool?.relayout()
         ribbons.update()
-        refreshDamageOverlays()
         if event == .settled {
             scrollView.snapPageOrigins()
         }
@@ -716,6 +715,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
         let visible = Set(mounted.filter { scrollView.pageIntersectsViewport($0) })
         rasterizer.backdrops.setPinnedPages(visible)
         prefetchNearby(center: center, mounted: mounted)
+        refreshDamageOverlays(mounted: mounted)
         noteLoadedPages()
         publishDebug()
     }
@@ -739,8 +739,7 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
     // MARK: - Damaged pages and read-only notebooks
 
     /// A page whose entry would not read (spec §8) shows its paper and a note, and takes no ink.
-    private func refreshDamageOverlays() {
-        let mounted = scrollView.mountedPageIndexes()
+    private func refreshDamageOverlays(mounted: Set<Int>) {
         for (index, overlay) in damagedOverlays.map({ ($0.key, $0.value) }) {
             let current = scrollView.pageViews.indices.contains(index) ? scrollView.pageViews[index] : nil
             if !mounted.contains(index) || overlay.superview !== current {
@@ -748,16 +747,21 @@ final class CanvasViewController: UIViewController, UIDocumentPickerDelegate, UI
                 damagedOverlays[index] = nil
             }
         }
-        for pageView in scrollView.pageViews where mounted.contains(pageView.index) {
+        for index in mounted where scrollView.pageViews.indices.contains(index) {
+            let pageView = scrollView.pageViews[index]
             pageView.page.load()
             let damaged = pageView.page.damage != nil
-            if damaged, damagedOverlays[pageView.index] == nil {
-                let overlay = DamagedPageOverlayView(pageIndex: pageView.index)
-                overlay.frame = pageView.bounds
-                overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                pageView.addSubview(overlay)
-                damagedOverlays[pageView.index] = overlay
-            } else if !damaged, let overlay = damagedOverlays.removeValue(forKey: pageView.index) {
+            if damaged {
+                if let existing = damagedOverlays[index] {
+                    pageView.bringSubviewToFront(existing)
+                } else {
+                    let overlay = DamagedPageOverlayView(pageIndex: index)
+                    overlay.frame = pageView.bounds
+                    overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    pageView.addSubview(overlay)
+                    damagedOverlays[index] = overlay
+                }
+            } else if let overlay = damagedOverlays.removeValue(forKey: index) {
                 overlay.removeFromSuperview()
             }
         }

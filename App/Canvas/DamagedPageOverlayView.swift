@@ -1,3 +1,4 @@
+import KallioEditor
 import UIKit
 import XoppCore
 
@@ -12,12 +13,14 @@ final class DamagedPageOverlayView: UIView {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         backgroundColor = .clear
+        layer.zPosition = 60
         accessibilityIdentifier = "page-damaged-\(pageIndex + 1)"
         accessibilityLabel = Self.message
 
         label.text = Self.message
         label.font = .systemFont(ofSize: 15)
-        label.textColor = BarChrome.muted
+        // Paper stays white in dark mode, so keep the light-mode muted colour for legibility.
+        label.textColor = BarChrome.uiColor(KallioPalette.muted.light)
         label.textAlignment = .center
         label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false

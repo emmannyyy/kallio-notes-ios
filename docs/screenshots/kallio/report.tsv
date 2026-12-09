@@ -1,0 +1,7 @@
+file	status	window	orientation	style	content_size	problems
+damaged-page__ipad11-portrait__light__dt-default.png	ok	834x1210	portrait	light	UICTContentSizeCategoryL	
+damaged-page__ipad11-portrait__dark__dt-default.png	ok	834x1210	portrait	dark	UICTContentSizeCategoryL	
+damaged-page__ipad11-landscape__light__dt-default.png	ok	1210x834	landscape	light	UICTContentSizeCategoryL	
+damaged-page__ipad11-landscape__dark__dt-default.png	ok	1210x834	landscape	dark	UICTContentSizeCategoryL	
+damaged-page__ipad11-split320__light__dt-default.png	ok	320x834	landscape	light	UICTContentSizeCategoryL	
+damaged-page__ipad11-split320__dark__dt-default.png	ok	320x834	landscape	dark	UICTContentSizeCategoryL	
