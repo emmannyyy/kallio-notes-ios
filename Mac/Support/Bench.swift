@@ -452,6 +452,7 @@ private final class BenchRun {
         state.eraserMode = .stroke
         let whole = eraseRun(page: page, points: scrub)
         values["stroke_p95_ms"] = Self.round2(Self.percentile(whole.times, 0.95))
+        values["stroke_changed"] = whole.changed
         changed.append(whole.changed)
         all.append(contentsOf: whole.times)
         // Both modes scrub the same ink.
@@ -460,12 +461,14 @@ private final class BenchRun {
         state.eraserMode = .standard
         let split = eraseRun(page: page, points: scrub)
         values["standard_p95_ms"] = Self.round2(Self.percentile(split.times, 0.95))
+        values["standard_changed"] = split.changed
         changed.append(split.changed)
         all.append(contentsOf: split.times)
         canvas.ink?.undo()
 
         let quiet = eraseRun(page: page, points: corner)
         values["corner_p95_ms"] = Self.round2(Self.percentile(quiet.times, 0.95))
+        values["corner_changed"] = quiet.changed
         all.append(contentsOf: quiet.times)
 
         values["max_ms"] = Self.round2(all.max() ?? 0)
