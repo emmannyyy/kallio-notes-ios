@@ -487,13 +487,21 @@ final class SelectionController: CanvasInputHandler {
     }
 
     private func pasteImage(_ image: (data: Data, width: Int, height: Int)) {
-        guard let canvas, let notebook = canvas.notebook else { return }
-        guard isDecodableImageSize(width: Double(image.width), height: Double(image.height)) else { return }
-        let capped = cappedImagePixels(width: image.width, height: image.height, maxEdge: 2400)
-        let pageIndex = canvas.viewport.currentPage
-        guard writablePage(pageIndex) != nil else { return }
-        let page = notebook.model.pages[pageIndex]
-        let centre = visibleCentre(pageIndex, page: page)
+        _ = insertImage(data: image.data, width: image.width, height: image.height)
+    }
+
+    /// IMG-01: an already decoded picture, centred on the visible part of `pageIndex` (the current
+    /// page by default). Refuses a read-only notebook and a missing or damaged page, and sizes the
+    /// frame the way a paste does: up to 80 % of the page, or of the view on a whiteboard.
+    @discardableResult
+    func insertImage(data: Data, width: Int, height: Int, pageIndex: Int? = nil) -> Bool {
+        guard let canvas, !canvas.isReadOnly else { return false }
+        guard width > 0, height > 0,
+              isDecodableImageSize(width: Double(width), height: Double(height)) else { return false }
+        let capped = cappedImagePixels(width: width, height: height, maxEdge: 2400)
+        let target = pageIndex ?? canvas.viewport.currentPage
+        guard let page = writablePage(target) else { return false }
+        let centre = visibleCentre(target, page: page)
         let pixelsW = Double(capped.width)
         let pixelsH = Double(capped.height)
         // A whiteboard page is huge: size the image to the view instead.
@@ -505,22 +513,22 @@ final class SelectionController: CanvasInputHandler {
             ? min(page.height * 0.8, Double(visible.height) * 0.65)
             : page.height * 0.8
         let scale = min(1, max(1, maxW) / pixelsW, max(1, maxH) / pixelsH)
-        let width = pixelsW * scale
-        let height = pixelsH * scale
+        let frameWidth = pixelsW * scale
+        let frameHeight = pixelsH * scale
         let element = Element.image(ImageBox(
             kind: .image,
             matrix: nil,
             legacy: LegacyFrame(
-                left: Double(centre.x) - width / 2,
-                top: Double(centre.y) - height / 2,
-                right: Double(centre.x) + width / 2,
-                bottom: Double(centre.y) + height / 2,
+                left: Double(centre.x) - frameWidth / 2,
+                top: Double(centre.y) - frameHeight / 2,
+                right: Double(centre.x) + frameWidth / 2,
+                bottom: Double(centre.y) + frameHeight / 2,
                 naturalWidth: pixelsW,
                 naturalHeight: pixelsH
             ),
-            payload: PayloadRef(XmlText(image.data.base64EncodedString()))
+            payload: PayloadRef(XmlText(data.base64EncodedString()))
         ))
-        insertPasted([element], pageIndex: pageIndex)
+        return insertPasted([element], pageIndex: target)
     }
 
     private func pasteText(_ text: String) {
@@ -536,14 +544,15 @@ final class SelectionController: CanvasInputHandler {
         insertPasted([element], pageIndex: pageIndex)
     }
 
-    private func insertPasted(_ elements: [Element], pageIndex: Int) {
+    @discardableResult
+    private func insertPasted(_ elements: [Element], pageIndex: Int) -> Bool {
         guard let canvas, let notebook = canvas.notebook,
-              let page = writablePage(pageIndex) else { return }
+              let page = writablePage(pageIndex) else { return false }
         let before = page.revision
         let layer = editingLayer(page).index
         guard let edit = try? insertElements(
             notebook.model, pageIndex: pageIndex, elements: elements, preferredLayer: layer
-        ) else { return }
+        ) else { return false }
         let boxes = edit.inserted.map(\.model).compactMap { elementBox($0, measure: measureTextBox) }
         canvas.repaint(page: pageIndex, boxes: boxes, fromRevision: before)
         canvas.ink?.push([edit])
@@ -552,6 +561,7 @@ final class SelectionController: CanvasInputHandler {
             pageIndex: pageIndex, layerIndex: edit.layerIndex,
             indexes: edit.inserted.indices.map { edit.index + $0 }
         ))
+        return true
     }
 
     /// The visible part of a page, in page points, and its centre clamped inside the page.

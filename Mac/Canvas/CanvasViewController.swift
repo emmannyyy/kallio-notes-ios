@@ -101,6 +101,15 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// The mounted range whose neighbours were last asked to be decoded ahead.
     private var prefetchedRange: Range<Int>?
 
+    // MARK: Damaged pages
+
+    /// Called the first time a mounted page in the open document has no readable content (spec §8).
+    var onDamagedPageSeen: (() -> Void)?
+    /// The note over each mounted page whose entry could not be read, by page index.
+    private var damagedOverlays: [Int: MacDamagedPageOverlayView] = [:]
+    /// One notice per open document, however many damaged pages it has.
+    private var announcedDamage = false
+
     private struct TileSpan: Equatable {
         var column0 = -1
         var column1 = -1
@@ -285,6 +294,8 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         rasterizer.images.removeAll()
         previews.removeAll()
         unmountAll()
+        removeDamagedOverlays()
+        announcedDamage = false
         notebook = nil
         mount = PageMount(placements: [])
         pendingInitialFit = false
@@ -324,6 +335,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         scroll(to: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2))
         invalidate()
         refresh()
+        frameDamagedOverlays()
     }
 
     /// After an edit to one page: its visible tiles and preview are rendered at the new revision.
@@ -872,6 +884,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         for index in order {
             mountedLayers(index).setFrame(pageFrame(index))
         }
+        refreshDamagedOverlays(mounted: range)
 
         prefetchPages(notebook, mounted: range)
 
@@ -951,12 +964,14 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         rasterizer.cancelPage(index)
         layers.release()
         mountedPages[index] = nil
+        removeDamagedOverlay(index)
     }
 
     private func unmountAll() {
         for (index, layers) in mountedPages {
             unmount(index, layers)
         }
+        removeDamagedOverlays()
     }
 
     // MARK: Lazy pages
@@ -1227,5 +1242,67 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
         default:
             return true
         }
+    }
+}
+
+// MARK: Damaged pages
+
+extension CanvasViewController {
+    /// Shows, moves and removes the note over every mounted page whose entry could not be read.
+    /// Pages load here when the tiles or previews have not loaded them yet; a damaged page draws
+    /// its paper (and its PDF page) under the note and never takes an edit.
+    private func refreshDamagedOverlays(mounted range: Range<Int>) {
+        guard let notebook else {
+            removeDamagedOverlays()
+            return
+        }
+        let model = notebook.model
+        for (index, overlay) in damagedOverlays
+        where !range.contains(index) || !model.pages.indices.contains(index) {
+            overlay.removeFromSuperview()
+            damagedOverlays.removeValue(forKey: index)
+        }
+        var sawDamage = false
+        for index in range where model.pages.indices.contains(index) {
+            let page = model.pages[index]
+            if !page.isLoaded { page.load() }
+            guard page.damage != nil else {
+                removeDamagedOverlay(index)
+                continue
+            }
+            sawDamage = true
+            let overlay = damagedOverlays[index] ?? newDamagedOverlay(index)
+            overlay.frame = pageFrame(index)
+        }
+        if sawDamage, !announcedDamage {
+            announcedDamage = true
+            onDamagedPageSeen?()
+        }
+    }
+
+    /// The note is a subview of the page stack, so it scrolls and zooms with its page.
+    private func newDamagedOverlay(_ index: Int) -> MacDamagedPageOverlayView {
+        let overlay = MacDamagedPageOverlayView(pageIndex: index)
+        documentView.addSubview(overlay)
+        damagedOverlays[index] = overlay
+        return overlay
+    }
+
+    /// Keeps an existing note where its page is after a layout change.
+    private func frameDamagedOverlays() {
+        for (index, overlay) in damagedOverlays {
+            overlay.frame = pageFrame(index)
+        }
+    }
+
+    private func removeDamagedOverlay(_ index: Int) {
+        damagedOverlays.removeValue(forKey: index)?.removeFromSuperview()
+    }
+
+    private func removeDamagedOverlays() {
+        for overlay in damagedOverlays.values {
+            overlay.removeFromSuperview()
+        }
+        damagedOverlays.removeAll()
     }
 }

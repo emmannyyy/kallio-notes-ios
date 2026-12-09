@@ -181,6 +181,9 @@ enum KallioMessage {
         "This notebook was recovered from an interrupted save. Your last few seconds of changes may be missing."
     static let severalPDFs =
         "This notebook draws on more than one PDF, and Kallio Notes for Mac can't save a copy of it yet."
+    /// Spec §8: one page's entry failed its CRC or is missing; the rest of the file works.
+    static let damagedPageTitle = "A page in this notebook is damaged."
+    static let damagedPageBody = "The rest of the notebook can still be viewed and edited."
 
     static func openError(_ error: KallioOpenError) -> NSError {
         switch error {

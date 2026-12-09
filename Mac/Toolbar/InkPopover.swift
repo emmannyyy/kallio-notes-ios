@@ -100,7 +100,7 @@ struct InkPopover: View {
                 Spacer()
                 Text(String(format: "%.2f", state.inkWidth))
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(colors.muted)
+                    .foregroundStyle(colors.popoverMuted)
             }
             Slider(value: widthBinding, in: range.min...range.max)
                 .controlSize(.small)

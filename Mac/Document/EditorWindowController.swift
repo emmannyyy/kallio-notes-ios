@@ -88,6 +88,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         #selector(KallioActions.selectLaserTool(_:)),
         #selector(KallioActions.selectRulerTool(_:)),
         #selector(KallioActions.insertLatex(_:)),
+        #selector(KallioActions.insertImage(_:)),
         #selector(KallioActions.togglePagesSidebar(_:)),
         #selector(KallioActions.insertPageAfter(_:)),
         #selector(KallioActions.duplicatePage(_:)),

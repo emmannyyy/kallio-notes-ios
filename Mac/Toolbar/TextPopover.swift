@@ -75,7 +75,7 @@ struct TextPopover: View {
                 Spacer()
                 Text("\(Int(state.textSize.rounded())) pt")
                     .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(colors.muted)
+                    .foregroundStyle(colors.popoverMuted)
             }
             Slider(value: sizeBinding, in: 8...72)
                 .controlSize(.small)

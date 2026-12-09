@@ -18,6 +18,9 @@ struct BarColors {
     var surface: Color { color(KallioPalette.surface) }
     var ink: Color { color(KallioPalette.ink) }
     var muted: Color { color(KallioPalette.muted) }
+    /// Secondary text inside a popover. A popover is a translucent material over white paper, so
+    /// in dark mode the muted token washes out: the primary ink stays crisp there (card 014).
+    var popoverMuted: Color { isDark ? Color(rgba: KallioPalette.ink.dark) : muted }
     var button: Color { color(KallioPalette.button) }
     var buttonHover: Color { color(KallioPalette.buttonHover) }
     var line: Color { color(KallioPalette.line) }

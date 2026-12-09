@@ -17,7 +17,8 @@ enum Bench {
     }
 }
 
-private final class BenchResults: @unchecked Sendable {
+/// The `-kallioBench <out.json>` values, written once. Internal so `BenchCorpus` writes the same shape.
+final class BenchResults: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
     private let output: URL
