@@ -17,6 +17,8 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     var inputHandlers: [CanvasInputHandler] = []
     /// Ink input, which also owns undo and redo.
     var ink: InkController?
+    /// Text input (card 013): an open box commits on Escape or on a toolbar Undo.
+    weak var textTool: TextToolController?
     var onToolKey: ((EditorTool) -> Void)?
     /// Pointer moves over the canvas, with nil when the pointer leaves it: the eraser ring.
     var onPointerMoved: ((NSPoint?) -> Void)?
@@ -83,6 +85,11 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == Self.escapeKeyCode, activeHandler != nil {
             cancelActiveInput()
+            return
+        }
+        // Escape while a text box is open (and this view has the keyboard) commits it (TXT-01).
+        if event.keyCode == Self.escapeKeyCode, activeHandler == nil, textTool?.isEditing == true {
+            textTool?.commit()
             return
         }
         if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -206,10 +213,19 @@ final class CanvasDocumentView: NSView, NSMenuItemValidation {
     // MARK: Undo and redo
 
     @objc func undo(_ sender: Any?) {
+        // An open text box is not in the history yet: commit it instead of undoing behind it.
+        if textTool?.isEditing == true {
+            textTool?.commit()
+            return
+        }
         ink?.undo()
     }
 
     @objc func redo(_ sender: Any?) {
+        if textTool?.isEditing == true {
+            textTool?.commit()
+            return
+        }
         ink?.redo()
     }
 

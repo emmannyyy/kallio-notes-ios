@@ -22,7 +22,13 @@ enum EditorTool: String, CaseIterable {
 /// Ink settings persist in the same UserDefaults keys as the iPad app (XoppCore `pref*` / `PrefKeys`).
 @Observable
 final class EditorState {
-    var tool: EditorTool = .pen { didSet { if tool != oldValue { toolPopoverOpen = false } } }
+    var tool: EditorTool = .pen {
+        didSet {
+            guard tool != oldValue else { return }
+            toolPopoverOpen = false
+            for handler in toolChangeHandlers { handler(tool) }
+        }
+    }
     /// The options popover of the active tool (second click on the active tool toggles it).
     var toolPopoverOpen = false
 
@@ -41,6 +47,30 @@ final class EditorState {
     var eraserHighlighterOnly = false
     var stabilizer: StabilizerLevel { didSet { save() } }
 
+    /// Text tool preferences (card 013): the face, size and colour the next box uses, and the
+    /// ones a reopened box restores.
+    var textFont: String {
+        didSet {
+            guard textFont != oldValue else { return }
+            save()
+            if !loading { onTextStyleChange?() }
+        }
+    }
+    var textSize: Double {
+        didSet {
+            guard textSize != oldValue else { return }
+            save()
+            if !loading { onTextStyleChange?() }
+        }
+    }
+    var textColor: Rgba {
+        didSet {
+            guard textColor != oldValue else { return }
+            save()
+            if !loading { onTextStyleChange?() }
+        }
+    }
+
     var shapeKind: ShapeKind = .line
     /// Select: lasso (true, the default) or rectangle.
     var selectLasso = true
@@ -58,6 +88,11 @@ final class EditorState {
     @ObservationIgnored private var loading = true
     /// Settings changed from the Settings window (or its keyboard shortcuts).
     @ObservationIgnored private var settingsObserver: NSObjectProtocol?
+    /// Synchronous tool hooks (card 013 K5): the canvas commits an open text box when the tool
+    /// leaves Text, without waiting for an observation tick.
+    @ObservationIgnored private var toolChangeHandlers: [(EditorTool) -> Void] = []
+    /// Fired when the text face, size or colour changes, so an open box restyles in place.
+    @ObservationIgnored var onTextStyleChange: (() -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -73,6 +108,11 @@ final class EditorState {
         highlighterPresets = storedPresets(string(prefHighlighterPresets), fallback: defaultHighlighterPresets, range: highlighterWidthRange)
         eraserMode = storedEraserMode(string(PrefKeys.eraserMode)) == "standard" ? .standard : .stroke
         stabilizer = storedStabilizer(string(PrefKeys.stabilizer))
+        let storedFont = string(Self.textFontKey)
+        textFont = storedFont.isEmpty ? TextFonts.default : storedFont
+        let storedSize = Double(string(Self.textSizeKey)) ?? TextFonts.defaultSize
+        textSize = min(max(storedSize, 8), 72)
+        textColor = storedColor(string(Self.textColorKey), fallback: black)
         barHidden = string(prefToolbarHidden) == "1"
         loading = false
         settingsObserver = NotificationCenter.default.addObserver(
@@ -167,6 +207,27 @@ final class EditorState {
         }
     }
 
+    // MARK: Text
+
+    /// A synchronous hook fired after `tool` changes (card 013 K5).
+    func onToolChange(_ handler: @escaping (EditorTool) -> Void) {
+        toolChangeHandlers.append(handler)
+    }
+
+    /// Text is always opaque, as the web writes it.
+    func setTextColor(_ color: Rgba) {
+        textColor = opaque(color)
+    }
+
+    /// The text size in points, clamped to the range the popover offers.
+    func setTextSize(_ size: Double) {
+        textSize = min(max(size, 8), 72)
+    }
+
+    private static let textFontKey = "kallio.mac.textFont"
+    private static let textSizeKey = "kallio.mac.textSize"
+    private static let textColorKey = "kallio.mac.textColor"
+
     private func save() {
         guard !loading else { return }
         let prefs = UserDefaultsStore(defaults: defaults)
@@ -182,6 +243,9 @@ final class EditorState {
         writePref(prefs, PrefKeys.eraserMode, eraserMode.rawValue)
         writePref(prefs, PrefKeys.stabilizer, stabilizer.rawValue)
         writePref(prefs, prefToolbarHidden, barHidden ? "1" : "0")
+        writePref(prefs, Self.textFontKey, textFont)
+        writePref(prefs, Self.textSizeKey, String(textSize))
+        writePref(prefs, Self.textColorKey, colorToHex(textColor))
     }
 }
 
