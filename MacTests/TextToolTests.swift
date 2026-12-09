@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 import XoppCore
+import XoppKallio
 @testable import KallioMac
 
 /// Text boxes through the real controller, canvas and overlay, in a window that is never shown.
@@ -196,5 +197,95 @@ final class TextToolTests: XCTestCase {
         handle.mouseDragged(with: try mouseEvent(.leftMouseDragged, dx: 55))
         XCTAssertEqual(tool.editorWrap, 175, accuracy: 1.0)
         handle.mouseUp(with: try mouseEvent(.leftMouseUp, dx: 55))
+    }
+
+    func testActiveTextCommitsBeforeSavePrintAndClose() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TextToolCloseSave-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+        let url = folder.appendingPathComponent("note.kallio")
+        _ = try KallioNotebook.create(
+            at: url,
+            from: blankLinedDocument(),
+            notebookId: nil,
+            input: KallioSaveInput(title: "Note", generator: "test")
+        )
+        let document = try NotebookDocument(contentsOf: url, ofType: NotebookDocument.kallioType)
+        document.makeWindowControllers()
+        let controller = try XCTUnwrap(document.windowControllers.first as? EditorWindowController)
+        controller.window?.setFrameAutosaveName("")
+        controller.window?.layoutIfNeeded()
+        addTeardownBlock {
+            document.updateChangeCount(.changeCleared)
+            document.close()
+            document.saver.drain()
+        }
+
+        let editor = controller.editorViewController
+        let editorCanvas = editor.canvasViewController
+        let activeTool = try XCTUnwrap(editorCanvas.textTool)
+
+        // 1. Export / Print flushes active text.
+        editor.state.tool = .text
+        activeTool.open(page: 0, x: 80, y: 100)
+        activeTool.setTextForTest("PrintText")
+        XCTAssertTrue(activeTool.isEditing)
+        _ = try document.printOperation(withSettings: [:])
+        XCTAssertFalse(activeTool.isEditing)
+
+        // 2. Save flushes active text to disk.
+        activeTool.open(page: 0, x: 80, y: 140)
+        activeTool.setTextForTest("SavedText")
+        XCTAssertTrue(activeTool.isEditing)
+        let saved = expectation(description: "save")
+        var saveError: Error?
+        document.save(to: url, ofType: NotebookDocument.kallioType, for: .saveOperation) { error in
+            saveError = error
+            saved.fulfill()
+        }
+        wait(for: [saved], timeout: 30)
+        XCTAssertNil(saveError)
+        XCTAssertFalse(activeTool.isEditing)
+        let reopened = try KallioNotebook.open(url)
+        let savedTexts = reopened.document.pages[0].layers.flatMap(\.elements).compactMap { element -> String? in
+            if case .text(let box) = element { return box.text }
+            return nil
+        }
+        XCTAssertTrue(savedTexts.contains("SavedText"))
+
+        // 3. canClose flushes active text synchronously before AppKit checks edited state.
+        activeTool.open(page: 0, x: 80, y: 180)
+        activeTool.setTextForTest("ClosingText")
+        XCTAssertTrue(activeTool.isEditing)
+        let closeDone = expectation(description: "canClose")
+        let observer = CloseDelegate { closeDone.fulfill() }
+        document.canClose(
+            withDelegate: observer,
+            shouldClose: #selector(CloseDelegate.document(_:shouldClose:contextInfo:)),
+            contextInfo: nil
+        )
+        XCTAssertFalse(activeTool.isEditing)
+        wait(for: [closeDone], timeout: 30)
+        XCTAssertEqual(observer.result, true)
+    }
+}
+
+private final class CloseDelegate: NSObject {
+    var result: Bool?
+    private let onDone: () -> Void
+
+    init(_ onDone: @escaping () -> Void) {
+        self.onDone = onDone
+    }
+
+    @objc func document(
+        _ document: NSDocument,
+        shouldClose: Bool,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        result = shouldClose
+        onDone()
     }
 }

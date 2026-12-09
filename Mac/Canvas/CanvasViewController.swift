@@ -362,11 +362,12 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
     /// After a structure step: a new layout when pages were added, removed, moved or resized,
     /// else only the listed pages are drawn again.
     func structureDidChange(pages: [Int]) {
-        onPagesChanged?()
         guard layoutMatchesModel else {
             reloadLayout()
+            onPagesChanged?()
             return
         }
+        onPagesChanged?()
         for index in pages { pageDidChange(index) }
         updateRibbons()
     }
@@ -1092,6 +1093,7 @@ final class CanvasViewController: NSViewController, NSMenuItemValidation {
             guard model.structureGeneration == structure, self.rasterizer.backdrops.epoch == epoch else { return }
             guard page < model.pages.count, model.pages[page].revision == revision else { return }
             self.previews.store(page: page, revision: revision, structure: structure, image: image)
+            self.mountedPages[page]?.setPreview(image, revision: revision, epoch: epoch)
             self.onPreviewStored?(page, image)
         }
         return nil

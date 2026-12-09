@@ -41,6 +41,7 @@ final class NotebookDocument: NSDocument {
     let saver = KallioSaver()
 
     private var compactionTimer: Timer?
+    private var skipCompactionOnClose = false
 
     override init() {
         model = blankLinedDocument()
@@ -196,11 +197,47 @@ final class NotebookDocument: NSDocument {
         }
     }
 
+    override func canClose(
+        withDelegate delegate: Any,
+        shouldClose shouldCloseSelector: Selector?,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        commitActiveText()
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+    }
+
+    override func shouldCloseWindowController(
+        _ windowController: NSWindowController,
+        delegate: Any?,
+        shouldClose shouldCloseSelector: Selector?,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        commitActiveText()
+        super.shouldCloseWindowController(
+            windowController,
+            delegate: delegate,
+            shouldClose: shouldCloseSelector,
+            contextInfo: contextInfo
+        )
+    }
+
     override func close() {
         compactionTimer?.invalidate()
         compactionTimer = nil
-        compact(force: false)
+        if !skipCompactionOnClose {
+            compact(force: false)
+        }
         super.close()
+    }
+
+    /// Closes a notebook about to be moved to the Trash: skips close-time compaction and drains
+    /// any writer work already on `saver.queue` before the caller trashes the file.
+    func closeForTrash() {
+        skipCompactionOnClose = true
+        compactionTimer?.invalidate()
+        compactionTimer = nil
+        close()
+        saver.drain()
     }
 
     // MARK: - Open (rule 2)
@@ -298,6 +335,11 @@ final class NotebookDocument: NSDocument {
         windowControllers.compactMap { ($0 as? EditorWindowController)?.editorViewController.canvasViewController }
     }
 
+    /// Flushes any open text box into `model` before closing, saving or exporting.
+    func commitActiveText() {
+        canvases.forEach { $0.textTool?.commit() }
+    }
+
     // MARK: - Save (rules 4 and 5)
 
     override func save(
@@ -311,6 +353,9 @@ final class NotebookDocument: NSDocument {
             let quiet = saveOperation == .autosaveInPlaceOperation || saveOperation == .autosaveElsewhereOperation
             completionHandler(quiet ? nil : KallioMessage.readOnlyError)
             return
+        }
+        if saveOperation != .autosaveInPlaceOperation && saveOperation != .autosaveElsewhereOperation {
+            commitActiveText()
         }
         if typeName == Self.kallioType, let notebook = kallioNotebook,
            appends(to: url, of: notebook, for: saveOperation) {

@@ -362,6 +362,7 @@ final class SelectionController: CanvasInputHandler {
     }
 
     func cut() {
+        guard canEditCurrentSelection else { return }
         copy()
         delete()
     }
@@ -777,8 +778,9 @@ final class SelectionController: CanvasInputHandler {
                 canvas.repaint(page: source, boxes: [live.region, movedBox], fromRevision: sourceRevision)
             }
         } else {
-            let span = max(live.region.maxX - live.region.minX, live.region.maxY - live.region.minY)
-            canvas.repaint(page: source, boxes: [expandBox(live.region, span)], fromRevision: sourceRevision)
+            let afterBox = unionBox(boxes(of: next))
+            let dirty = afterBox.map { [live.region, $0] } ?? []
+            canvas.repaint(page: source, boxes: dirty, fromRevision: sourceRevision)
         }
         canvas.ink?.push(edits)
         self.selection = next

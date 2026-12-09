@@ -35,7 +35,7 @@ struct PageActions {
             push(step, [])
             return index + 1
         case .duplicate:
-            guard model.pages.indices.contains(index) else { return nil }
+            guard isUndamaged(index) else { return nil }
             let step = try duplicatePage(model, index)
             push(step, [])
             return index + 1
@@ -81,10 +81,18 @@ struct PageActions {
         color: String,
         size: (width: Double, height: Double)?
     ) throws -> Bool {
+        guard isUndamaged(index) else { return false }
         guard let step = try changePagePaper(model, index, style: style, color: color, size: size) else {
             return false
         }
         push(step, [index])
         return true
+    }
+
+    private func isUndamaged(_ index: Int) -> Bool {
+        guard model.pages.indices.contains(index) else { return false }
+        let page = model.pages[index]
+        page.load()
+        return page.damage == nil
     }
 }

@@ -411,4 +411,141 @@ final class LayersAndBookmarksTests: XCTestCase {
         XCTAssertEqual(PdfOutline.modelPage(document.pages, pdfPage: 0), 0)
         XCTAssertNil(PdfOutline.modelPage(document.pages, pdfPage: 4))
     }
+
+    // MARK: Panels & bounds safety
+
+    private func findSubview<T: NSView>(in root: NSView, as type: T.Type, where predicate: (T) -> Bool = { _ in true }) -> T? {
+        if let typed = root as? T, predicate(typed) { return typed }
+        for child in root.subviews {
+            if let match = findSubview(in: child, as: type, where: predicate) { return match }
+        }
+        return nil
+    }
+
+    func testLayersSheetCloseButtonAndCancelOperationClosePanel() throws {
+        let controller = LayersPanelController()
+        var closeCount = 0
+        controller.onClose = { closeCount += 1 }
+        controller.loadViewIfNeeded()
+        controller.panel.showsCloseButton = true
+
+        let done = try XCTUnwrap(findSubview(in: controller.panel, as: NSButton.self) {
+            $0.accessibilityIdentifier() == "layer-close"
+        })
+        XCTAssertFalse(done.isHidden)
+        done.performClick(nil)
+        controller.cancelOperation(nil)
+        XCTAssertEqual(closeCount, 2)
+    }
+
+    func testLayersPanelReEntrantShowWhileRenamingCommitsToOriginalPageWithNoDuplicateRows() throws {
+        let document = try threePages()
+        _ = try addLayer(document, pageIndex: 1, placement: .above)
+        let page0 = document.pages[0]
+        let page1 = document.pages[1]
+
+        let panel = LayersPanelView(frame: NSRect(x: 0, y: 0, width: 380, height: 280))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 280),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = panel
+        window.layoutIfNeeded()
+
+        var renames: [(page: Int, index: Int, name: String)] = []
+        panel.onRename = { page, index, name in
+            renames.append((page, index, name))
+            // Mimic EditorViewController firing a synchronous reload from `structureDidChange`.
+            panel.show(page: page0, index: 0, editable: true)
+        }
+
+        panel.show(page: page0, index: 0, editable: true)
+        let renameChip = try XCTUnwrap(findSubview(in: panel, as: NSButton.self) {
+            $0.accessibilityLabel() == "Rename layer 1"
+        })
+        renameChip.performClick(nil)
+        window.layoutIfNeeded()
+
+        let field = try XCTUnwrap(findSubview(in: panel, as: NSTextField.self) {
+            $0.accessibilityLabel() == "Layer name"
+        })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.currentEditor()?.string = "Base renamed"
+
+        panel.show(page: page1, index: 1, editable: true)
+
+        XCTAssertEqual(renames.count, 1)
+        XCTAssertEqual(renames.first?.page, 0)
+        XCTAssertEqual(renames.first?.index, 0)
+        XCTAssertEqual(renames.first?.name, "Base renamed")
+        XCTAssertEqual(panel.pageIndex, 1)
+
+        let rowsView = try XCTUnwrap(findSubview(in: panel, as: NSScrollView.self)?.documentView)
+        XCTAssertEqual(rowsView.subviews.count, page1.layers.count)
+    }
+
+    func testBookmarksListReEntrantReloadWhileEditingNameKeepsUpdatedLabelAndSingleRow() throws {
+        let view = BookmarksListView(frame: NSRect(x: 0, y: 0, width: 220, height: 320))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 220, height: 320),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+
+        let paper = NSSize(width: 595, height: 842)
+        view.onLabel = { page, label in
+            view.reload(
+                current: 0,
+                currentMarked: true,
+                marks: [BookmarksListView.Mark(page: page, name: label, paper: paper)],
+                editable: true
+            )
+        }
+        view.reload(
+            current: 0,
+            currentMarked: true,
+            marks: [BookmarksListView.Mark(page: 0, name: "Old", paper: paper)],
+            editable: true
+        )
+        window.layoutIfNeeded()
+
+        let field = try XCTUnwrap(findSubview(in: view, as: NSTextField.self) {
+            $0.accessibilityIdentifier() == "bookmark-label-1"
+        })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.currentEditor()?.string = "Fresh"
+
+        view.reload(
+            current: 0,
+            currentMarked: true,
+            marks: [BookmarksListView.Mark(page: 0, name: "Old", paper: paper)],
+            editable: true
+        )
+
+        let rowsView = try XCTUnwrap(findSubview(in: view, as: NSScrollView.self)?.documentView)
+        XCTAssertEqual(rowsView.subviews.count, 1)
+        let surviving = try XCTUnwrap(findSubview(in: view, as: NSTextField.self) {
+            $0.accessibilityIdentifier() == "bookmark-label-1"
+        })
+        XCTAssertEqual(surviving.stringValue, "Fresh")
+    }
+
+    func testPagesSidebarSizeForOutOfBoundsItemFallsBackSafely() throws {
+        let sidebar = PagesSidebarViewController()
+        sidebar.notebook = NotebookDocument(model: blankLinedDocument())
+        sidebar.loadViewIfNeeded()
+
+        let collection = try XCTUnwrap(findSubview(in: sidebar.view, as: NSCollectionView.self))
+        let layout = try XCTUnwrap(collection.collectionViewLayout)
+        let size = sidebar.collectionView(collection, layout: layout, sizeForItemAt: IndexPath(item: 99, section: 0))
+
+        XCTAssertEqual(size.width, PageThumbnailItem.width)
+        XCTAssertGreaterThan(size.height, 0)
+    }
 }

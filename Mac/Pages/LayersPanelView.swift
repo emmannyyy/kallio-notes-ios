@@ -172,6 +172,12 @@ private final class LayerRowView: NSView, NSTextFieldDelegate {
 /// Up, Down and Delete for each. It shows one page: every button passes the page the panel last
 /// showed, not whatever page happens to be centred now.
 final class LayersPanelView: NSView {
+    private struct PendingShow {
+        let page: Page
+        let index: Int
+        let editable: Bool
+    }
+
     /// The page `show` last laid out.
     private(set) var pageIndex = 0
     var onAdd: ((Int) -> Void)?
@@ -180,8 +186,16 @@ final class LayersPanelView: NSView {
     var onToggle: ((Int, Int) -> Void)?
     var onMove: ((Int, Int, Int) -> Void)?
     var onAskDelete: ((Int, Int) -> Void)?
+    var onClose: (() -> Void)?
+    var showsCloseButton = false {
+        didSet {
+            closeButton.isHidden = !showsCloseButton
+            needsLayout = true
+        }
+    }
 
     private let title = NSTextField(labelWithString: "Layers")
+    private let closeButton = NSButton(title: "Done", target: nil, action: nil)
     private let addButton = NSButton(title: "Add layer", target: nil, action: nil)
     private let scroll = NSScrollView()
     private let rowsView = FlippedView()
@@ -189,7 +203,10 @@ final class LayersPanelView: NSView {
     private var page: Page?
     private var editable = true
     private var renaming: Int?
+    private var renamingPage: Int?
     private var draft = ""
+    private var isShowing = false
+    private var pendingShow: PendingShow?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -197,6 +214,15 @@ final class LayersPanelView: NSView {
         title.font = .systemFont(ofSize: 12, weight: .semibold)
         title.textColor = Palette.ink
         addSubview(title)
+        closeButton.bezelStyle = .rounded
+        closeButton.controlSize = .small
+        closeButton.font = .systemFont(ofSize: 11, weight: .medium)
+        closeButton.target = self
+        closeButton.action = #selector(closeTapped)
+        closeButton.isHidden = true
+        closeButton.setAccessibilityLabel("Close layers")
+        closeButton.setAccessibilityIdentifier("layer-close")
+        addSubview(closeButton)
         addButton.bezelStyle = .rounded
         addButton.controlSize = .small
         addButton.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -222,26 +248,61 @@ final class LayersPanelView: NSView {
 
     /// `editable` is false for a read-only notebook or a damaged page: every control is dimmed.
     func show(page: Page, index: Int, editable: Bool) {
-        pageIndex = index
-        self.page = page
-        self.editable = editable
-        title.stringValue = "Layers — Page \(index + 1)"
-        addButton.isEnabled = editable
-        rows.forEach { $0.removeFromSuperview() }
-        rows.removeAll()
-        let count = page.layers.count
-        let active = Self.activeIndex(page)
-        for layerIndex in stride(from: count - 1, through: 0, by: -1) {
-            let row = makeRow(
-                index: layerIndex,
-                layer: page.layers[layerIndex],
-                active: layerIndex == active,
-                count: count
-            )
-            rows.append(row)
-            rowsView.addSubview(row)
+        let request = PendingShow(page: page, index: index, editable: editable)
+        if isShowing {
+            pendingShow = request
+            return
         }
-        needsLayout = true
+        isShowing = true
+        defer { isShowing = false }
+
+        var current = request
+        while true {
+            pendingShow = nil
+            // Detach old rows before updating `pageIndex` so an ending rename commits to the
+            // page it started on, and guard against synchronous re-entrant rebuilds.
+            let oldRows = rows
+            rows.removeAll()
+            oldRows.forEach { $0.removeFromSuperview() }
+            rowsView.subviews.forEach { $0.removeFromSuperview() }
+
+            if let queued = pendingShow {
+                if queued.index == current.index {
+                    current = queued
+                }
+                pendingShow = nil
+            }
+            if renamingPage != nil && renamingPage != current.index {
+                renaming = nil
+                renamingPage = nil
+                draft = ""
+            }
+
+            pageIndex = current.index
+            self.page = current.page
+            self.editable = current.editable
+            title.stringValue = "Layers — Page \(current.index + 1)"
+            addButton.isEnabled = current.editable
+            let count = current.page.layers.count
+            let active = Self.activeIndex(current.page)
+            for layerIndex in stride(from: count - 1, through: 0, by: -1) {
+                let row = makeRow(
+                    index: layerIndex,
+                    layer: current.page.layers[layerIndex],
+                    active: layerIndex == active,
+                    count: count
+                )
+                rows.append(row)
+                rowsView.addSubview(row)
+            }
+            needsLayout = true
+
+            if let next = pendingShow {
+                current = next
+                continue
+            }
+            break
+        }
     }
 
     private func makeRow(index: Int, layer: Layer, active: Bool, count: Int) -> LayerRowView {
@@ -284,16 +345,21 @@ final class LayersPanelView: NSView {
     private func beginRename(_ index: Int) {
         guard let page, page.layers.indices.contains(index) else { return }
         draft = page.layers[index].name ?? ""
+        renamingPage = pageIndex
         renaming = index
         reload()
     }
 
     private func commitRename(_ index: Int, _ name: String) {
         guard renaming == index else { return }
+        let targetPage = renamingPage ?? pageIndex
         renaming = nil
+        renamingPage = nil
         draft = ""
-        onRename?(pageIndex, index, name)
-        reload()
+        onRename?(targetPage, index, name)
+        if !isShowing {
+            reload()
+        }
     }
 
     /// Redraws from the page the panel holds, e.g. after a toggle or a rename.
@@ -306,10 +372,26 @@ final class LayersPanelView: NSView {
         onAdd?(pageIndex)
     }
 
+    @objc private func closeTapped() {
+        onClose?()
+    }
+
     override func layout() {
         super.layout()
         let width = bounds.width
-        title.frame = NSRect(x: 12, y: 8, width: max(0, width - 24), height: 16)
+        if showsCloseButton {
+            closeButton.sizeToFit()
+            let closeWidth = max(48, closeButton.frame.width)
+            closeButton.frame = NSRect(
+                x: width - closeWidth - 10,
+                y: 4,
+                width: closeWidth,
+                height: max(20, closeButton.frame.height)
+            )
+            title.frame = NSRect(x: 12, y: 8, width: max(0, closeButton.frame.minX - 18), height: 16)
+        } else {
+            title.frame = NSRect(x: 12, y: 8, width: max(0, width - 24), height: 16)
+        }
         addButton.sizeToFit()
         addButton.frame = NSRect(
             x: 10,

@@ -104,7 +104,7 @@ final class TextToolController: CanvasInputHandler {
 
     /// Test / programmatic entry, in page points on `page`.
     func open(page: Int, x: Double, y: Double) {
-        guard let canvas, let model = canvas.notebook?.model,
+        guard let canvas, !canvas.isReadOnly, let model = canvas.notebook?.model,
               model.pages.indices.contains(page) else { return }
         let pageModel = model.pages[page]
         pageModel.load()

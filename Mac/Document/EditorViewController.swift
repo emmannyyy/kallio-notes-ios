@@ -322,6 +322,13 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         return !notebook.model.isWhiteboard && !notebook.isReadOnly
     }
 
+    private func isUndamagedPage(_ index: Int) -> Bool {
+        guard let notebook, notebook.model.pages.indices.contains(index) else { return false }
+        let page = notebook.model.pages[index]
+        page.load()
+        return page.damage == nil
+    }
+
     private var currentPageIndex: Int {
         let count = notebook?.model.pages.count ?? 0
         guard count > 0 else { return 0 }
@@ -341,9 +348,12 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         case .delete:
             confirmDelete([index])
             return
+        case .duplicate:
+            guard isUndamagedPage(index) else { return }
         default:
             break
         }
+        setLayersAside()
         do {
             if let shown = try actions.run(command, at: index) {
                 canvasViewController.reveal(page: shown)
@@ -355,6 +365,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     private func movePages(_ indexes: [Int], to destination: Int) {
         guard canEditPages, let actions = pageActions else { return }
+        setLayersAside()
         if let shown = actions.move(indexes, to: destination) {
             canvasViewController.reveal(page: shown)
         }
@@ -362,6 +373,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     private func deletePages(_ indexes: [Int]) {
         guard canEditPages, let actions = pageActions else { return }
+        setLayersAside()
         if let shown = actions.delete(indexes) {
             canvasViewController.reveal(page: shown)
         }
@@ -390,7 +402,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
 
     /// The "Page paper" sheet for one page (card 007 rule 7, I7).
     private func showPaperPicker(for index: Int) {
-        guard canEditPages, paperPicker == nil, view.window != nil,
+        guard canEditPages, isUndamagedPage(index), paperPicker == nil, view.window != nil,
               let notebook, notebook.model.pages.indices.contains(index) else { return }
         let page = notebook.model.pages[index]
         guard case .solid(let rgba, let style, _) = page.background else { return }
@@ -426,7 +438,8 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         color: String,
         size: (width: Double, height: Double)?
     ) {
-        guard canEditPages, let actions = pageActions else { return }
+        guard canEditPages, isUndamagedPage(index), let actions = pageActions else { return }
+        setLayersAside()
         do {
             if try actions.setPaper(at: index, style: style, color: color, size: size) {
                 canvasViewController.reveal(page: index)
@@ -445,13 +458,14 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         case #selector(togglePagesSidebar(_:)):
             menuItem.title = showsPages ? "Hide Pages" : "Show Pages"
             return notebook != nil && notebook?.model.isWhiteboard != true
-        case #selector(insertPageAfter(_:)), #selector(duplicatePage(_:)):
+        case #selector(insertPageAfter(_:)):
             return canEditPages
+        case #selector(duplicatePage(_:)):
+            return canEditPages && isUndamagedPage(currentPageIndex)
         case #selector(deletePage(_:)):
             return canEditPages && (notebook?.model.pages.count ?? 0) > 1
         case #selector(choosePaperStyle(_:)):
-            guard canEditPages, let notebook,
-                  notebook.model.pages.indices.contains(currentPageIndex),
+            guard canEditPages, isUndamagedPage(currentPageIndex), let notebook,
                   case .solid = notebook.model.pages[currentPageIndex].background else { return false }
             return true
         case #selector(showLayers(_:)):
@@ -506,6 +520,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
         guard notebook != nil, layersController == nil else { return }
         let controller = LayersPanelController()
         wire(controller.panel)
+        controller.onClose = { [weak self] in self?.closeLayersPanel() }
         layersController = controller
         reloadLayersPanel()
         if !state.barHidden, let window = barContainer.window, window.isVisible, barContainer.bounds.height > 1 {
@@ -521,6 +536,7 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
             )
             layersPopover = popover
         } else {
+            controller.panel.showsCloseButton = true
             presentAsSheet(controller)
         }
     }
@@ -803,7 +819,10 @@ final class EditorViewController: NSViewController, NSMenuItemValidation {
     private func performDrop(_ info: NSDraggingInfo) -> Bool {
         guard dropOperation(for: info) != [] else { return false }
         for url in Self.fileURLs(from: info) {
-            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                guard let error else { return }
+                DispatchQueue.main.async { _ = NSApp.presentError(error) }
+            }
         }
         return true
     }

@@ -194,11 +194,20 @@ final class NotesLibrary {
     /// Puts the item in the OS Trash, so the user can put it back from Finder.
     @discardableResult
     func trash(_ item: NotesItem) throws -> URL? {
+        let target = NotesLibrary.canonical(item.url)
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var trashError: Error?
         var resultingURL: NSURL?
-        try FileManager.default.trashItem(
-            at: NotesLibrary.canonical(item.url),
-            resultingItemURL: &resultingURL
-        )
+        coordinator.coordinate(writingItemAt: target, options: .forDeleting, error: &coordinationError) { url in
+            do {
+                try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+            } catch {
+                trashError = error
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        if let trashError { throw trashError }
         return resultingURL as URL?
     }
 
